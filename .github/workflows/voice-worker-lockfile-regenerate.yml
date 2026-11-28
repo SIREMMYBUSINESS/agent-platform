@@ -48,6 +48,15 @@ jobs:
           grep -R -n -A14 -B4 "interface AgentStaticOptions" node_modules/agents/dist 2>/dev/null || true
           echo "--- hibernate declaration references ---"
           grep -R -n -m 12 "hibernate" node_modules/agents/dist/*.d.ts 2>/dev/null || true
+      - name: Inspect Agents beta declarations
+        run: |
+          BETA_VERSION="$(npm view agents@beta version)"
+          echo "Published beta: ${BETA_VERSION}"
+          mkdir -p /tmp/agents-beta
+          TARBALL="$(npm pack agents@beta --silent)"
+          tar -xzf "${TARBALL}" -C /tmp/agents-beta
+          grep -R -n -A16 -B4 "interface AgentStaticOptions" /tmp/agents-beta/package/dist 2>/dev/null || true
+          grep -R -n -m 12 "hibernate" /tmp/agents-beta/package/dist/*.d.ts 2>/dev/null || true
       - name: Typecheck
         run: npm run typecheck
       - name: Run full test suite
