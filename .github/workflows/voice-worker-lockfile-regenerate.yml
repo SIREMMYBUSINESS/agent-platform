@@ -41,6 +41,13 @@ jobs:
             *) echo "::error::Expected agents 0.34.x, got ${AGENTS_VERSION}"; exit 1 ;;
           esac
           test "${MCP_VERSION}" = "1.32.2"
+      - name: Inspect published Agents type declarations and versions
+        run: |
+          npm view agents version dist-tags --json
+          echo "--- AgentStaticOptions declaration ---"
+          grep -R -n -A14 -B4 "interface AgentStaticOptions" node_modules/agents/dist 2>/dev/null || true
+          echo "--- hibernate declaration references ---"
+          grep -R -n -m 12 "hibernate" node_modules/agents/dist/*.d.ts 2>/dev/null || true
       - name: Typecheck
         run: npm run typecheck
       - name: Run full test suite
