@@ -1,0 +1,54 @@
+name: One-time Voice Worker npm lockfile regeneration
+
+on:
+  push:
+    branches:
+      - chore/voice-worker-lockfile-npm-regen
+    paths:
+      - .github/workflows/voice-worker-lockfile-regenerate.yml
+
+permissions:
+  contents: write
+
+jobs:
+  regenerate-and-validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-worker
+    steps:
+      - name: Check out isolated branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22 and npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: voice-worker/package-lock.json
+      - name: Regenerate package-lock.json with npm
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Clean install from regenerated lockfile
+        run: npm ci --no-audit --no-fund
+      - name: Verify resolved Agents SDK version
+        run: |
+          AGENTS_VERSION="$(node -p "require('./node_modules/agents/package.json').version")"
+          echo "Resolved agents version: ${AGENTS_VERSION}"
+          case "${AGENTS_VERSION}" in
+            0.34.*) ;;
+            *) echo "::error::Expected agents 0.34.x, got ${AGENTS_VERSION}"; exit 1 ;;
+          esac
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run full test suite
+        run: npm test
+      - name: Wrangler deployment dry-run only
+        run: npx wrangler deploy --dry-run --outdir dist
+      - name: Commit npm-generated lockfile and remove temporary workflow
+        working-directory: .
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add voice-worker/package-lock.json
+          git rm .github/workflows/voice-worker-lockfile-regenerate.yml
+          git commit -m "chore(voice-worker): regenerate npm lockfile [skip ci]"
+          git push origin HEAD:chore/voice-worker-lockfile-npm-regen
