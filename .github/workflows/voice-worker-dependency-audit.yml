@@ -6,6 +6,7 @@ on:
       - audit/voice-worker-dependency-security
     paths:
       - voice-worker/package.json
+      - voice-worker/src/agent.ts
 
 permissions:
   contents: write
