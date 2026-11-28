@@ -57,8 +57,9 @@ function logStreamFailure(stage: string, error: unknown) {
 }
 
 export class ReceptionistAgent extends Agent<Env, CallState> {
-  // Keep the DO resident for the life of the call (it holds an outbound STT socket).
-  static options = { hibernate: false };
+  // The active Nova-3 connection is an outbound WebSocket. Cloudflare does not
+  // hibernate a Durable Object while an outbound connection remains open, so
+  // the call stays resident without the removed Agents SDK hibernate override.
 
   initialState: CallState = {};
 
