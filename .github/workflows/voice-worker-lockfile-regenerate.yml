@@ -5,7 +5,6 @@ on:
     branches:
       - chore/voice-worker-lockfile-npm-regen
     paths:
-      - .github/workflows/voice-worker-lockfile-regenerate.yml
       - voice-worker/package.json
 
 permissions:
@@ -36,10 +35,10 @@ jobs:
           MCP_VERSION="$(node -p "require('./node_modules/@modelcontextprotocol/sdk/package.json').version")"
           echo "Resolved agents version: ${AGENTS_VERSION}"
           echo "Resolved MCP SDK version: ${MCP_VERSION}"
-          case "${AGENTS_VERSION}" in
-            0.34.*) ;;
-            *) echo "::error::Expected agents 0.34.x, got ${AGENTS_VERSION}"; exit 1 ;;
-          esac
+          test "${AGENTS_VERSION}" = "0.0.0-9631b6d" || {
+            echo "::error::Expected agents 0.0.0-9631b6d with hibernate typings, got ${AGENTS_VERSION}"
+            exit 1
+          }
           test "${MCP_VERSION}" = "1.32.2"
       - name: Inspect published Agents type declarations and versions
         run: |
