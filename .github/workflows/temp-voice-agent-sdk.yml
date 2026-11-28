@@ -1,0 +1,34 @@
+name: Temporary Voice Worker SDK Lockfile and Validation
+on:
+  push:
+    branches: [fix/voice-agent-hibernate-static-options]
+    paths:
+      - voice-worker/package.json
+      - .github/workflows/temp-voice-agent-sdk.yml
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx wrangler deploy --dry-run --outdir dist
+      - name: Commit regenerated lockfile if changed
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          if ! git diff --quiet -- package-lock.json; then
+            git add package-lock.json
+            git commit -m "chore(voice-worker): regenerate lockfile for Agents SDK upgrade"
+            git push
+          fi
