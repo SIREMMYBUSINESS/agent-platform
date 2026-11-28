@@ -6,6 +6,7 @@ on:
       - audit/voice-worker-dependency-security
     paths:
       - .github/workflows/voice-worker-dependency-audit.yml
+      - voice-worker/package.json
 
 permissions:
   contents: read
@@ -23,8 +24,17 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: voice-worker/package-lock.json
+      - name: Regenerate lockfile with npm
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+      - name: Verify candidate SDK and hibernation declaration
+        run: |
+          AGENTS_VERSION="$(node -p "require('./node_modules/agents/package.json').version")"
+          MCP_VERSION="$(node -p "require('./node_modules/@modelcontextprotocol/sdk/package.json').version")"
+          echo "agents=${AGENTS_VERSION}; MCP SDK=${MCP_VERSION}"
+          test "${AGENTS_VERSION}" = "0.0.0-ff9329f"
+          grep -R -n -m 3 "hibernate" node_modules/agents/dist/*.d.ts
       - name: Run npm security audit
         run: |
           set +e
@@ -42,3 +52,9 @@ jobs:
             },null,2));
           '
           exit "$AUDIT_EXIT"
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Full tests
+        run: npm test
+      - name: Wrangler dry run only
+        run: npx wrangler deploy --dry-run --outdir dist
