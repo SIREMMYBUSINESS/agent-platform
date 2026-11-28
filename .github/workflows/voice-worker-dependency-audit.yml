@@ -5,6 +5,7 @@ on:
     branches:
       - audit/voice-worker-dependency-security
     paths:
+      - .github/workflows/voice-worker-dependency-audit.yml
       - voice-worker/package.json
       - voice-worker/src/agent.ts
 
