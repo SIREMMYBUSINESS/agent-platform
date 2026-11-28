@@ -1,0 +1,44 @@
+name: One-time Voice Worker dependency security audit
+
+on:
+  push:
+    branches:
+      - audit/voice-worker-dependency-security
+    paths:
+      - .github/workflows/voice-worker-dependency-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: voice-worker/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run npm security audit
+        run: |
+          set +e
+          npm audit --json > npm-audit.json
+          AUDIT_EXIT=$?
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const a=JSON.parse(fs.readFileSync("npm-audit.json","utf8"));
+            console.log(JSON.stringify({
+              metadata:a.metadata?.vulnerabilities,
+              advisories:Object.entries(a.vulnerabilities ?? {}).map(([name,v])=>({
+                name,severity:v.severity,isDirect:v.isDirect,range:v.range,via:v.via,
+                fixAvailable:v.fixAvailable
+              }))
+            },null,2));
+          '
+          exit "$AUDIT_EXIT"
