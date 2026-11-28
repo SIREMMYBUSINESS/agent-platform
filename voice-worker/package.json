@@ -13,7 +13,7 @@
     "agents": "^0.34.1",
     "ai": "^7.0.170",
     "zod": "^4.6.7",
-    "@modelcontextprotocol/sdk": "1.32.1"
+    "@modelcontextprotocol/sdk": "1.32.2"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261128.1",
