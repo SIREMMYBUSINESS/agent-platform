@@ -6,6 +6,7 @@ on:
       - chore/voice-worker-lockfile-npm-regen
     paths:
       - .github/workflows/voice-worker-lockfile-regenerate.yml
+      - voice-worker/package.json
 
 permissions:
   contents: write
@@ -29,14 +30,17 @@ jobs:
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Clean install from regenerated lockfile
         run: npm ci --no-audit --no-fund
-      - name: Verify resolved Agents SDK version
+      - name: Verify resolved Agents and MCP SDK versions
         run: |
           AGENTS_VERSION="$(node -p "require('./node_modules/agents/package.json').version")"
+          MCP_VERSION="$(node -p "require('./node_modules/@modelcontextprotocol/sdk/package.json').version")"
           echo "Resolved agents version: ${AGENTS_VERSION}"
+          echo "Resolved MCP SDK version: ${MCP_VERSION}"
           case "${AGENTS_VERSION}" in
             0.34.*) ;;
             *) echo "::error::Expected agents 0.34.x, got ${AGENTS_VERSION}"; exit 1 ;;
           esac
+          test "${MCP_VERSION}" = "1.32.2"
       - name: Typecheck
         run: npm run typecheck
       - name: Run full test suite
