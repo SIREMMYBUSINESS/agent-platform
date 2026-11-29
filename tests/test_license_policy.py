@@ -93,6 +93,9 @@ def test_first_party_npm_requires_exact_private_unlicensed_package_identity():
     }
     assert is_first_party_npm("agent-platform-voice-worker@0.1.0", package)
     assert not is_first_party_npm("agent-platform-voice-worker@0.2.0", package)
+    web_package = {"name": "agent-platform-web", "private": True, "license": "UNLICENSED"}
+    assert is_first_party_npm("agent-platform-web@0.0.0", web_package)
+    assert not is_first_party_npm("other-package@0.0.0", web_package)
     assert not is_first_party_npm(
         "agent-platform-voice-worker@0.1.0",
         {**package, "private": False},
