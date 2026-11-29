@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
-from uuid import uuid4
+from threading import Barrier
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -28,18 +28,18 @@ from app.persistence.models import (
     AppointmentSlot,
     Business,
     ConsentRecord,
-    ConversationAssignment,
     Contact,
     Conversation,
+    ConversationAssignment,
     EventLog,
-    QueueTaskRecord,
-    Staff,
-    Service,
-    WorkspaceStaffMapping,
     Message,
+    QueueTaskRecord,
     RoutingRule,
+    Service,
+    Staff,
     Tenant,
     WorkflowStateRecord,
+    WorkspaceStaffMapping,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
