@@ -15,6 +15,7 @@ from scripts.check_license_policy import (
     "MIT",
     "Apache-2.0",
     "MPL-2.0",
+    "MIT-0",
     "(AFL-2.1 OR BSD-3-Clause)",
     "Apache-2.0 OR (GPL-3.0-only AND MIT)",
 ])
@@ -60,6 +61,7 @@ def test_with_requires_an_explicitly_approved_exception():
     ("Mozilla Public License 2.0 (MPL 2.0)", "MPL-2.0"),
     ("Apache Software License; MIT License", "Apache-2.0 AND MIT"),
     ("BSD License", "BSD-3-Clause"),
+    ("3-Clause BSD License", "BSD-3-Clause"),
     ("GNU Lesser General Public License v3 (LGPLv3)", "LGPL-3.0-only"),
     ("Creative Commons Attribution 4.0 International", "CC-BY-4.0"),
 ])
