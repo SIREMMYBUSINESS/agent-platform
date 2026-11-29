@@ -40,6 +40,11 @@ LEGACY_ALIASES = {
     "zlib license": "Zlib",
     "public domain": "Unlicense",
     "unlicense": "Unlicense",
+    "gnu lesser general public license v3 (lgplv3)": "LGPL-3.0-only",
+    "gnu general public license v3 (gplv3)": "GPL-3.0-only",
+    "gnu affero general public license v3": "AGPL-3.0-only",
+    "eclipse public license 2.0": "EPL-2.0",
+    "creative commons attribution 4.0 international": "CC-BY-4.0",
 }
 
 CLASSIFIER_ALIASES = {
@@ -50,6 +55,11 @@ CLASSIFIER_ALIASES = {
     "bsd 3-clause license": "BSD-3-Clause",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
     "python software foundation license": "PSF-2.0",
+    "gnu lesser general public license v3 (lgplv3)": "LGPL-3.0-only",
+    "gnu general public license v3 (gplv3)": "GPL-3.0-only",
+    "gnu affero general public license v3": "AGPL-3.0-only",
+    "eclipse public license 2.0": "EPL-2.0",
+    "creative commons attribution 4.0 international": "CC-BY-4.0",
 }
 
 ATTRIBUTION_LICENSES = {"CC-BY-4.0", "CC-BY-3.0"}
