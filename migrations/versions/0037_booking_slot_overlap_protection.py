@@ -1,6 +1,6 @@
 """Prevent overlapping occupied staff slots, including configured buffers."""
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 
@@ -35,7 +35,7 @@ def upgrade() -> None:
 
     # This data preflight requires a live connection. Alembic offline mode
     # renders DDL only and has no bind on which to run the conflict query.
-    if not op.get_context().is_offline_mode():
+    if not context.is_offline_mode():
         bind = op.get_bind()
         conflict = bind.execute(sa.text("""
             SELECT 1
