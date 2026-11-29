@@ -14,7 +14,7 @@ from pathlib import Path
 
 # SPDX identifiers approved for dependency use. Keep this list deliberately small.
 ALLOWED_LICENSES = {
-    "MIT", "ISC", "BSD", "BSD-2-Clause", "BSD-3-Clause",
+    "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause",
     "Apache-2.0", "PSF-2.0", "MPL-2.0", "Zlib", "CC0-1.0",
     "Unlicense", "BlueOak-1.0.0",
 }
@@ -30,7 +30,7 @@ LEGACY_ALIASES = {
     "apache 2.0": "Apache-2.0",
     "mozilla public license 2.0": "MPL-2.0",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
-    "bsd license": "BSD",
+    "bsd license": "BSD-3-Clause",
     "bsd 2-clause license": "BSD-2-Clause",
     "bsd 3-clause license": "BSD-3-Clause",
     "bsd 2-clause": "BSD-2-Clause",
@@ -45,7 +45,7 @@ LEGACY_ALIASES = {
 CLASSIFIER_ALIASES = {
     "apache software license": "Apache-2.0",
     "mit license": "MIT",
-    "bsd license": "BSD",
+    "bsd license": "BSD-3-Clause",
     "bsd 2-clause license": "BSD-2-Clause",
     "bsd 3-clause license": "BSD-3-Clause",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
@@ -254,13 +254,28 @@ def main():
         if not license_ok(lic):
             failures.append(f"Python dependency {name}: unapproved/unknown license {lic!r}")
 
+    npm_root_packages = {
+        package_data.get("name"): package_data
+        for package_data in (
+            load_json("voice-worker/package.json"),
+            load_json("web/package.json"),
+        )
+    }
+
     for npm_path in args.npm_json.split(","):
         npm_path = npm_path.strip()
         npm_items = load_json(npm_path)
         for package, info in npm_items.items():
             lic = info.get("licenses") if isinstance(info, dict) else info
-            if isinstance(info, dict) and info.get("licenseFile") is None:
-                pass
+            first_party = next(
+                (
+                    package_data for name, package_data in npm_root_packages.items()
+                    if package == f"{name}@{package_data.get('version')}"
+                ),
+                None,
+            )
+            if first_party and is_first_party_npm(package, first_party):
+                continue
             if not license_ok(lic):
                 if str(lic).strip() in ATTRIBUTION_LICENSES:
                     reason = "attribution license requires an explicitly reviewed entry in THIRD_PARTY_LICENSES.md"
