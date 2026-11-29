@@ -7,6 +7,8 @@ run this test. It creates and drops only a temporary schema in that database.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -15,13 +17,15 @@ from urllib.parse import urlsplit
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.persistence.models import (
     Appointment,
+    AppointmentSlot,
     Business,
     ConsentRecord,
     ConversationAssignment,
@@ -30,6 +34,7 @@ from app.persistence.models import (
     EventLog,
     QueueTaskRecord,
     Staff,
+    Service,
     WorkspaceStaffMapping,
     Message,
     RoutingRule,
@@ -87,6 +92,90 @@ def migrated_postgres_schema():
         admin_connection.commit()
         admin_connection.close()
         admin_engine.dispose()
+
+
+@pytest.mark.postgres
+def test_postgres_concurrent_buffered_slot_reservations_allow_only_one(migrated_postgres_schema):
+    """The exclusion constraint serializes overlapping occupied slots at commit."""
+    engine = migrated_postgres_schema
+    tenant_id = f"booking-tenant-{uuid4()}"
+    business_id = f"booking-business-{uuid4()}"
+    staff_id = uuid4()
+    service_id = uuid4()
+    first_slot_id = uuid4()
+    second_slot_id = uuid4()
+    start = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Booking concurrency tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Booking concurrency business",
+            vertical="general", region="US", timezone="UTC",
+        ))
+        session.flush()
+        session.add(Staff(
+            id=staff_id, tenant_id=tenant_id, business_id=business_id,
+            display_name="Concurrency staff",
+        ))
+        session.add(Service(
+            id=service_id, tenant_id=tenant_id, business_id=business_id,
+            name="Consultation", duration_minutes=30,
+        ))
+        session.flush()
+        session.add_all([
+            AppointmentSlot(
+                id=first_slot_id, tenant_id=tenant_id, business_id=business_id,
+                staff_id=staff_id, service_id=service_id,
+                starts_at=start, ends_at=start + timedelta(minutes=30),
+                buffer_before_minutes=0, buffer_after_minutes=15, status="available",
+            ),
+            AppointmentSlot(
+                id=second_slot_id, tenant_id=tenant_id, business_id=business_id,
+                staff_id=staff_id, service_id=service_id,
+                starts_at=start + timedelta(minutes=40),
+                ends_at=start + timedelta(minutes=70),
+                buffer_before_minutes=10, buffer_after_minutes=0, status="available",
+            ),
+        ])
+        session.commit()
+
+    # The appointment bodies do not overlap (09:00–09:30 and 09:40–10:10),
+    # but their occupied ranges do overlap once the 15/10 minute buffers apply.
+    barrier = Barrier(2)
+
+    def reserve(slot_id):
+        with Session(engine) as session:
+            barrier.wait(timeout=15)
+            try:
+                result = session.exec(
+                    update(AppointmentSlot)
+                    .where(
+                        AppointmentSlot.tenant_id == tenant_id,
+                        AppointmentSlot.id == slot_id,
+                        AppointmentSlot.status == "available",
+                    )
+                    .values(status="reserved")
+                )
+                assert result.rowcount == 1
+                session.commit()
+                return "reserved"
+            except IntegrityError:
+                session.rollback()
+                return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(reserve, (first_slot_id, second_slot_id)))
+
+    assert sorted(outcomes) == ["conflict", "reserved"]
+    with Session(engine) as session:
+        occupied = session.exec(
+            select(AppointmentSlot).where(
+                AppointmentSlot.tenant_id == tenant_id,
+                AppointmentSlot.status == "reserved",
+            )
+        ).all()
+    assert len(occupied) == 1
 
 
 @pytest.mark.postgres
