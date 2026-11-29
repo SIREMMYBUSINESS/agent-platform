@@ -63,10 +63,13 @@ def client():
                 id=service_id, tenant_id="tenant-1", business_id="biz-1",
                 name="Consultation", duration_minutes=30,
             ),
-            RoutingRule(
-                tenant_id="tenant-1", business_id="biz-1", weekday=3,
-                opens_at=time(9), closes_at=time(17), after_hours_action="voicemail",
-            ),
+            *[
+                RoutingRule(
+                    tenant_id="tenant-1", business_id="biz-1", weekday=weekday,
+                    opens_at=time(9), closes_at=time(17), after_hours_action="voicemail",
+                )
+                for weekday in range(7)
+            ],
         ])
         session.flush()
         session.add_all([
