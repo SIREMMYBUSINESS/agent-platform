@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 import pytest
@@ -8,7 +8,7 @@ from app.persistence.models import (
     CampaignEventLog, CampaignReply, CampaignEnrollment, CampaignStepRun, ContactChannelConsent,
     Lead, LeadStateTransition,
     QueueTaskRecord,
-    Appointment, AppointmentSlot, Service, Staff, Conversation,
+    Appointment, AppointmentSlot, Service, Staff, Conversation, RoutingRule,
 )
 from app.services.reply_parser_service import ReplyClassification, ReplyParserService
 from app.services.campaign_analytics_service import CampaignAnalyticsService
@@ -162,10 +162,20 @@ def test_positive_campaign_reply_queues_shared_appointment_workflow(campaign_cli
         )
         session.add_all([staff, service])
         session.flush()
+        session.add(RoutingRule(
+            tenant_id="tenant-a", business_id="business-a", weekday=0,
+            opens_at=time(0), closes_at=time(23, 59),
+        ))
+        now = datetime.now(UTC)
+        days_until_monday = (0 - now.weekday()) % 7
+        slot_day = (now + timedelta(days=days_until_monday)).date()
+        slot_start = datetime.combine(slot_day, time(9), tzinfo=UTC)
+        if slot_start <= now:
+            slot_start += timedelta(days=7)
         session.add(AppointmentSlot(
             tenant_id="tenant-a", business_id="business-a", staff_id=staff.id,
-            service_id=service.id, starts_at=datetime.now(UTC) + timedelta(days=1),
-            ends_at=datetime.now(UTC) + timedelta(days=1, minutes=30),
+            service_id=service.id, starts_at=slot_start,
+            ends_at=slot_start + timedelta(minutes=30),
         ))
         session.commit()
     assert task_values["domain"] == "scheduling"
