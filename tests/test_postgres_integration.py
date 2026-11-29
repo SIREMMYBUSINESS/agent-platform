@@ -70,7 +70,7 @@ def migrated_postgres_schema():
         admin_connection.commit()
         target_engine = create_engine(
             database_url,
-            connect_args={"options": f"-csearch_path={schema_name}"},
+            connect_args={"options": f"-csearch_path={schema_name},public"},
             poolclass=NullPool,
         )
         config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
