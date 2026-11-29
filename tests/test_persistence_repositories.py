@@ -378,9 +378,12 @@ def test_staff_availability_repositories_enforce_business_scope(repository_db):
             tenant_id="tenant-a", business_id="business-a",
             holiday_date=date(2026, 12, 25), name="Christmas",
         ))
-        assert schedule.id is not None
-        assert leave.id is not None
-        assert holiday.id is not None
+        schedule_id = schedule.id
+        leave_id = leave.id
+        holiday_id = holiday.id
+        assert schedule_id is not None
+        assert leave_id is not None
+        assert holiday_id is not None
 
     with make_uow(repository_db) as uow:
         schedules = uow.staff_weekly_schedules.list_for_business(
@@ -395,9 +398,9 @@ def test_staff_availability_repositories_enforce_business_scope(repository_db):
             tenant_id="tenant-a", business_id="business-a",
             start_date=date(2026, 12, 1), end_date=date(2026, 12, 31),
         )
-        assert [row.id for row in schedules] == [schedule.id]
-        assert [row.id for row in leave_rows] == [leave.id]
-        assert [row.id for row in holidays] == [holiday.id]
+        assert [row.id for row in schedules] == [schedule_id]
+        assert [row.id for row in leave_rows] == [leave_id]
+        assert [row.id for row in holidays] == [holiday_id]
         assert uow.staff_weekly_schedules.list_for_business(
             tenant_id="tenant-a", business_id="business-a2",
         ) == []
