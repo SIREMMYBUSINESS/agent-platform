@@ -33,35 +33,41 @@ def upgrade() -> None:
         "buffer_before_minutes >= 0 AND buffer_after_minutes >= 0",
     )
 
-    bind = op.get_bind()
-    conflict = bind.execute(sa.text("""
-        SELECT 1
-        FROM appointment_slots AS a
-        JOIN appointment_slots AS b
-          ON a.tenant_id = b.tenant_id
-         AND a.business_id = b.business_id
-         AND a.staff_id = b.staff_id
-         AND a.id < b.id
-        WHERE a.status IN ('reserved', 'booked')
-          AND b.status IN ('reserved', 'booked')
-          AND tstzrange(
-                a.starts_at - a.buffer_before_minutes * INTERVAL '1 minute',
-                a.ends_at + a.buffer_after_minutes * INTERVAL '1 minute',
-                '[)'
-              )
-              && tstzrange(
-                b.starts_at - b.buffer_before_minutes * INTERVAL '1 minute',
-                b.ends_at + b.buffer_after_minutes * INTERVAL '1 minute',
-                '[)'
-              )
-        LIMIT 1
-    """)).first()
-    if conflict is not None:
-        raise RuntimeError(
-            "Cannot enable booking overlap protection: existing reserved/booked slots overlap. "
-            "Resolve the conflicting reservations and retry the migration."
-        )
+    # This data preflight requires a live connection. Alembic offline mode
+    # renders DDL only and has no bind on which to run the conflict query.
+    if not op.get_context().is_offline_mode():
+        bind = op.get_bind()
+        conflict = bind.execute(sa.text("""
+            SELECT 1
+            FROM appointment_slots AS a
+            JOIN appointment_slots AS b
+              ON a.tenant_id = b.tenant_id
+             AND a.business_id = b.business_id
+             AND a.staff_id = b.staff_id
+             AND a.id < b.id
+            WHERE a.status IN ('reserved', 'booked')
+              AND b.status IN ('reserved', 'booked')
+              AND tsrange(
+                    (a.starts_at AT TIME ZONE 'UTC') - a.buffer_before_minutes * INTERVAL '1 minute',
+                    (a.ends_at AT TIME ZONE 'UTC') + a.buffer_after_minutes * INTERVAL '1 minute',
+                    '[)'
+                  )
+                  && tsrange(
+                    (b.starts_at AT TIME ZONE 'UTC') - b.buffer_before_minutes * INTERVAL '1 minute',
+                    (b.ends_at AT TIME ZONE 'UTC') + b.buffer_after_minutes * INTERVAL '1 minute',
+                    '[)'
+                  )
+            LIMIT 1
+        """)).first()
+        if conflict is not None:
+            raise RuntimeError(
+                "Cannot enable booking overlap protection: existing reserved/booked slots overlap. "
+                "Resolve the conflicting reservations and retry the migration."
+            )
 
+    # timestamptz +/- interval is not IMMUTABLE because it depends on timezone
+    # rules. Convert to UTC timestamp-without-time-zone first, then use tsrange.
+    # This keeps the exclusion expression immutable and preserves absolute times.
     op.execute("""
         ALTER TABLE appointment_slots
         ADD CONSTRAINT ex_appointment_slots_no_staff_overlap
@@ -69,9 +75,9 @@ def upgrade() -> None:
             tenant_id WITH =,
             business_id WITH =,
             staff_id WITH =,
-            (tstzrange(
-                starts_at - buffer_before_minutes * INTERVAL '1 minute',
-                ends_at + buffer_after_minutes * INTERVAL '1 minute',
+            (tsrange(
+                (starts_at AT TIME ZONE 'UTC') - buffer_before_minutes * INTERVAL '1 minute',
+                (ends_at AT TIME ZONE 'UTC') + buffer_after_minutes * INTERVAL '1 minute',
                 '[)'
             )) WITH &&
         )
