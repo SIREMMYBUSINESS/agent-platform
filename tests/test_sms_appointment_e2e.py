@@ -70,13 +70,20 @@ def test_sms_intake_appointment_calendar_invite_and_reminder(monkeypatch):
             ],
         ])
         session.flush()
+        # Keep generated appointments in a stable daytime window. Using the
+        # test runner's current wall-clock time can push a 30-minute slot past
+        # the 23:59 business-hours close when CI starts late in the evening.
         session.add_all([
             *[
                 AppointmentSlot(
                     tenant_id=tenant_id, business_id=business_id,
                     staff_id=staff_id, service_id=service_id,
-                    starts_at=now + timedelta(days=days),
-                    ends_at=now + timedelta(days=days, minutes=30),
+                    starts_at=datetime.combine(
+                        (now + timedelta(days=days)).date(), time(10), tzinfo=UTC,
+                    ),
+                    ends_at=datetime.combine(
+                        (now + timedelta(days=days)).date(), time(10, 30), tzinfo=UTC,
+                    ),
                 )
                 for days in (3, 4, 5)
             ],
