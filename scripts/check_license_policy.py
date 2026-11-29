@@ -41,7 +41,7 @@ def load_json(path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--python-json", required=True)
-    p.add_argument("--npm-json", required=True)
+    p.add_argument("--npm-json", required=True, help="Comma-separated npm audit JSON files")
     args = p.parse_args()
     failures = []
     python_items = load_json(args.python_json)
@@ -50,11 +50,12 @@ def main():
         lic = item.get("License", item.get("license", ""))
         if not license_ok(lic):
             failures.append(f"Python dependency {name}: unapproved/unknown license {lic!r}")
-    npm_items = load_json(args.npm_json)
-    for package, info in npm_items.items():
-        lic = info.get("licenses") if isinstance(info, dict) else info
-        if not license_ok(lic):
-            failures.append(f"npm dependency {package}: unapproved/unknown license {lic!r}")
+    for npm_path in args.npm_json.split(","):
+        npm_items = load_json(npm_path.strip())
+        for package, info in npm_items.items():
+            lic = info.get("licenses") if isinstance(info, dict) else info
+            if not license_ok(lic):
+                failures.append(f"npm dependency {package} ({npm_path.strip()}): unapproved/unknown license {lic!r}")
     for path in ("voice-worker/package.json", "web/package.json"):
         data = load_json(path)
         if data.get("license") != "UNLICENSED":
