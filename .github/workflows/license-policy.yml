@@ -58,7 +58,7 @@ jobs:
       - name: Audit web production dependencies (generate lockfile for CI)
         working-directory: web
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm ci --no-audit --no-fund && license-checker --production --json > ../web-licenses.json
-      - name: Publish dependency license reports for review
+      - name: Publish dependency license reports and generated web lockfile for review
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -67,6 +67,7 @@ jobs:
             python-licenses.json
             voice-worker-licenses.json
             web-licenses.json
+            web/package-lock.json
           if-no-files-found: warn
           retention-days: 7
       - name: Enforce proprietary metadata and approved dependency licenses
