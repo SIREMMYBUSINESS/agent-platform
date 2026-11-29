@@ -154,3 +154,15 @@ def test_message_staff_sender_migration_adds_and_drops_attribution_constraints(c
     assert "drop constraint fk_messages_sent_by_staff" in downgrade_sql
     assert "drop constraint ck_messages_sent_by_outbound_only" in downgrade_sql
     assert "drop column sent_by_staff_id" in downgrade_sql
+
+
+def test_booking_overlap_migration_renders_immutable_utc_ranges_offline(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0037_booking_slot_overlap_protection", sql=True)
+    sql = capsys.readouterr().out.lower()
+
+    assert "tsrange(" in sql
+    assert "starts_at at time zone 'utc'" in sql
+    assert "ends_at at time zone 'utc'" in sql
+    assert "ex_appointment_slots_no_staff_overlap" in sql
+    assert "tstzrange(" not in sql
