@@ -300,12 +300,13 @@ def main():
             if first_party and is_first_party_npm(package, first_party):
                 continue
             if not license_ok(lic):
+                normalized_license = normalize_legacy(lic)
                 if (
-                    str(lic).strip() in ATTRIBUTION_LICENSES
-                    and attribution_exception_approved(package, str(lic).strip(), third_party_text)
+                    normalized_license in ATTRIBUTION_LICENSES
+                    and attribution_exception_approved(package, normalized_license, third_party_text)
                 ):
                     continue
-                if str(lic).strip() in ATTRIBUTION_LICENSES:
+                if normalized_license in ATTRIBUTION_LICENSES:
                     reason = "attribution license requires an approved, version-specific entry in THIRD_PARTY_LICENSES.md"
                 else:
                     reason = "unapproved/unknown license"
