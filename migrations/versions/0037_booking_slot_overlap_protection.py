@@ -23,6 +23,11 @@ def upgrade() -> None:
         sa.Column("buffer_after_minutes", sa.Integer(), nullable=False, server_default="0"),
     )
     op.create_check_constraint(
+        "ck_appointment_slots_status",
+        "appointment_slots",
+        "status IN ('available', 'reserved', 'booked')",
+    )
+    op.create_check_constraint(
         "ck_appointment_slots_nonnegative_buffers",
         "appointment_slots",
         "buffer_before_minutes >= 0 AND buffer_after_minutes >= 0",
@@ -79,6 +84,7 @@ def downgrade() -> None:
         "ALTER TABLE appointment_slots "
         "DROP CONSTRAINT IF EXISTS ex_appointment_slots_no_staff_overlap"
     )
+    op.drop_constraint("ck_appointment_slots_status", "appointment_slots", type_="check")
     op.drop_constraint(
         "ck_appointment_slots_nonnegative_buffers", "appointment_slots", type_="check"
     )
