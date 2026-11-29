@@ -117,8 +117,16 @@ Scheduling uses provisioned active `services`, active `staff`, and future
 `appointment_slots` that reference the same tenant and business. Intake
 reserves one available slot and creates a proposed appointment. A subsequent
 affirmative inbound message confirms the latest proposal for that contact and
-marks the slot booked. Maintain slot availability through a trusted admin
-path; inbound data cannot create or change staff, services, or slots.
+marks the slot booked. PostgreSQL protects the occupied interval of every
+reserved or booked slot with a tenant/business/staff-scoped exclusion
+constraint. The interval includes the slot's `buffer_before_minutes` and
+`buffer_after_minutes`; both default to zero for existing slots and must be
+set by the trusted scheduling administration path when service buffers apply.
+Proposed appointments hold a reserved slot; confirmed appointments hold a
+booked slot; cancellation or conflict releases the slot to available. Completed
+appointments retain their booked slot as historical occupancy. Maintain slot
+availability through a trusted admin path; inbound data cannot create or
+change staff, services, or slots.
 
 Urgent phrases and requests the service cannot safely handle create an open
 `escalation_tickets` row and a `human.escalation.alert` event in the same
