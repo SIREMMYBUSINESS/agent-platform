@@ -207,9 +207,28 @@ class SchedulingService:
         if not choices:
             return None
 
-        # Refresh the mandatory availability inputs in this same UnitOfWork
-        # immediately before the conditional slot reservation.
-        staff = uow.staff.list_active(tenant_id=tenant_id, business_id=business_id)
+        # Lock candidate staff rows in stable order before the final availability
+        # read. Admin schedule, time-off and holiday mutations acquire the same
+        # rows, so either the booking or the admin change commits first; a booking
+        # never reuses availability read before a concurrent admin mutation.
+        lock_method = getattr(type(uow.staff), "get_active_for_update", None)
+        if lock_method is not None:
+            staff = []
+            for candidate_staff_id in sorted(
+                {slot.staff_id for slot in choices}, key=str,
+            ):
+                member = uow.staff.get_active_for_update(
+                    tenant_id=tenant_id,
+                    business_id=business_id,
+                    staff_id=candidate_staff_id,
+                )
+                if member is not None:
+                    staff.append(member)
+        else:
+            # Lightweight test doubles predating the row-lock repository API.
+            staff = uow.staff.list_active(
+                tenant_id=tenant_id, business_id=business_id,
+            )
         still_available = self._filter_available_slots(
             uow=uow, tenant_id=tenant_id, business_id=business_id,
             slots=choices, staff=staff,
