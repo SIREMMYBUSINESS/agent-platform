@@ -56,7 +56,7 @@ def test_with_requires_an_explicitly_approved_exception():
     ("Apache Software License", "Apache-2.0"),
     ("Mozilla Public License 2.0 (MPL 2.0)", "MPL-2.0"),
     ("Apache Software License; MIT License", "Apache-2.0 AND MIT"),
-    ("BSD License", "BSD"),
+    ("BSD License", "BSD-3-Clause"),
 ])
 def test_exact_legacy_aliases(legacy, expected):
     assert normalize_legacy(legacy) == expected
