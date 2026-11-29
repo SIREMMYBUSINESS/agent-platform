@@ -181,30 +181,29 @@ class StaffAvailabilityAdminService:
         start_utc, end_utc = starts_at.astimezone(UTC), ends_at.astimezone(UTC)
         if end_utc <= start_utc:
             raise ValueError("Time-off end must be after its start")
-        try:
-            with self._uow_factory() as uow:
-                member = uow.staff.get_active_for_update(
-                    tenant_id=tenant_id, business_id=business_id, staff_id=staff_id,
-                )
-                if member is None:
-                    raise StaffAvailabilityAdminNotFound
-                row = uow.staff_time_off.add(StaffTimeOff(
-                    tenant_id=tenant_id, business_id=business_id, staff_id=staff_id,
-                    starts_at=start_utc, ends_at=end_utc,
-                    reason=reason.strip() if reason and reason.strip() else None,
-                    active=True,
-                ))
-                uow.events.add(
-                    tenant_id=tenant_id, business_id=business_id, conversation_id=None,
-                    event_type="staff.time_off.created",
-                    payload={
-                        "staff_id": str(staff_id), "time_off_id": str(row.id),
-                        "actor_workspace_user_id": str(actor_id),
-                        "starts_at": start_utc.isoformat(), "ends_at": end_utc.isoformat(),
-                    },
-                    source="workspace_admin",
-                )
-                return _time_off_view(row)
+        with self._uow_factory() as uow:
+            member = uow.staff.get_active_for_update(
+                tenant_id=tenant_id, business_id=business_id, staff_id=staff_id,
+            )
+            if member is None:
+                raise StaffAvailabilityAdminNotFound
+            row = uow.staff_time_off.add(StaffTimeOff(
+                tenant_id=tenant_id, business_id=business_id, staff_id=staff_id,
+                starts_at=start_utc, ends_at=end_utc,
+                reason=reason.strip() if reason and reason.strip() else None,
+                active=True,
+            ))
+            uow.events.add(
+                tenant_id=tenant_id, business_id=business_id, conversation_id=None,
+                event_type="staff.time_off.created",
+                payload={
+                    "staff_id": str(staff_id), "time_off_id": str(row.id),
+                    "actor_workspace_user_id": str(actor_id),
+                    "starts_at": start_utc.isoformat(), "ends_at": end_utc.isoformat(),
+                },
+                source="workspace_admin",
+            )
+            return _time_off_view(row)
 
     def delete_time_off(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
