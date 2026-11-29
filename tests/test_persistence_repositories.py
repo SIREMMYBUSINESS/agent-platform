@@ -9,7 +9,10 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-from app.persistence.models import Business, Contact, Message, Staff, Tenant
+from app.persistence.models import (
+    Business, BusinessHoliday, Contact, Message, Staff, StaffTimeOff,
+    StaffWeeklySchedule, Tenant,
+)
 from app.persistence.repositories import (
     DuplicateEntityError,
     EntityNotFoundError,
@@ -355,3 +358,49 @@ def test_database_check_constraint_rejects_inbound_staff_attribution(repository_
                 sent_by_staff_id=UUID(int=101),
             ))
             session.flush()
+
+
+
+def test_staff_availability_repositories_enforce_business_scope(repository_db):
+    from datetime import UTC, date, datetime, time
+
+    with make_uow(repository_db) as uow:
+        schedule = uow.staff_weekly_schedules.add(StaffWeeklySchedule(
+            tenant_id="tenant-a", business_id="business-a", staff_id=UUID(int=101),
+            weekday=0, opens_at=time(9), closes_at=time(17),
+        ))
+        leave = uow.staff_time_off.add(StaffTimeOff(
+            tenant_id="tenant-a", business_id="business-a", staff_id=UUID(int=101),
+            starts_at=datetime(2026, 12, 1, 9, tzinfo=UTC),
+            ends_at=datetime(2026, 12, 1, 12, tzinfo=UTC),
+        ))
+        holiday = uow.business_holidays.add(BusinessHoliday(
+            tenant_id="tenant-a", business_id="business-a",
+            holiday_date=date(2026, 12, 25), name="Christmas",
+        ))
+        assert schedule.id is not None
+        assert leave.id is not None
+        assert holiday.id is not None
+
+    with make_uow(repository_db) as uow:
+        schedules = uow.staff_weekly_schedules.list_for_business(
+            tenant_id="tenant-a", business_id="business-a",
+        )
+        leave_rows = uow.staff_time_off.list_overlapping(
+            tenant_id="tenant-a", business_id="business-a",
+            starts_at=datetime(2026, 12, 1, 10, tzinfo=UTC),
+            ends_at=datetime(2026, 12, 1, 11, tzinfo=UTC),
+        )
+        holidays = uow.business_holidays.list_for_business(
+            tenant_id="tenant-a", business_id="business-a",
+            start_date=date(2026, 12, 1), end_date=date(2026, 12, 31),
+        )
+        assert [row.id for row in schedules] == [schedule.id]
+        assert [row.id for row in leave_rows] == [leave.id]
+        assert [row.id for row in holidays] == [holiday.id]
+        assert uow.staff_weekly_schedules.list_for_business(
+            tenant_id="tenant-a", business_id="business-a2",
+        ) == []
+        assert uow.business_holidays.list_for_business(
+            tenant_id="tenant-b", business_id="business-b",
+        ) == []
