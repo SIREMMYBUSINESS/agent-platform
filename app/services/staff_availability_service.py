@@ -23,7 +23,11 @@ class StaffAvailabilityService:
     @staticmethod
     def _utc(value: datetime) -> datetime | None:
         if value.tzinfo is None or value.utcoffset() is None:
-            return None
+            # AppointmentSlot and StaffTimeOff timestamps are stored as UTC
+            # instants. SQLite drops timezone metadata for DateTime(timezone=True),
+            # while PostgreSQL returns aware values; normalize the SQLite form
+            # to UTC rather than silently excluding every test/dev slot.
+            value = value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
 
     @staticmethod
