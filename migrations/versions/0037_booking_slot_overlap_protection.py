@@ -13,7 +13,7 @@ depends_on = None
 def upgrade() -> None:
     # btree_gist supplies GiST equality operator classes for tenant/business text
     # and staff UUID keys used alongside the range-overlap operator.
-    op.execute("CREATE EXTENSION IF NOT EXISTS btree_gist")
+    op.execute("CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public")
     op.add_column(
         "appointment_slots",
         sa.Column("buffer_before_minutes", sa.Integer(), nullable=False, server_default="0"),
