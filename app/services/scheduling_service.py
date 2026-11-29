@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import re
 from typing import Any
 
@@ -11,6 +11,7 @@ from app.persistence.models import Appointment
 from app.queue.contracts import QueueDomain
 from app.services.routing_service import RoutingService
 from app.services.scheduling_optimization import SchedulingOptimizationService
+from app.services.staff_availability_service import StaffAvailabilityService
 from app.services.appointment_reminder_service import AppointmentReminderService
 from app.services.crm_sync_service import CRMSyncService
 from app.services.contact_action_tokens import ContactActionTokens
@@ -34,6 +35,7 @@ class SchedulingService:
                  calendar_provider=None, public_app_url: str = "http://localhost:3000") -> None:
         self._routing = routing_service or RoutingService()
         self._optimizer = optimizer or SchedulingOptimizationService()
+        self._availability = StaffAvailabilityService(self._routing)
         self._reminders = AppointmentReminderService()
         self._crm = CRMSyncService()
         self._feedback = FeedbackEventCapture()
@@ -59,6 +61,72 @@ class SchedulingService:
         return SchedulingService.selection_index(normalized) is not None or any(
             phrase in normalized
             for phrase in ("confirm", "yes", "that works", "book it", "accept the time")
+        )
+
+    def _filter_available_slots(self, *, uow: Any, tenant_id: str, business_id: str,
+                                slots: list[object], staff: list[object]) -> list[object]:
+        """Apply mandatory business/staff availability using one UoW snapshot."""
+        if not slots:
+            return []
+        schedule_repo = getattr(uow, "staff_weekly_schedules", None)
+        time_off_repo = getattr(uow, "staff_time_off", None)
+        holiday_repo = getattr(uow, "business_holidays", None)
+        if schedule_repo is None or time_off_repo is None or holiday_repo is None:
+            # Missing availability infrastructure is a configuration failure, not
+            # permission to fall back to an unfiltered booking proposal.
+            return []
+
+        business = uow.businesses.get(tenant_id=tenant_id, business_id=business_id)
+        tenant = uow.tenants.get(tenant_id=tenant_id)
+        if business is None or tenant is None:
+            return []
+        region = None
+        if getattr(uow, "regions", None) is not None:
+            region_id = getattr(business, "region_id", None) or getattr(
+                tenant, "default_region_id", None,
+            )
+            if region_id:
+                region = uow.regions.get(tenant_id=tenant_id, region_id=region_id)
+        region_timezone = getattr(region, "timezone", None)
+        zone = self._routing.resolve_business_timezone(
+            business=business, tenant=tenant, region_timezone=region_timezone,
+        )
+        if zone is None:
+            return []
+
+        rules = uow.routing_rules.list_for_business(
+            tenant_id=tenant_id, business_id=business_id,
+        )
+        if not rules:
+            return []
+        schedules = schedule_repo.list_for_business(
+            tenant_id=tenant_id, business_id=business_id,
+        )
+        starts = [
+            self._as_utc(slot.starts_at) - timedelta(
+                minutes=max(0, int(getattr(slot, "buffer_before_minutes", 0) or 0)),
+            ) for slot in slots
+        ]
+        ends = [
+            self._as_utc(slot.ends_at) + timedelta(
+                minutes=max(0, int(getattr(slot, "buffer_after_minutes", 0) or 0)),
+            ) for slot in slots
+        ]
+        range_start, range_end = min(starts), max(ends)
+        time_off = time_off_repo.list_overlapping(
+            tenant_id=tenant_id, business_id=business_id,
+            starts_at=range_start, ends_at=range_end,
+        )
+        holidays = holiday_repo.list_for_business(
+            tenant_id=tenant_id, business_id=business_id,
+            start_date=range_start.astimezone(zone).date(),
+            end_date=range_end.astimezone(zone).date(),
+        )
+        return self._availability.filter_slots(
+            slots=slots, staff=staff, business=business, tenant=tenant,
+            business_rules=rules, staff_schedules=schedules,
+            staff_time_off=time_off, holidays=holidays,
+            region_timezone=region_timezone,
         )
 
     def propose(
@@ -93,21 +161,34 @@ class SchedulingService:
         available = uow.appointment_slots.list_available(
             tenant_id=tenant_id, business_id=business_id, after=now
         )
+        available = self._filter_available_slots(
+            uow=uow, tenant_id=tenant_id, business_id=business_id,
+            slots=[slot for slot in available if slot.service_id == service.id],
+            staff=staff,
+        )
         parsed_preferred_date = date.fromisoformat(preferred_date) if preferred_date else None
         parsed_preferred_time = (
             (time.fromisoformat(preferred_time[0]), time.fromisoformat(preferred_time[1]))
             if preferred_time else None
         )
         choices = self._optimizer.rank_slots(
-            [slot for slot in available if slot.service_id == service.id],
+            available,
             now=now, timezone_name=contact_timezone,
             preferred_date=parsed_preferred_date,
             preferred_weekday=preferred_weekday,
             preferred_time=parsed_preferred_time,
         )
         if choices and self._calendar is not None:
-            earliest = min(self._as_utc(slot.starts_at) for slot in choices)
-            latest = max(self._as_utc(slot.ends_at) for slot in choices)
+            earliest = min(
+                self._as_utc(slot.starts_at) - timedelta(
+                    minutes=max(0, int(getattr(slot, "buffer_before_minutes", 0) or 0)),
+                ) for slot in choices
+            )
+            latest = max(
+                self._as_utc(slot.ends_at) + timedelta(
+                    minutes=max(0, int(getattr(slot, "buffer_after_minutes", 0) or 0)),
+                ) for slot in choices
+            )
             events = self._calendar.availability(
                 tenant_id=tenant_id, business_id=business_id,
                 time_min=earliest.isoformat(), time_max=latest.isoformat(),
@@ -115,9 +196,26 @@ class SchedulingService:
             busy = [(self._event_time(event, "start"), self._event_time(event, "end"))
                     for event in events]
             choices = [slot for slot in choices if not any(
-                self._as_utc(slot.starts_at) < end and self._as_utc(slot.ends_at) > start
+                self._as_utc(slot.starts_at) - timedelta(
+                    minutes=max(0, int(getattr(slot, "buffer_before_minutes", 0) or 0)),
+                ) < end
+                and self._as_utc(slot.ends_at) + timedelta(
+                    minutes=max(0, int(getattr(slot, "buffer_after_minutes", 0) or 0)),
+                ) > start
                 for start, end in busy
             )]
+        if not choices:
+            return None
+
+        # Refresh the mandatory availability inputs in this same UnitOfWork
+        # immediately before the conditional slot reservation.
+        staff = uow.staff.list_active(tenant_id=tenant_id, business_id=business_id)
+        still_available = self._filter_available_slots(
+            uow=uow, tenant_id=tenant_id, business_id=business_id,
+            slots=choices, staff=staff,
+        )
+        available_ids = {slot.id for slot in still_available}
+        choices = [slot for slot in choices if slot.id in available_ids][:3]
         if not choices:
             return None
 

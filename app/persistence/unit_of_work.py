@@ -18,6 +18,7 @@ from app.persistence.provider_repositories import (
 from app.persistence.repositories import (
     SQLAppointmentRepository,
     SQLAppointmentSlotRepository,
+    SQLBusinessHolidayRepository,
     SQLBusinessRepository,
     SQLContactRepository,
     SQLConversationRepository,
@@ -27,6 +28,8 @@ from app.persistence.repositories import (
     SQLEscalationRepository,
     SQLServiceRepository,
     SQLStaffRepository,
+    SQLStaffTimeOffRepository,
+    SQLStaffWeeklyScheduleRepository,
     SQLTenantRepository,
     SQLWorkflowRepository,
 )
@@ -107,6 +110,9 @@ class UnitOfWork:
         self.routing_rules: SQLRoutingRuleRepository | None = None
         self.services: SQLServiceRepository | None = None
         self.staff: SQLStaffRepository | None = None
+        self.staff_weekly_schedules: SQLStaffWeeklyScheduleRepository | None = None
+        self.staff_time_off: SQLStaffTimeOffRepository | None = None
+        self.business_holidays: SQLBusinessHolidayRepository | None = None
         self.lead_sources: SQLLeadSourceRepository | None = None
         self.leads: SQLLeadRepository | None = None
         self.lead_enrichments: SQLLeadEnrichmentRepository | None = None
@@ -174,6 +180,9 @@ class UnitOfWork:
             self.routing_rules = SQLRoutingRuleRepository(self._session)
             self.services = SQLServiceRepository(self._session)
             self.staff = SQLStaffRepository(self._session)
+            self.staff_weekly_schedules = SQLStaffWeeklyScheduleRepository(self._session)
+            self.staff_time_off = SQLStaffTimeOffRepository(self._session)
+            self.business_holidays = SQLBusinessHolidayRepository(self._session)
             self.lead_sources = SQLLeadSourceRepository(self._session)
             self.leads = SQLLeadRepository(self._session)
             self.lead_enrichments = SQLLeadEnrichmentRepository(self._session)

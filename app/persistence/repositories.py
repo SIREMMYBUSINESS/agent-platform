@@ -8,7 +8,7 @@ belongs exclusively to the UnitOfWork.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Protocol, TypeVar
 from uuid import UUID, uuid4
 
@@ -22,12 +22,15 @@ from app.persistence.models import (
     Conversation,
     Appointment,
     AppointmentSlot,
+    BusinessHoliday,
     EventLog,
     EscalationTicket,
     Message,
     RoutingRule,
     Service,
     Staff,
+    StaffWeeklySchedule,
+    StaffTimeOff,
     Tenant,
     WorkflowStateRecord,
 )
@@ -728,6 +731,79 @@ class SQLStaffRepository:
         self._session.add(staff)
         self._session.flush()
         return staff
+
+
+class SQLStaffWeeklyScheduleRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def list_for_business(self, *, tenant_id: str, business_id: str) -> list[StaffWeeklySchedule]:
+        _require_tenant(tenant_id)
+        statement = select(StaffWeeklySchedule).where(
+            StaffWeeklySchedule.tenant_id == tenant_id,
+            StaffWeeklySchedule.business_id == business_id,
+            StaffWeeklySchedule.active.is_(True),
+        ).order_by(StaffWeeklySchedule.staff_id, StaffWeeklySchedule.weekday)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
+    def add(self, schedule: StaffWeeklySchedule) -> StaffWeeklySchedule:
+        _require_tenant(schedule.tenant_id)
+        self._session.add(schedule)
+        self._session.flush()
+        return schedule
+
+
+class SQLStaffTimeOffRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def list_overlapping(
+        self, *, tenant_id: str, business_id: str,
+        starts_at: datetime, ends_at: datetime,
+    ) -> list[StaffTimeOff]:
+        _require_tenant(tenant_id)
+        statement = select(StaffTimeOff).where(
+            StaffTimeOff.tenant_id == tenant_id,
+            StaffTimeOff.business_id == business_id,
+            StaffTimeOff.active.is_(True),
+            StaffTimeOff.starts_at < ends_at,
+            StaffTimeOff.ends_at > starts_at,
+        ).order_by(StaffTimeOff.staff_id, StaffTimeOff.starts_at)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
+    def add(self, time_off: StaffTimeOff) -> StaffTimeOff:
+        _require_tenant(time_off.tenant_id)
+        self._session.add(time_off)
+        self._session.flush()
+        return time_off
+
+
+class SQLBusinessHolidayRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def list_for_business(
+        self, *, tenant_id: str, business_id: str,
+        start_date: date | None = None, end_date: date | None = None,
+    ) -> list[BusinessHoliday]:
+        _require_tenant(tenant_id)
+        statement = select(BusinessHoliday).where(
+            BusinessHoliday.tenant_id == tenant_id,
+            BusinessHoliday.business_id == business_id,
+            BusinessHoliday.active.is_(True),
+        )
+        if start_date is not None:
+            statement = statement.where(BusinessHoliday.holiday_date >= start_date)
+        if end_date is not None:
+            statement = statement.where(BusinessHoliday.holiday_date <= end_date)
+        statement = statement.order_by(BusinessHoliday.holiday_date)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
+    def add(self, holiday: BusinessHoliday) -> BusinessHoliday:
+        _require_tenant(holiday.tenant_id)
+        self._session.add(holiday)
+        self._session.flush()
+        return holiday
 
 
 class SQLServiceRepository:
