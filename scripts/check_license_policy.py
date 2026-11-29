@@ -222,8 +222,15 @@ def is_first_party_python(name, pyproject):
 
 
 def is_first_party_npm(package, package_data):
+    name = package_data.get("name")
+    version = package_data.get("version")
+    identity_matches = (
+        package == f"${name}@{version}"
+        if version
+        else isinstance(name, str) and package.startswith(f"${name}@")
+    )
     return (
-        package == f"{package_data.get('name')}@{package_data.get('version')}"
+        identity_matches
         and package_data.get("private") is True
         and package_data.get("license") == "UNLICENSED"
     )
@@ -275,8 +282,8 @@ def main():
             lic = info.get("licenses") if isinstance(info, dict) else info
             first_party = next(
                 (
-                    package_data for name, package_data in npm_root_packages.items()
-                    if package == f"{name}@{package_data.get('version')}"
+                    package_data for package_data in npm_root_packages.values()
+                    if is_first_party_npm(package, package_data)
                 ),
                 None,
             )
@@ -296,13 +303,13 @@ def main():
 
     for package_file in ("voice-worker/package.json", "web/package.json"):
         package_data = load_json(package_file)
-        expected = f"{package_data.get('name')}@{package_data.get('version')}"
-        # First-party private packages are exempt only by exact name/version
-        # and only when package.json explicitly marks them private + UNLICENSED.
+        # If the package is present in the report, its exact package identity
+        # must satisfy the private + UNLICENSED first-party rule.
         for npm_path in args.npm_json.split(","):
             npm_items = load_json(npm_path.strip())
-            if expected in npm_items and not is_first_party_npm(expected, package_data):
-                failures.append(f"{package_file}: first-party package must be private and UNLICENSED")
+            for package in npm_items:
+                if package.startswith(f"${package_data.get('name')}@") and not is_first_party_npm(package, package_data):
+                    failures.append(f"{package_file}: first-party package must be private and UNLICENSED")
 
         if package_data.get("private") is not True or package_data.get("license") != "UNLICENSED":
             failures.append(f"{package_file}: expected private=true and license='UNLICENSED'")
