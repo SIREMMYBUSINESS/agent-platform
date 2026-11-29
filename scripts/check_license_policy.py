@@ -253,9 +253,11 @@ def attribution_exception_approved(package, license_id, third_party_text):
     return marker in third_party_text
 
 
-def python_license_exception_approved(package, license_id, third_party_text):
-    """Require an exact package-name and SPDX-license exception for Python deps."""
-    marker = f"Approved Python license exception: {package} | {license_id} |"
+def python_license_exception_approved(package, version, license_id, third_party_text):
+    """Require exact package, installed version, and SPDX license for Python exceptions."""
+    if not package or not version:
+        return False
+    marker = f"Approved Python license exception: {package}@{version} | {license_id} |"
     return marker in third_party_text
 
 
@@ -282,8 +284,9 @@ def main():
             continue
         if not lic or str(lic).strip().upper() == "UNKNOWN":
             lic = installed_python_license(name) or lic
+        version = item.get("Version", item.get("version", ""))
         normalized_license = normalize_legacy(lic)
-        if not license_ok(lic) and not python_license_exception_approved(name, normalized_license, third_party_text):
+        if not license_ok(lic) and not python_license_exception_approved(name, version, normalized_license, third_party_text):
             failures.append(f"Python dependency {name}: unapproved/unknown license {lic!r}")
 
     npm_root_packages = {
