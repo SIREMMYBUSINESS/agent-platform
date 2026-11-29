@@ -726,6 +726,34 @@ class SQLStaffRepository:
         )
         return _database_call(lambda: self._session.exec(statement).first())
 
+    def get_active_for_update(
+        self, *, tenant_id: str, business_id: str, staff_id: UUID,
+    ) -> Staff | None:
+        """Lock one active staff row while changing availability or reserving a slot."""
+        _require_tenant(tenant_id)
+        statement = select(Staff).where(
+            Staff.tenant_id == tenant_id,
+            Staff.business_id == business_id,
+            Staff.id == staff_id,
+            Staff.active.is_(True),
+        ).with_for_update()
+        return _database_call(lambda: self._session.exec(statement).first())
+
+    def lock_active_for_business(self, *, tenant_id: str, business_id: str) -> list[Staff]:
+        """Lock active staff rows in stable order for business-wide holiday changes."""
+        _require_tenant(tenant_id)
+        statement = (
+            select(Staff)
+            .where(
+                Staff.tenant_id == tenant_id,
+                Staff.business_id == business_id,
+                Staff.active.is_(True),
+            )
+            .order_by(Staff.id)
+            .with_for_update()
+        )
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
     def add(self, staff: Staff) -> Staff:
         _require_tenant(staff.tenant_id)
         self._session.add(staff)
@@ -746,7 +774,28 @@ class SQLStaffWeeklyScheduleRepository:
         ).order_by(StaffWeeklySchedule.staff_id, StaffWeeklySchedule.weekday)
         return _database_call(lambda: list(self._session.exec(statement).all()))
 
+    def list_for_staff(
+        self, *, tenant_id: str, business_id: str, staff_id: UUID,
+        include_inactive: bool = False,
+    ) -> list[StaffWeeklySchedule]:
+        _require_tenant(tenant_id)
+        statement = select(StaffWeeklySchedule).where(
+            StaffWeeklySchedule.tenant_id == tenant_id,
+            StaffWeeklySchedule.business_id == business_id,
+            StaffWeeklySchedule.staff_id == staff_id,
+        )
+        if not include_inactive:
+            statement = statement.where(StaffWeeklySchedule.active.is_(True))
+        statement = statement.order_by(StaffWeeklySchedule.weekday)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
     def add(self, schedule: StaffWeeklySchedule) -> StaffWeeklySchedule:
+        _require_tenant(schedule.tenant_id)
+        self._session.add(schedule)
+        self._session.flush()
+        return schedule
+
+    def save(self, schedule: StaffWeeklySchedule) -> StaffWeeklySchedule:
         _require_tenant(schedule.tenant_id)
         self._session.add(schedule)
         self._session.flush()
@@ -771,7 +820,37 @@ class SQLStaffTimeOffRepository:
         ).order_by(StaffTimeOff.staff_id, StaffTimeOff.starts_at)
         return _database_call(lambda: list(self._session.exec(statement).all()))
 
+    def list_for_staff(
+        self, *, tenant_id: str, business_id: str, staff_id: UUID,
+    ) -> list[StaffTimeOff]:
+        _require_tenant(tenant_id)
+        statement = select(StaffTimeOff).where(
+            StaffTimeOff.tenant_id == tenant_id,
+            StaffTimeOff.business_id == business_id,
+            StaffTimeOff.staff_id == staff_id,
+            StaffTimeOff.active.is_(True),
+        ).order_by(StaffTimeOff.starts_at, StaffTimeOff.id)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
+    def get_for_staff(
+        self, *, tenant_id: str, business_id: str, staff_id: UUID, time_off_id: UUID,
+    ) -> StaffTimeOff | None:
+        _require_tenant(tenant_id)
+        statement = select(StaffTimeOff).where(
+            StaffTimeOff.tenant_id == tenant_id,
+            StaffTimeOff.business_id == business_id,
+            StaffTimeOff.staff_id == staff_id,
+            StaffTimeOff.id == time_off_id,
+        )
+        return _database_call(lambda: self._session.exec(statement).first())
+
     def add(self, time_off: StaffTimeOff) -> StaffTimeOff:
+        _require_tenant(time_off.tenant_id)
+        self._session.add(time_off)
+        self._session.flush()
+        return time_off
+
+    def save(self, time_off: StaffTimeOff) -> StaffTimeOff:
         _require_tenant(time_off.tenant_id)
         self._session.add(time_off)
         self._session.flush()
@@ -799,7 +878,35 @@ class SQLBusinessHolidayRepository:
         statement = statement.order_by(BusinessHoliday.holiday_date)
         return _database_call(lambda: list(self._session.exec(statement).all()))
 
+    def get_by_date(
+        self, *, tenant_id: str, business_id: str, holiday_date: date,
+    ) -> BusinessHoliday | None:
+        _require_tenant(tenant_id)
+        statement = select(BusinessHoliday).where(
+            BusinessHoliday.tenant_id == tenant_id,
+            BusinessHoliday.business_id == business_id,
+            BusinessHoliday.holiday_date == holiday_date,
+        )
+        return _database_call(lambda: self._session.exec(statement).first())
+
+    def get_by_id(
+        self, *, tenant_id: str, business_id: str, holiday_id: UUID,
+    ) -> BusinessHoliday | None:
+        _require_tenant(tenant_id)
+        statement = select(BusinessHoliday).where(
+            BusinessHoliday.tenant_id == tenant_id,
+            BusinessHoliday.business_id == business_id,
+            BusinessHoliday.id == holiday_id,
+        )
+        return _database_call(lambda: self._session.exec(statement).first())
+
     def add(self, holiday: BusinessHoliday) -> BusinessHoliday:
+        _require_tenant(holiday.tenant_id)
+        self._session.add(holiday)
+        self._session.flush()
+        return holiday
+
+    def save(self, holiday: BusinessHoliday) -> BusinessHoliday:
         _require_tenant(holiday.tenant_id)
         self._session.add(holiday)
         self._session.flush()
