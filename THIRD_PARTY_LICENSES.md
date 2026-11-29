@@ -11,7 +11,13 @@ Before adding, upgrading, or removing dependencies:
 5. Record exceptions in this file with dependency name, version, license, scope, rationale, reviewer, and date.
 6. Re-run the CI license-policy workflow after dependency changes.
 
-CI scans Python and npm production dependency trees. It uses an allowlist for common permissive licenses and fails on blocked, unknown, or unrecognized license strings. The scanner is a screening control, not legal advice or a substitute for reviewing upstream license texts and transitive obligations.
+CI parses SPDX expressions using SPDX operator precedence: every term in an AND expression must be approved; an OR expression is accepted when at least one available licensing choice is approved; WITH exceptions require an explicit approved license/exception pair. Legacy package-manager labels are normalized only by exact aliases. Missing metadata is resolved from installed distribution metadata (PEP 639 license expressions, legacy license fields, then recognized OSI Trove classifiers); unresolved metadata remains a hard failure.
+
+First-party packages are excluded from the third-party allowlist only when their exact project/package identity is verified and the repository declares them proprietary/private. This is not a third-party license exception.
+
+Attribution licenses (for example CC-BY-4.0) are not treated as permissive-license allowlist entries. They require a version-specific review entry and preservation of the required attribution notice before CI can pass. Copyleft licenses such as LGPL remain blocked unless the project owner explicitly approves the exact dependency and a compliance plan.
+
+The scanner is a screening control, not legal advice or a substitute for reviewing upstream license texts and transitive obligations.
 
 ## Approved exceptions
 
