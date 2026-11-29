@@ -18,7 +18,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -163,6 +163,16 @@ def test_postgres_concurrent_buffered_slot_reservations_allow_only_one(migrated_
             except IntegrityError:
                 session.rollback()
                 return "conflict"
+            except OperationalError as exc:
+                # Concurrent GiST exclusion checks can deadlock while each
+                # transaction waits for the other's speculative tuple. PostgreSQL
+                # aborts one participant (40P01); treat that losing reservation
+                # attempt as a conflict, but only for this SQLSTATE.
+                sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+                session.rollback()
+                if sqlstate == "40P01":
+                    return "conflict"
+                raise
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         outcomes = list(executor.map(reserve, (first_slot_id, second_slot_id)))
