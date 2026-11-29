@@ -3,6 +3,7 @@ import pytest
 from scripts.check_license_policy import (
     LicenseExpressionError,
     SPDXParser,
+    attribution_exception_approved,
     is_first_party_npm,
     is_first_party_python,
     license_ok,
@@ -100,3 +101,12 @@ def test_first_party_npm_requires_exact_private_unlicensed_package_identity():
         "agent-platform-voice-worker@0.1.0",
         {**package, "license": "MIT"},
     )
+
+
+
+def test_attribution_license_requires_exact_versioned_approval_record():
+    package = "caniuse-lite@1.0.30001829"
+    assert not attribution_exception_approved(package, "CC-BY-4.0", "## Approved exceptions\nNone currently.")
+    record = "Approved attribution exception: caniuse-lite@1.0.30001829 | CC-BY-4.0 | Preserve upstream attribution notice."
+    assert attribution_exception_approved(package, "CC-BY-4.0", record)
+    assert not attribution_exception_approved("caniuse-lite@1.0.30001830", "CC-BY-4.0", record)
