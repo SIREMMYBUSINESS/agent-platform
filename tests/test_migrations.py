@@ -166,3 +166,18 @@ def test_booking_overlap_migration_renders_immutable_utc_ranges_offline(capsys):
     assert "ends_at at time zone 'utc'" in sql
     assert "ex_appointment_slots_no_staff_overlap" in sql
     assert "tstzrange(" not in sql
+
+
+
+def test_staff_availability_migration_renders_all_availability_tables(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0038_staff_availability_and_holidays", sql=True)
+    sql = capsys.readouterr().out.lower()
+    assert "add column schedule_mode" in sql
+    assert "inherit_business_hours" in sql
+    assert "create table staff_weekly_schedules" in sql
+    assert "create table staff_time_off" in sql
+    assert "create table business_holidays" in sql
+    assert "fk_staff_weekly_schedules_staff" in sql
+    assert "fk_staff_time_off_staff" in sql
+    assert "uq_business_holidays_business_date" in sql
