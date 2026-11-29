@@ -21,4 +21,4 @@ The scanner is a screening control, not legal advice or a substitute for reviewi
 
 ## Approved exceptions
 
-- `caniuse-lite@1.0.30001829` — `CC-BY-4.0` (approved as a version-specific data dependency exception). Preserve the upstream copyright and license notices, provide the required attribution, and retain those notices in this file and in every shipped distribution that includes the dependency. This approval does not extend to other `caniuse-lite` versions or to CC-BY-4.0 dependencies generally.
+Approved attribution exception: caniuse-lite@1.0.30001829 | CC-BY-4.0 | Approved as a version-specific data dependency exception. Preserve the upstream copyright and license notices, provide the required attribution, and retain those notices in this file and in every shipped distribution that includes the dependency. This approval does not extend to other `caniuse-lite` versions or to CC-BY-4.0 dependencies generally.
