@@ -123,12 +123,16 @@ def test_attribution_license_requires_exact_versioned_approval_record():
     assert not attribution_exception_approved("caniuse-lite@1.0.30001830", "CC-BY-4.0", record)
 
 
-def test_python_lgpl_exception_is_exact_to_psycopg_and_license():
-    record = (
-        "Approved Python license exception: psycopg | LGPL-3.0-only | "
-        "Approved for the Python psycopg package only; binary distribution remains blocked."
-    )
-    assert python_license_exception_approved("psycopg", "LGPL-3.0-only", record)
-    assert not python_license_exception_approved("psycopg-binary", "LGPL-3.0-only", record)
-    assert not python_license_exception_approved("psycopg", "GPL-3.0-only", record)
-    assert not python_license_exception_approved("psycopg3", "LGPL-3.0-only", record)
+def test_python_lgpl_exceptions_are_exact_to_package_version_and_license():
+    record = "\\n".join([
+        "Approved Python license exception: psycopg@3.3.9 | LGPL-3.0-only | Python adapter exception.",
+        "Approved Python license exception: psycopg-binary@3.3.9 | LGPL-3.0-only | Bundled libpq exception.",
+    ])
+    assert python_license_exception_approved("psycopg", "3.3.9", "LGPL-3.0-only", record)
+    assert python_license_exception_approved("psycopg-binary", "3.3.9", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg", "3.3.10", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg-binary", "3.3.10", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg3", "3.3.9", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg", "3.3.9", "GPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg-binary", "3.3.9", "MIT", record)
+    assert not python_license_exception_approved("psycopg", "", "LGPL-3.0-only", record)
