@@ -33,6 +33,8 @@ The health endpoint is `GET http://127.0.0.1:8000/health`.
 
 ## Database schema
 
+**Current migration head:** `0037_booking_slot_overlap_protection` (37 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
 ```bash
@@ -513,7 +515,7 @@ Troubleshooting: missing calendar configuration is retried then dead-lettered as
 
 This section supersedes the older receptionist workflow notes above. Outbound SMS/email responses are policy checked, recorded on the message, and queued to the outreach worker; chat responses are returned by the synchronous chat endpoint. Confirmed appointments enqueue calendar sync, 24-hour/1-hour reminders when still upcoming, completion follow-up, and optional CRM activity records. Calendar availability is checked when proposing and again when confirming; conflicts release the prior slot and propose another available slot. Outreach replies classified as appointment requests enqueue the same scheduling proposal service and carry campaign/enrollment links through booking and completion analytics.
 
-Apply migrations through `0024_outreach_dry_run_status`. Set `WORKFLOW_DRY_RUN=true` on workers to record outbound SMS/email, calendar, CRM, and staff notification plans without provider calls. Legacy campaign message execution also runs from the durable outreach queue; dry-run marks the message `dry_run` and does not call the provider. Escalation tickets are durable and available in the authenticated inbox; configure staff email and a knowledge adapter for those optional integrations.
+Historical Phase 6 schema baseline: `0024_outreach_dry_run_status`. For deployments, apply the current migration head stated above. Set `WORKFLOW_DRY_RUN=true` on workers to record outbound SMS/email, calendar, CRM, and staff notification plans without provider calls. Legacy campaign message execution also runs from the durable outreach queue; dry-run marks the message `dry_run` and does not call the provider. Escalation tickets are durable and available in the authenticated inbox; configure staff email and a knowledge adapter for those optional integrations.
 
 ### Phase 6 workflow updates
 
@@ -645,7 +647,7 @@ npm run dev
 
 Open `http://localhost:3000`. The API key is held in browser memory for the session and is sent only to the API. Grant the principal `business_onboarder` for template retrieval, provisioning, health checks, and go-live. Configure the API's CORS or same-origin reverse proxy for the admin origin before deployment. The UI selects Twilio and Google Calendar by default; optional SendGrid/SMTP and HubSpot/Salesforce adapters can be selected. Put provider credentials in the protected tenant/business secret manager. Health checks verify required credential configuration and region policy; they do not make live provider API calls.
 
-Provision and migrate the platform through `0028_dental_vertical_onboarding` first. Select the tenant's already approved region; the client cannot set tenant identity, policy, or residency. The backend validates timezone and region against tenant configuration, then persists the business, profile, hours, services, staff, and regional audit record transactionally. The `POST /businesses/{business_id}/onboarding/go-live` action requires a passing health check.
+The Phase 7 onboarding feature was introduced at `0028_dental_vertical_onboarding`; for deployments, apply the current migration head stated above. Select the tenant's already approved region; the client cannot set tenant identity, policy, or residency. The backend validates timezone and region against tenant configuration, then persists the business, profile, hours, services, staff, and regional audit record transactionally. The `POST /businesses/{business_id}/onboarding/go-live` action requires a passing health check.
 
 For intake, provision the patient/contact and consent through trusted flows, then call `POST /businesses/{business_id}/vertical-intakes` with `contact_id`, channel, and an idempotency key. Submit each sequential response to `/businesses/{business_id}/vertical-intakes/{session_id}/answers` with a new idempotency key. Every answer is persisted with the conversation and event. Urgent symptom phrases create a human escalation. Completed intake proposes a slot through the existing scheduling service and queues a policy-checked response.
 
