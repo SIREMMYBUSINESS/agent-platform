@@ -916,7 +916,7 @@ def test_duplicate_inbound_requests_create_independent_persisted_conversations(c
 def test_after_hours_chat_routes_to_configured_voicemail(client):
     engine = client.app.state.inbound_test_engine
     with Session(engine) as session:
-        rule = session.exec(select(RoutingRule)).one()
+        rule = session.exec(select(RoutingRule).where(RoutingRule.weekday == 3)).one()
         rule.opens_at = time(14)
         session.commit()
     payload = valid_inbound_payload()
