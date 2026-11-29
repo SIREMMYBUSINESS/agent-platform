@@ -353,6 +353,9 @@ class IntakeService:
                 region_id = getattr(business, "region_id", None) or getattr(tenant, "default_region_id", None)
                 if region_id:
                     region_config = uow.regions.get(tenant_id=tenant_id, region_id=region_id)
+            holidays = uow.business_holidays.list_for_business(
+                tenant_id=tenant_id, business_id=business.id,
+            )
             routing = self._routing.evaluate(
                 business=business,
                 contact=contact,
@@ -360,6 +363,7 @@ class IntakeService:
                 rules=rules,
                 now=now,
                 region_timezone=getattr(region_config, "timezone", None),
+                holidays=holidays,
             )
             self._transition(
                 uow,
