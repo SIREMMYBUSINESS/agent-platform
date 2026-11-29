@@ -149,7 +149,7 @@ def test_tenant_consistency_is_encoded_as_composite_foreign_keys():
 
 def test_appointment_slot_model_declares_occupancy_buffers_and_states():
     slots = SQLModel.metadata.tables["appointment_slots"]
-    assert {"buffer_before_minutes", "buffer_after_minutes"} <= set(slots.columns)
+    assert {"buffer_before_minutes", "buffer_after_minutes"} <= set(slots.columns.keys())
     checks = {constraint.name for constraint in slots.constraints}
     assert "ck_appointment_slots_nonnegative_buffers" in checks
     assert "ck_appointment_slots_status" in checks
