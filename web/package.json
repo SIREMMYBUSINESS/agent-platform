@@ -29,5 +29,6 @@
     "vite": "^7.0.0",
     "vite-tsconfig-paths": "5.1.4",
     "wrangler": "4.136.1"
-  }
+  },
+  "license": "UNLICENSED"
 }
