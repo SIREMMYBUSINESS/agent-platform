@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
+from app.persistence.repositories import DuplicateEntityError
 
 from app.persistence.models import BusinessHoliday, StaffTimeOff, StaffWeeklySchedule
 from app.persistence.unit_of_work import UnitOfWork
@@ -30,11 +30,17 @@ def _schedule_view(row: StaffWeeklySchedule) -> dict:
 
 
 def _time_off_view(row: StaffTimeOff) -> dict:
+    starts_at = row.starts_at
+    ends_at = row.ends_at
+    if starts_at.tzinfo is None or starts_at.utcoffset() is None:
+        starts_at = starts_at.replace(tzinfo=UTC)
+    if ends_at.tzinfo is None or ends_at.utcoffset() is None:
+        ends_at = ends_at.replace(tzinfo=UTC)
     return {
         "id": row.id,
         "staff_id": row.staff_id,
-        "starts_at": row.starts_at,
-        "ends_at": row.ends_at,
+        "starts_at": starts_at.astimezone(UTC),
+        "ends_at": ends_at.astimezone(UTC),
         "reason": row.reason,
         "active": row.active,
     }
@@ -199,8 +205,6 @@ class StaffAvailabilityAdminService:
                     source="workspace_admin",
                 )
                 return _time_off_view(row)
-        except IntegrityError:
-            raise StaffAvailabilityAdminConflict("Time-off record conflicts with existing data") from None
 
     def delete_time_off(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
@@ -272,7 +276,7 @@ class StaffAvailabilityAdminService:
                     source="workspace_admin",
                 )
                 return _holiday_view(row)
-        except IntegrityError:
+        except DuplicateEntityError:
             raise StaffAvailabilityAdminConflict("A holiday is already configured for this date") from None
 
     def delete_holiday(
