@@ -35,9 +35,13 @@ class BusinessHoursService:
             tenant_id=principal.tenant_id, business_id=business.id,
         )
         region = self._region_config(uow, principal.tenant_id, business, tenant)
+        holidays = uow.business_holidays.list_for_business(
+            tenant_id=principal.tenant_id, business_id=business.id,
+        )
         return self._routing.evaluate(business=business, contact=None, tenant=tenant,
                                       rules=rules, now=now,
-                                      region_timezone=getattr(region, "timezone", None))
+                                      region_timezone=getattr(region, "timezone", None),
+                                      holidays=holidays)
 
     def within_business_hours(self, principal: AuthenticatedPrincipal, *, uow,
                               business_id: str, at: datetime) -> bool:
@@ -59,6 +63,10 @@ class BusinessHoursService:
         rules = uow.routing_rules.list_for_business(
             tenant_id=principal.tenant_id, business_id=business_id,
         )
+        holidays = uow.business_holidays.list_for_business(
+            tenant_id=principal.tenant_id, business_id=business_id,
+        )
+        holiday_dates = {item.holiday_date for item in holidays if item.active}
         by_day = {rule.weekday: rule for rule in rules if rule.active}
         tenant = uow.tenants.get(tenant_id=principal.tenant_id)
         business = uow.businesses.get(tenant_id=principal.tenant_id, business_id=business_id)
@@ -67,7 +75,7 @@ class BusinessHoursService:
         for offset in range(15):
             day: date = local_after.date() + timedelta(days=offset)
             rule = by_day.get(day.weekday())
-            if rule is None:
+            if rule is None or day in holiday_dates:
                 continue
             local_candidate = datetime.combine(day, rule.opens_at).replace(tzinfo=zone)
             candidate = local_candidate.astimezone(UTC)
@@ -78,7 +86,8 @@ class BusinessHoursService:
                 continue
             result = self._routing.evaluate(business=business, contact=None,
                 tenant=tenant, rules=rules, now=candidate,
-                region_timezone=getattr(region, "timezone", None))
+                region_timezone=getattr(region, "timezone", None),
+                holidays=holidays)
             if result.safely_configured and result.is_open:
                 return candidate
         return None
