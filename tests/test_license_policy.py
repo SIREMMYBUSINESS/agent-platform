@@ -15,6 +15,7 @@ from scripts.check_license_policy import (
     "MIT",
     "Apache-2.0",
     "MPL-2.0",
+    "MIT-0",
     "(AFL-2.1 OR BSD-3-Clause)",
     "Apache-2.0 OR (GPL-3.0-only AND MIT)",
 ])
@@ -60,6 +61,7 @@ def test_with_requires_an_explicitly_approved_exception():
     ("Mozilla Public License 2.0 (MPL 2.0)", "MPL-2.0"),
     ("Apache Software License; MIT License", "Apache-2.0 AND MIT"),
     ("BSD License", "BSD-3-Clause"),
+    ("3-Clause BSD License", "BSD-3-Clause"),
     ("GNU Lesser General Public License v3 (LGPLv3)", "LGPL-3.0-only"),
     ("Creative Commons Attribution 4.0 International", "CC-BY-4.0"),
 ])
@@ -114,6 +116,7 @@ def test_first_party_npm_requires_exact_private_unlicensed_package_identity():
 def test_attribution_license_requires_exact_versioned_approval_record():
     package = "caniuse-lite@1.0.30001829"
     assert not attribution_exception_approved(package, "CC-BY-4.0", "## Approved exceptions\nNone currently.")
-    record = "Approved attribution exception: caniuse-lite@1.0.30001829 | CC-BY-4.0 | Preserve upstream attribution notice."
+    record = "Approved attribution exception: caniuse-lite@1.0.30001829 | CC-BY-4.0 | Preserve upstream copyright and license notices and provide required attribution in THIRD_PARTY_LICENSES.md and shipped distributions."
     assert attribution_exception_approved(package, "CC-BY-4.0", record)
+    assert not attribution_exception_approved(package, "CC-BY-3.0", record)
     assert not attribution_exception_approved("caniuse-lite@1.0.30001830", "CC-BY-4.0", record)

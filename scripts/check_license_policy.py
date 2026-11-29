@@ -16,7 +16,7 @@ from pathlib import Path
 ALLOWED_LICENSES = {
     "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause",
     "Apache-2.0", "PSF-2.0", "MPL-2.0", "Zlib", "CC0-1.0",
-    "Unlicense", "BlueOak-1.0.0",
+    "Unlicense", "BlueOak-1.0.0", "MIT-0",
 }
 # Exceptions are not implicitly approved by approving the underlying license.
 ALLOWED_EXCEPTIONS = set()
@@ -33,6 +33,7 @@ LEGACY_ALIASES = {
     "bsd license": "BSD-3-Clause",
     "bsd 2-clause license": "BSD-2-Clause",
     "bsd 3-clause license": "BSD-3-Clause",
+    "3-clause bsd license": "BSD-3-Clause",
     "bsd 2-clause": "BSD-2-Clause",
     "bsd 3-clause": "BSD-3-Clause",
     "python software foundation license": "PSF-2.0",
@@ -53,6 +54,7 @@ CLASSIFIER_ALIASES = {
     "bsd license": "BSD-3-Clause",
     "bsd 2-clause license": "BSD-2-Clause",
     "bsd 3-clause license": "BSD-3-Clause",
+    "3-clause bsd license": "BSD-3-Clause",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
     "python software foundation license": "PSF-2.0",
     "gnu lesser general public license v3 (lgplv3)": "LGPL-3.0-only",
