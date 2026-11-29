@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Column,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -814,6 +815,10 @@ class Staff(SQLModel, table=True):
     __tablename__ = "staff"
     __table_args__ = (
         PrimaryKeyConstraint("id", name="pk_staff"),
+        CheckConstraint(
+            "schedule_mode IN ('inherit_business_hours', 'custom')",
+            name="ck_staff_schedule_mode",
+        ),
         UniqueConstraint("tenant_id", "business_id", "id", name="uq_staff_tenant_business_id"),
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], name="fk_staff_tenant_id_tenants"),
         ForeignKeyConstraint(
@@ -829,6 +834,115 @@ class Staff(SQLModel, table=True):
     business_id: str
     display_name: str
     email: Optional[str] = None
+    active: bool = True
+    schedule_mode: str = Field(
+        default="inherit_business_hours",
+        sa_column=Column(String(32), nullable=False, server_default="inherit_business_hours"),
+    )
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
+class StaffWeeklySchedule(SQLModel, table=True):
+    """One local-time weekly availability window per staff member and weekday."""
+
+    __tablename__ = "staff_weekly_schedules"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_staff_weekly_schedules"),
+        CheckConstraint("weekday >= 0 AND weekday <= 6", name="ck_staff_weekly_schedules_weekday"),
+        CheckConstraint("opens_at != closes_at", name="ck_staff_weekly_schedules_hours"),
+        UniqueConstraint(
+            "tenant_id", "business_id", "staff_id", "weekday",
+            name="uq_staff_weekly_schedules_staff_day",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "business_id", "staff_id"],
+            ["staff.tenant_id", "staff.business_id", "staff.id"],
+            name="fk_staff_weekly_schedules_staff",
+        ),
+        Index(
+            "ix_staff_weekly_schedules_scope",
+            "tenant_id", "business_id", "staff_id", "weekday", "active",
+        ),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str
+    business_id: str
+    staff_id: UUID
+    weekday: int
+    opens_at: time
+    closes_at: time
+    active: bool = True
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
+class StaffTimeOff(SQLModel, table=True):
+    """A UTC, half-open staff unavailability interval."""
+
+    __tablename__ = "staff_time_off"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_staff_time_off"),
+        CheckConstraint("ends_at > starts_at", name="ck_staff_time_off_end_after_start"),
+        ForeignKeyConstraint(
+            ["tenant_id", "business_id", "staff_id"],
+            ["staff.tenant_id", "staff.business_id", "staff.id"],
+            name="fk_staff_time_off_staff",
+        ),
+        Index(
+            "ix_staff_time_off_scope_interval",
+            "tenant_id", "business_id", "staff_id", "starts_at", "ends_at",
+        ),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str
+    business_id: str
+    staff_id: UUID
+    starts_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    ends_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    reason: str | None = Field(default=None, max_length=500)
+    active: bool = True
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
+class BusinessHoliday(SQLModel, table=True):
+    """Business-wide local-date closure; one active/inactive record per date."""
+
+    __tablename__ = "business_holidays"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_business_holidays"),
+        UniqueConstraint(
+            "tenant_id", "business_id", "holiday_date",
+            name="uq_business_holidays_business_date",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["tenants.id"], name="fk_business_holidays_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "business_id"],
+            ["businesses.tenant_id", "businesses.id"],
+            name="fk_business_holidays_business",
+        ),
+        Index(
+            "ix_business_holidays_scope_date_active",
+            "tenant_id", "business_id", "holiday_date", "active",
+        ),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str
+    business_id: str
+    holiday_date: date = Field(sa_column=Column(Date, nullable=False))
+    name: str = Field(max_length=160)
     active: bool = True
     created_at: datetime = Field(
         default_factory=utc_now,
