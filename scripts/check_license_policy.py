@@ -225,9 +225,9 @@ def is_first_party_npm(package, package_data):
     name = package_data.get("name")
     version = package_data.get("version")
     identity_matches = (
-        package == f"${name}@{version}"
+        package == f"{name}@{version}"
         if version
-        else isinstance(name, str) and package.startswith(f"${name}@")
+        else isinstance(name, str) and package.startswith(f"{name}@")
     )
     return (
         identity_matches
@@ -308,7 +308,7 @@ def main():
         for npm_path in args.npm_json.split(","):
             npm_items = load_json(npm_path.strip())
             for package in npm_items:
-                if package.startswith(f"${package_data.get('name')}@") and not is_first_party_npm(package, package_data):
+                if package.startswith(f"{package_data.get('name')}@") and not is_first_party_npm(package, package_data):
                     failures.append(f"{package_file}: first-party package must be private and UNLICENSED")
 
         if package_data.get("private") is not True or package_data.get("license") != "UNLICENSED":
