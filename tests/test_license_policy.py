@@ -3,6 +3,8 @@ import pytest
 from scripts.check_license_policy import (
     LicenseExpressionError,
     SPDXParser,
+    is_first_party_npm,
+    is_first_party_python,
     license_ok,
     normalize_legacy,
 )
@@ -71,3 +73,30 @@ def test_exact_legacy_aliases(legacy, expected):
 def test_malformed_spdx_expressions_are_rejected(expression):
     with pytest.raises(LicenseExpressionError):
         SPDXParser(expression).parse()
+
+
+
+def test_first_party_python_requires_exact_proprietary_project_metadata():
+    project = {"name": "agent-platform", "license": "LicenseRef-Proprietary"}
+    assert is_first_party_python("agent-platform", project)
+    assert not is_first_party_python("another-package", project)
+    assert not is_first_party_python("agent-platform", {"name": "agent-platform", "license": "MIT"})
+
+
+def test_first_party_npm_requires_exact_private_unlicensed_package_identity():
+    package = {
+        "name": "agent-platform-voice-worker",
+        "version": "0.1.0",
+        "private": True,
+        "license": "UNLICENSED",
+    }
+    assert is_first_party_npm("agent-platform-voice-worker@0.1.0", package)
+    assert not is_first_party_npm("agent-platform-voice-worker@0.2.0", package)
+    assert not is_first_party_npm(
+        "agent-platform-voice-worker@0.1.0",
+        {**package, "private": False},
+    )
+    assert not is_first_party_npm(
+        "agent-platform-voice-worker@0.1.0",
+        {**package, "license": "MIT"},
+    )
