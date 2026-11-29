@@ -8,6 +8,7 @@ from scripts.check_license_policy import (
     is_first_party_python,
     license_ok,
     normalize_legacy,
+    python_license_exception_approved,
 )
 
 
@@ -120,3 +121,14 @@ def test_attribution_license_requires_exact_versioned_approval_record():
     assert attribution_exception_approved(package, "CC-BY-4.0", record)
     assert not attribution_exception_approved(package, "CC-BY-3.0", record)
     assert not attribution_exception_approved("caniuse-lite@1.0.30001830", "CC-BY-4.0", record)
+
+
+def test_python_lgpl_exception_is_exact_to_psycopg_and_license():
+    record = (
+        "Approved Python license exception: psycopg | LGPL-3.0-only | "
+        "Approved for the Python psycopg package only; binary distribution remains blocked."
+    )
+    assert python_license_exception_approved("psycopg", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg-binary", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg", "GPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg3", "LGPL-3.0-only", record)
