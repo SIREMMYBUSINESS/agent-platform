@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -195,7 +195,7 @@ def test_time_off_requires_timezone_and_is_normalized_to_utc(availability_admin_
     assert removed.status_code == 204
     assert ctx["client"].get(url).json()["items"] == []
     with Session(ctx["engine"]) as session:
-        persisted = session.get(StaffTimeOff, record_id)
+        persisted = session.get(StaffTimeOff, UUID(record_id))
     assert persisted.active is False
 
 
