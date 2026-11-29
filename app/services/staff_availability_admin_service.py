@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from app.persistence.repositories import DuplicateEntityError
@@ -171,7 +171,7 @@ class StaffAvailabilityAdminService:
 
     def create_time_off(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
-        starts_at, ends_at, reason: str | None, actor_id: UUID,
+        starts_at: datetime, ends_at: datetime, reason: str | None, actor_id: UUID,
     ) -> dict:
         if (
             starts_at.tzinfo is None or starts_at.utcoffset() is None
@@ -242,7 +242,7 @@ class StaffAvailabilityAdminService:
 
     def create_holiday(
         self, *, tenant_id: str, business_id: str,
-        holiday_date, name: str, actor_id: UUID,
+        holiday_date: date, name: str, actor_id: UUID,
     ) -> dict:
         normalized_name = name.strip()
         if not normalized_name:
