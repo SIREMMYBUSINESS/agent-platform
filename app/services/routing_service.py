@@ -30,6 +30,17 @@ class RoutingService:
         except (ZoneInfoNotFoundError, ValueError):
             return None
 
+    @classmethod
+    def resolve_business_timezone(
+        cls, *, business: object, tenant: object, region_timezone: str | None = None,
+    ) -> ZoneInfo | None:
+        """Resolve timezone using the platform's business, region, tenant precedence."""
+        return (
+            cls._zone(getattr(business, "timezone", None))
+            or cls._zone(region_timezone)
+            or cls._zone(getattr(tenant, "default_timezone", None))
+        )
+
     def evaluate(
         self,
         *,
@@ -39,12 +50,11 @@ class RoutingService:
         rules: Iterable[object],
         now: datetime,
         region_timezone: str | None = None,
+        holidays: Iterable[object] = (),
     ) -> RoutingDecision:
-        business_zone = self._zone(getattr(business, "timezone", None))
-        if business_zone is None:
-            business_zone = self._zone(region_timezone)
-        if business_zone is None:
-            business_zone = self._zone(getattr(tenant, "default_timezone", None))
+        business_zone = self.resolve_business_timezone(
+            business=business, tenant=tenant, region_timezone=region_timezone,
+        )
         if business_zone is None:
             return RoutingDecision(False, "callback", None, None, None, False)
 
@@ -77,6 +87,12 @@ class RoutingService:
         action = getattr(active_rule, "after_hours_action", "callback")
         if action not in {"voicemail", "callback"}:
             action = "callback"
+        holiday_dates = {
+            getattr(holiday, "holiday_date", None)
+            for holiday in holidays if getattr(holiday, "active", True)
+        }
+        if local_now.date() in holiday_dates:
+            is_open = False
         return RoutingDecision(
             is_open=is_open,
             after_hours_action=action,
