@@ -868,6 +868,10 @@ class AppointmentSlot(SQLModel, table=True):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="pk_appointment_slots"),
         CheckConstraint("ends_at > starts_at", name="ck_appointment_slots_end_after_start"),
+        CheckConstraint(
+            "buffer_before_minutes >= 0 AND buffer_after_minutes >= 0",
+            name="ck_appointment_slots_nonnegative_buffers",
+        ),
         UniqueConstraint("tenant_id", "business_id", "id", name="uq_slots_tenant_business_id"),
         UniqueConstraint("tenant_id", "staff_id", "starts_at", name="uq_slots_tenant_staff_start"),
         ForeignKeyConstraint(
@@ -901,6 +905,14 @@ class AppointmentSlot(SQLModel, table=True):
     service_id: UUID
     starts_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     ends_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    # Snapshot the service buffers on each generated slot so the database
+    # constraint protects the exact occupied interval even if service settings change.
+    buffer_before_minutes: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
+    buffer_after_minutes: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
     status: str = "available"
     created_at: datetime = Field(
         default_factory=utc_now,
