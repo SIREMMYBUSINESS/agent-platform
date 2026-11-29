@@ -339,7 +339,7 @@ routes; older endpoint response contracts are unchanged.
 | Endpoint | Required role | Input |
 | --- | --- | --- |
 | `POST /conversations` | `conversation_writer` | `contact_id`, `channel` |
-| `GET /conversations` | `conversation_reader` | `offset`, `limit` (1�100) |
+| `GET /conversations` | `conversation_reader` | `offset`, `limit` (1100) |
 | `GET /conversations/{id}` | `conversation_reader` | Conversation ID |
 | `PATCH /conversations/{id}/status` | `conversation_writer` | `status`, `expected_version` |
 | `PUT /conversations/{id}/assignment` | `conversation_writer` | `staff_id` (null to unassign), `expected_version` |
@@ -517,7 +517,7 @@ Apply migrations through `0024_outreach_dry_run_status`. Set `WORKFLOW_DRY_RUN=t
 
 ### Phase 6 workflow updates
 
-General customer questions are classified separately from scheduling and business-hours requests. `FAQService` is the knowledge boundary: until a trusted tenant/business knowledge adapter is configured, it returns a transparent “team will follow up” fallback and records `faq.answer.generated`; it does not invent factual answers. The resulting message still passes the outbound policy gate.
+General customer questions are classified separately from scheduling and business-hours requests. `FAQService` is the knowledge boundary: until a trusted tenant/business knowledge adapter is configured, it returns a transparent âteam will follow upâ fallback and records `faq.answer.generated`; it does not invent factual answers. The resulting message still passes the outbound policy gate.
 
 Human escalation tickets appear in the authenticated dashboard inbox at `GET /escalations?status=open` (filter by `in_progress`, `resolved`, or `escalated_to_human`; paginate with `offset` and `limit`). The endpoint is tenant-scoped and requires `workflow_executor`. Staff can resolve through `POST /escalations/{id}/resolve` with `resolution`; to send an approved answer to the customer, also provide `response_to_contact`. That reply is durably queued and rechecked against current consent and suppression before provider delivery. The `human.escalation.alert` event is the durable alert/inbox signal; an external Slack/email notifier still requires deployment wiring.
 
@@ -610,7 +610,7 @@ The Grafana overview includes optimization recommendations and audit panels. Com
 
 Phase 8 operational updates: `GET /optimization/next-best-actions/{lead_id}` derives the lead state from persisted feedback and checks persisted channel consent/suppression policy before ranking send actions. Each recommendation is recorded for audit and later action/outcome learning. The daily analytics job also monitors approved flags against captured treatment/control exposures and records rollout advancement or rollback. For a confirmed appointment that has ended without attendance, an authorized feedback writer can post `event_type: "appointment_no_show"` with the scoped `appointment_id`; the service derives campaign, lead, contact, and correlation from the appointment record and uses a stable idempotency key. Campaign funnel snapshots are available from `GET /optimization/metrics`. Prometheus rules alert on durable batch failures and any automatic rollout rollback; Grafana includes recommendation and rollout activity panels.
 
-Escalation tickets now persist an assigned staff member. The assignment uses a stable contact hash when there is not enough history; after three or more recorded resolutions per staff member, it prioritizes higher customer satisfaction and shorter resolution time. Notifications go to the assigned staff member when an email is available and otherwise use the configured active staff recipients. Staff can include `customer_satisfaction` (1–5) when resolving a ticket; the value is stored only as bounded optimization feedback. Apply migrations through `0026_escalation_staff_assignment` before deploying this update.
+Escalation tickets now persist an assigned staff member. The assignment uses a stable contact hash when there is not enough history; after three or more recorded resolutions per staff member, it prioritizes higher customer satisfaction and shorter resolution time. Notifications go to the assigned staff member when an email is available and otherwise use the configured active staff recipients. Staff can include `customer_satisfaction` (1â5) when resolving a ticket; the value is stored only as bounded optimization feedback. Apply migrations through `0026_escalation_staff_assignment` before deploying this update.
 
 ## Phase 9 regional deployment and data residency
 
@@ -628,7 +628,7 @@ Region timezone is used for business-hours evaluation when a business-specific t
 
 For each environment, deploy one API/worker set and durable queue per region, keep routing and secrets in protected deployment configuration, and test policy, provider, and failover behavior in that region before traffic cutover. Roll back regionally by routing traffic away, disabling the affected region feature flag, and restoring the prior deployment configuration; preserve the regional audit records. The catalog and settings do not create nearest-region DNS or automatic cross-region failover on their own.
 
-Configure optional region-specific retention periods in `retention_policy` when enabling a region. Supported categories are `contact_days`, `conversation_days`, `message_days`, `event_days`, `audit_days`, and `analytics_days`; each value is 1–3650 days. The values are reviewed and persisted as regional policy metadata. Automated deletion/retention execution remains the responsibility of the deployment's scheduled data lifecycle jobs.
+Configure optional region-specific retention periods in `retention_policy` when enabling a region. Supported categories are `contact_days`, `conversation_days`, `message_days`, `event_days`, `audit_days`, and `analytics_days`; each value is 1â3650 days. The values are reviewed and persisted as regional policy metadata. Automated deletion/retention execution remains the responsibility of the deployment's scheduled data lifecycle jobs.
 
 ## Phase 10 dental clinic onboarding
 
@@ -654,3 +654,8 @@ The current scheduler consumes future `appointment_slots` provisioned for the cl
 For overdue patient recall, create a normal campaign and its sequence through the campaign APIs, then call `POST /businesses/{business_id}/vertical-outreach/enroll-overdue` with its campaign ID and month threshold. The service selects contacts using persisted `last_visit_at`, excludes contacts without current channel permission or with suppression/opt-out, and enrolls eligible contacts through the existing durable campaign workflow. The campaign pipeline owns delivery, reply classification, bookings, opt-out, and funnel metrics.
 
 The UI health check reports missing required adapter configuration, region approval, country policy, staff, hours, or service setup. Optional provider checks are informational and do not block launch. For initial rollout, configure provider sandbox credentials and clinic availability, complete a test contact intake, confirm a proposed slot, and inspect provider delivery and workflow audit events before enabling production traffic. The onboarding browser UI has not been dependency-installed or built in this environment when Node/npm are unavailable.
+
+
+## License and intellectual property
+
+Agent Platform is proprietary software. Copyright (c) 2026 SIREMMYBUSINESS. All rights reserved. Unless expressly authorized in a separate written agreement, this repository may not be copied, modified, redistributed, sublicensed, or commercially exploited. Access to this repository does not grant a license. Third-party dependencies and assets remain subject to their own license terms; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Customer data ownership and permitted platform processing are governed by applicable customer agreements and privacy terms.
