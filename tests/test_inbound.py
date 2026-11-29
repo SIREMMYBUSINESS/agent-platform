@@ -63,10 +63,13 @@ def client():
                 id=service_id, tenant_id="tenant-1", business_id="biz-1",
                 name="Consultation", duration_minutes=30,
             ),
-            RoutingRule(
-                tenant_id="tenant-1", business_id="biz-1", weekday=3,
-                opens_at=time(9), closes_at=time(17), after_hours_action="voicemail",
-            ),
+            *[
+                RoutingRule(
+                    tenant_id="tenant-1", business_id="biz-1", weekday=weekday,
+                    opens_at=time(9), closes_at=time(17), after_hours_action="voicemail",
+                )
+                for weekday in range(7)
+            ],
         ])
         session.flush()
         session.add_all([
@@ -913,7 +916,7 @@ def test_duplicate_inbound_requests_create_independent_persisted_conversations(c
 def test_after_hours_chat_routes_to_configured_voicemail(client):
     engine = client.app.state.inbound_test_engine
     with Session(engine) as session:
-        rule = session.exec(select(RoutingRule)).one()
+        rule = session.exec(select(RoutingRule).where(RoutingRule.weekday == 3)).one()
         rule.opens_at = time(14)
         session.commit()
     payload = valid_inbound_payload()
