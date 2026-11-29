@@ -27,6 +27,7 @@ class FakeRepositories:
         self.tenants = self.businesses = self.contacts = self
         self.conversations = self.messages = self.workflows = self.events = self
         self.routing_rules = self
+        self.business_holidays = SimpleNamespace(list_for_business=lambda **kwargs: [])
         self.services = SimpleNamespace(list_active=lambda **kwargs: [])
         self.consent_records = SimpleNamespace(current=lambda **kwargs: None)
         self.contact_channel_consents = SimpleNamespace(get=lambda **kwargs: None)
