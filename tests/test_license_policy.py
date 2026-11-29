@@ -60,9 +60,13 @@ def test_with_requires_an_explicitly_approved_exception():
     ("Mozilla Public License 2.0 (MPL 2.0)", "MPL-2.0"),
     ("Apache Software License; MIT License", "Apache-2.0 AND MIT"),
     ("BSD License", "BSD-3-Clause"),
+    ("GNU Lesser General Public License v3 (LGPLv3)", "LGPL-3.0-only"),
+    ("Creative Commons Attribution 4.0 International", "CC-BY-4.0"),
 ])
 def test_exact_legacy_aliases(legacy, expected):
     assert normalize_legacy(legacy) == expected
+    if expected in {"LGPL-3.0-only", "CC-BY-4.0"}:
+        assert not license_ok(legacy)
 
 
 @pytest.mark.parametrize("expression", [
