@@ -10,6 +10,7 @@ on:
       - "pyproject.toml"
       - "requirements.txt"
       - "scripts/check_license_policy.py"
+      - "tests/test_license_policy.py"
       - "voice-worker/package.json"
       - "voice-worker/package-lock.json"
       - "web/package.json"
@@ -24,6 +25,7 @@ on:
       - "pyproject.toml"
       - "requirements.txt"
       - "scripts/check_license_policy.py"
+      - "tests/test_license_policy.py"
       - "voice-worker/package.json"
       - "voice-worker/package-lock.json"
       - "web/package.json"
@@ -48,6 +50,8 @@ jobs:
       - name: Install Python dependencies and license scanner
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt -e '.[test]' pip-licenses==5.0.0
+      - name: Test license policy parser
+        run: python -m pytest tests/test_license_policy.py -q
       - name: Audit Python dependency licenses
         run: pip-licenses --format=json --output-file python-licenses.json
       - name: Install npm license scanner (pinned)
