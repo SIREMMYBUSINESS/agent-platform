@@ -869,6 +869,10 @@ class AppointmentSlot(SQLModel, table=True):
         PrimaryKeyConstraint("id", name="pk_appointment_slots"),
         CheckConstraint("ends_at > starts_at", name="ck_appointment_slots_end_after_start"),
         CheckConstraint(
+            "status IN ('available', 'reserved', 'booked')",
+            name="ck_appointment_slots_status",
+        ),
+        CheckConstraint(
             "buffer_before_minutes >= 0 AND buffer_after_minutes >= 0",
             name="ck_appointment_slots_nonnegative_buffers",
         ),
