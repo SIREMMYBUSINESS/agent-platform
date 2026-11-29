@@ -229,6 +229,11 @@ def is_first_party_npm(package, package_data):
     )
 
 
+def attribution_exception_approved(package, license_id, third_party_text):
+    marker = f"Approved attribution exception: {package} | {license_id} |"
+    return marker in third_party_text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--python-json", required=True)
@@ -254,6 +259,7 @@ def main():
         if not license_ok(lic):
             failures.append(f"Python dependency {name}: unapproved/unknown license {lic!r}")
 
+    third_party_text = Path("THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
     npm_root_packages = {
         package_data.get("name"): package_data
         for package_data in (
@@ -277,8 +283,13 @@ def main():
             if first_party and is_first_party_npm(package, first_party):
                 continue
             if not license_ok(lic):
+                if (
+                    str(lic).strip() in ATTRIBUTION_LICENSES
+                    and attribution_exception_approved(package, str(lic).strip(), third_party_text)
+                ):
+                    continue
                 if str(lic).strip() in ATTRIBUTION_LICENSES:
-                    reason = "attribution license requires an explicitly reviewed entry in THIRD_PARTY_LICENSES.md"
+                    reason = "attribution license requires an approved, version-specific entry in THIRD_PARTY_LICENSES.md"
                 else:
                     reason = "unapproved/unknown license"
                 failures.append(f"npm dependency {package} ({npm_path}): {reason} {lic!r}")
