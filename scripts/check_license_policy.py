@@ -253,6 +253,12 @@ def attribution_exception_approved(package, license_id, third_party_text):
     return marker in third_party_text
 
 
+def python_license_exception_approved(package, license_id, third_party_text):
+    """Require an exact package-name and SPDX-license exception for Python deps."""
+    marker = f"Approved Python license exception: {package} | {license_id} |"
+    return marker in third_party_text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--python-json", required=True)
@@ -268,6 +274,7 @@ def main():
         pyproject = {}
 
     python_items = load_json(args.python_json)
+    third_party_text = Path("THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
     for item in python_items:
         name = item.get("Name", item.get("name", "unknown-python-package"))
         lic = item.get("License", item.get("license", ""))
@@ -275,10 +282,10 @@ def main():
             continue
         if not lic or str(lic).strip().upper() == "UNKNOWN":
             lic = installed_python_license(name) or lic
-        if not license_ok(lic):
+        normalized_license = normalize_legacy(lic)
+        if not license_ok(lic) and not python_license_exception_approved(name, normalized_license, third_party_text):
             failures.append(f"Python dependency {name}: unapproved/unknown license {lic!r}")
 
-    third_party_text = Path("THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
     npm_root_packages = {
         package_data.get("name"): package_data
         for package_data in (
