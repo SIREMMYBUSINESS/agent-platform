@@ -15,7 +15,7 @@ CI parses SPDX expressions using SPDX operator precedence: every term in an AND 
 
 First-party packages are excluded from the third-party allowlist only when their exact project/package identity is verified and the repository declares them proprietary/private. This is not a third-party license exception.
 
-Attribution licenses (for example CC-BY-4.0) are not treated as permissive-license allowlist entries. They require a version-specific review entry and preservation of the required attribution notice before CI can pass. Copyleft licenses such as LGPL remain blocked unless the project owner explicitly approves the exact dependency and a compliance plan.
+Attribution licenses (for example CC-BY-4.0) are not treated as permissive-license allowlist entries. They require a version-specific review entry and preservation of the required attribution notice before CI can pass. After explicit project-owner approval, record the exact package key, SPDX license, and notice obligation on a line in this format: `Approved attribution exception: package@version | CC-BY-4.0 | Preserve the upstream attribution notice in the applicable distribution.` Do not add this marker before the review is complete. Copyleft licenses such as LGPL remain blocked unless the project owner explicitly approves the exact dependency and a compliance plan.
 
 The scanner is a screening control, not legal advice or a substitute for reviewing upstream license texts and transitive obligations.
 
