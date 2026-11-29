@@ -59,4 +59,4 @@ jobs:
         working-directory: web
         run: npm ci && license-checker --production --json > ../web-licenses.json
       - name: Enforce proprietary metadata and approved dependency licenses
-        run: python scripts/check_license_policy.py --python-json python-licenses.json --npm-json voice-worker-licenses.json
+        run: python scripts/check_license_policy.py --python-json python-licenses.json --npm-json voice-worker-licenses.json,web-licenses.json
