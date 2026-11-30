@@ -592,7 +592,7 @@ td strong, td small { display: block; } td strong { color: #29443e; font-size: 1
 .availability-record strong { color: #29443e; font-size: 12px; }
 .availability-record span { color: #657772; font-size: 11px; }
 .availability-record small { color: #88948f; font-size: 10px; }
-.text-button { min-height: 34px; padding: 0 11px; border: 1px solid #dce7e4; border-radius: 7px; background: #fff; color: #315c55; cursor: pointer; font-size: 10px; font-weight: 750; }
+.availability-record .text-button { min-height: 34px; padding: 0 11px; border: 1px solid #dce7e4; border-radius: 7px; background: #fff; color: #315c55; cursor: pointer; font-size: 10px; font-weight: 750; }
 .danger-text-button { border-color: #f0ded8; color: #9c513c; }
 .danger-text-button:hover { background: #fff7f4; }
 .availability-error { display: flex; align-items: flex-start; gap: 14px; max-width: 760px; padding: 25px; }
