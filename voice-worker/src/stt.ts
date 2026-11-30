@@ -42,6 +42,7 @@ export async function openNova3WebSocket(
   url.searchParams.set("language", "multi");
   url.searchParams.append("language_hint", "en");
   url.searchParams.append("language_hint", "es");
+  url.searchParams.append("language_hint", "fr");
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
   url.searchParams.set("interim_results", "true");
@@ -85,7 +86,7 @@ export function isNova3SpeechStarted(result: Nova3Result): boolean {
   return result.type === "SpeechStarted" || result.event === "SpeechStarted";
 }
 
-export type VoiceLanguage = "en" | "es";
+export type VoiceLanguage = "en" | "es" | "fr";
 
 export interface CompletedTranscript {
   text: string;
@@ -97,12 +98,12 @@ export interface CompletedTranscript {
 function baseLanguage(value: unknown): VoiceLanguage | undefined {
   if (typeof value !== "string") return undefined;
   const base = value.toLowerCase().split(/[-_]/, 1)[0];
-  return base === "es" ? "es" : base === "en" ? "en" : undefined;
+  return base === "es" ? "es" : base === "fr" ? "fr" : base === "en" ? "en" : undefined;
 }
 
 /** Use per-word language votes for code-switching, then Nova-3's ranked language list. */
 export function detectTranscriptLanguage(alternative: Nova3Alternative): VoiceLanguage {
-  const counts: Record<VoiceLanguage, number> = { en: 0, es: 0 };
+  const counts: Record<VoiceLanguage, number> = { en: 0, es: 0, fr: 0 };
   for (const word of alternative.words ?? []) {
     const language = baseLanguage(word.language);
     if (language) counts[language] += 1;
@@ -111,7 +112,7 @@ export function detectTranscriptLanguage(alternative: Nova3Alternative): VoiceLa
     if (counts.en === counts.es) {
       return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
     }
-    return counts.es > counts.en ? "es" : "en";
+    return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0] as VoiceLanguage;
   }
   return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
 }
