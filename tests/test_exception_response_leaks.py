@@ -14,22 +14,26 @@ SECRET_MARKER = "postgres://internal-user:super-secret@db.internal/private"
 
 
 @pytest.fixture
-def observability_caplog(caplog):
-    logger = logging.getLogger("app.observability")
-    original_propagate = logger.propagate
-    logger.propagate = True
-    caplog.set_level(logging.ERROR, logger="app.observability")
+@pytest.fixture
+def route_exception_caplog(caplog):
+    loggers = [logging.getLogger("app.routes.campaigns"), logging.getLogger("app.routes.optimization")]
+    originals = [(logger, logger.propagate, logger.level) for logger in loggers]
+    for logger in loggers:
+        logger.propagate = True
+        caplog.set_level(logging.ERROR, logger=logger.name)
     try:
         yield caplog
     finally:
-        logger.propagate = original_propagate
+        for logger, propagate, level in originals:
+            logger.propagate = propagate
+            logger.setLevel(level)
 
 
 def _raises(*args, **kwargs):
     raise ValueError(SECRET_MARKER)
 
 
-def test_campaign_schedule_does_not_return_exception_text(observability_caplog):
+def test_campaign_schedule_does_not_return_exception_text(route_exception_caplog):
     service = SimpleNamespace(schedule_send=_raises)
     request = SimpleNamespace(
         contact_id="contact-1",
@@ -49,7 +53,7 @@ def test_campaign_schedule_does_not_return_exception_text(observability_caplog):
         "Campaign message could not be scheduled with the supplied details."
     )
     assert SECRET_MARKER not in str(caught.value.detail)
-    assert "Campaign message scheduling failed validation" in observability_caplog.text
+    assert "Campaign message scheduling failed validation" in route_exception_caplog.text
 
 
 @pytest.mark.parametrize(
@@ -68,7 +72,7 @@ def test_campaign_schedule_does_not_return_exception_text(observability_caplog):
     ],
 )
 def test_recommendation_review_does_not_return_exception_text(
-    route, expected_status, expected_detail, args, observability_caplog,
+    route, expected_status, expected_detail, args, route_exception_caplog,
 ):
     service = SimpleNamespace(approve=_raises, reject=_raises)
 
@@ -78,7 +82,7 @@ def test_recommendation_review_does_not_return_exception_text(
     assert caught.value.status_code == expected_status
     assert caught.value.detail == expected_detail
     assert SECRET_MARKER not in str(caught.value.detail)
-    assert "Optimization recommendation" in observability_caplog.text
+    assert "Optimization recommendation" in route_exception_caplog.text
 
 
 def _feedback_request():
@@ -93,7 +97,7 @@ def _feedback_request():
     )
 
 
-def test_feedback_lookup_does_not_return_exception_text(observability_caplog):
+def test_feedback_lookup_does_not_return_exception_text(route_exception_caplog):
     def fail_lookup(**_):
         raise LookupError(SECRET_MARKER)
 
@@ -107,10 +111,10 @@ def test_feedback_lookup_does_not_return_exception_text(observability_caplog):
     assert caught.value.status_code == 404
     assert caught.value.detail == "Feedback target was not found."
     assert SECRET_MARKER not in str(caught.value.detail)
-    assert "Optimization feedback target lookup failed" in observability_caplog.text
+    assert "Optimization feedback target lookup failed" in route_exception_caplog.text
 
 
-def test_feedback_validation_does_not_return_exception_text(observability_caplog):
+def test_feedback_validation_does_not_return_exception_text(route_exception_caplog):
     service = SimpleNamespace(capture_manual_feedback=_raises)
 
     with pytest.raises(HTTPException) as caught:
@@ -123,4 +127,4 @@ def test_feedback_validation_does_not_return_exception_text(observability_caplog
         "Feedback could not be recorded with the supplied details."
     )
     assert SECRET_MARKER not in str(caught.value.detail)
-    assert "Optimization feedback validation failed" in observability_caplog.text
+    assert "Optimization feedback validation failed" in route_exception_caplog.text
