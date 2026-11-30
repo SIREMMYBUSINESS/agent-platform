@@ -129,8 +129,12 @@ test("one completed utterance queues one LLM turn; interim and duplicate finals 
     if (completed && gate.shouldAccept(completed, 1000 + llmTurns)) llmTurns += 1;
   }
   assert.equal(llmTurns, 1);
-  assert.equal(gate.shouldAccept({ text: "hello there", start: 4.1, duration: 0.8 }, 1200), true);
-  assert.equal(gate.shouldAccept({ text: "hello there", start: 1.25, duration: 0.8 }, 4000), true);
+  assert.equal(gate.shouldAccept({
+    text: "hello there", start: 4.1, duration: 0.8, language: "en",
+  }, 1200), true);
+  assert.equal(gate.shouldAccept({
+    text: "hello there", start: 1.25, duration: 0.8, language: "en",
+  }, 4000), true);
 });
 
 test("speech-start event is recognized for barge-in clearing", () => {

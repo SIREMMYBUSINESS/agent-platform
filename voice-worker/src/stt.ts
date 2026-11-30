@@ -4,6 +4,12 @@ export interface Nova3Env {
   AI_GATEWAY_AUTH_TOKEN: string;
 }
 
+export interface Nova3Alternative {
+  transcript?: string;
+  languages?: string[];
+  words?: Array<{ language?: string }>;
+}
+
 export interface Nova3Result {
   type?: string;
   event?: string;
@@ -11,13 +17,7 @@ export interface Nova3Result {
   speech_final?: boolean;
   start?: number;
   duration?: number;
-  channel?: {
-    alternatives?: Array<{
-      transcript?: string;
-      languages?: string[];
-      words?: Array<{ language?: string }>;
-    }>;
-  };
+  channel?: { alternatives?: Nova3Alternative[] };
   [key: string]: unknown;
 }
 
@@ -101,10 +101,7 @@ function baseLanguage(value: unknown): VoiceLanguage | undefined {
 }
 
 /** Use per-word language votes for code-switching, then Nova-3's ranked language list. */
-export function detectTranscriptLanguage(alternative: {
-  languages?: string[];
-  words?: Array<{ language?: string }>;
-}): VoiceLanguage {
+export function detectTranscriptLanguage(alternative: Nova3Alternative): VoiceLanguage {
   const counts: Record<VoiceLanguage, number> = { en: 0, es: 0 };
   for (const word of alternative.words ?? []) {
     const language = baseLanguage(word.language);
@@ -123,7 +120,8 @@ export function detectTranscriptLanguage(alternative: {
 export function getCompletedTranscript(result: Nova3Result): CompletedTranscript | null {
   if (!result.is_final || !result.speech_final) return null;
   const alternative = result.channel?.alternatives?.[0];
-  const transcript = alternative?.transcript;
+  if (!alternative) return null;
+  const transcript = alternative.transcript;
   if (typeof transcript !== "string" || !transcript.trim()) return null;
   return {
     text: transcript.trim(),
