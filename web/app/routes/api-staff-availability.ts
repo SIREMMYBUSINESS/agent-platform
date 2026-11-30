@@ -82,7 +82,10 @@ export async function action({ request, context }: Route.ActionArgs) {
     const headers = new Headers({ "Cache-Control": "private, no-store" });
     const contentType = response.headers.get("Content-Type");
     if (contentType) headers.set("Content-Type", contentType);
-    return new Response(await response.arrayBuffer(), { status: response.status, headers });
+    const body = response.status === 204 || response.status === 205 || response.status === 304
+      ? null
+      : await response.arrayBuffer();
+    return new Response(body, { status: response.status, headers });
   } catch {
     return Response.json({ detail: "The platform API request could not be completed." }, {
       status: 502, headers: { "Cache-Control": "private, no-store" },
