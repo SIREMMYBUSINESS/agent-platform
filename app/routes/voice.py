@@ -1,11 +1,15 @@
-"""Authenticated, tenant-scoped outbound voice call requests."""
+"""Authenticated voice gateway operations and tenant-scoped outbound call requests."""
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from app.config import settings
+from app.integrations.bootstrap_example import build_calendar_provider
 
 from app.auth.dependencies import get_auth_uow_factory, require_role, require_tenant_home_region
 from app.auth.voice_gateway import require_voice_gateway
@@ -19,6 +23,11 @@ from app.services.voice_number_resolver import VoiceNumberNotFound, VoiceNumberR
 from app.services.voice_call_service import (
     VoiceCallProvisioningError, VoiceCallScopeError, VoiceCallService,
 )
+from app.services.voice_booking_service import (
+    VoiceBookingNotReady, VoiceBookingScopeError, VoiceBookingService,
+    VoiceBookingTurnConflict,
+)
+from app.services.scheduling_service import SchedulingService
 
 
 router = APIRouter(prefix="/voice", tags=["voice"])
@@ -61,8 +70,44 @@ class VoiceCallCaptureRequest(BaseModel):
     caller_phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
 
 
+class VoiceCallTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(min_length=1, max_length=160)
+    business_id: str = Field(min_length=1, max_length=160)
+    call_sid: str = Field(pattern=r"^CA[0-9a-fA-F]{32}$")
+    caller_phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
+    turn_index: int = Field(ge=1, le=100)
+    utterance: str = Field(min_length=1, max_length=4000)
+
+
+class VoiceCallTurnResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    call_sid: str
+    turn_index: int
+    handled: bool
+    intent: str
+    response_text: str | None
+    workflow_state: str | None
+    appointment_id: str | None
+    duplicate: bool
+
+
 def get_voice_call_service() -> VoiceCallService:
     return VoiceCallService(uow_factory=lambda: UnitOfWork(session_factory))
+
+
+def get_voice_booking_service() -> VoiceBookingService:
+    # Reuse the configured high-entropy gateway key digest as an HMAC secret;
+    # raw caller utterances are never retained in booking idempotency records.
+    digest_secret = (settings.voice_gateway_key_sha256 or hashlib.sha256(
+        b"voice-gateway-unconfigured-digest-key"
+    ).hexdigest()).encode("ascii")
+    calendar_provider = build_calendar_provider() if settings.provider_secrets_dir else None
+    return VoiceBookingService(
+        uow_factory=lambda: UnitOfWork(session_factory),
+        digest_secret=digest_secret,
+        scheduler=SchedulingService(calendar_provider=calendar_provider),
+    )
 
 
 def get_voice_number_resolver(
@@ -214,6 +259,42 @@ def capture_inbound_voice_call(
     }
 
 
+@router.post("/calls/turn", response_model=VoiceCallTurnResponse)
+def process_voice_call_turn(
+    request: VoiceCallTurnRequest,
+    response: Response,
+    _gateway: None = Depends(require_voice_gateway),
+    service: VoiceBookingService = Depends(get_voice_booking_service),
+) -> VoiceCallTurnResponse:
+    """Route one consented voice utterance through the existing booking workflow.
+
+    The endpoint persists a digest and action result, not the spoken utterance. A
+    stable Call SID + turn index makes Worker retries idempotent.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    if not request.utterance.strip():
+        raise HTTPException(422, "utterance must contain non-whitespace text")
+    require_tenant_home_region(request.tenant_id)
+    try:
+        result = service.handle_turn(
+            tenant_id=request.tenant_id, business_id=request.business_id,
+            call_sid=request.call_sid, caller_phone=request.caller_phone,
+            turn_index=request.turn_index, utterance=request.utterance,
+        )
+    except VoiceBookingNotReady:
+        raise HTTPException(409, "A persisted affirmative transcription decision is required") from None
+    except VoiceBookingScopeError:
+        raise HTTPException(404, "Voice call is not available for this scope") from None
+    except VoiceBookingTurnConflict:
+        raise HTTPException(409, "Voice turn index was already used for different caller input") from None
+    return VoiceCallTurnResponse(
+        call_sid=result.call_sid, turn_index=result.turn_index,
+        handled=result.handled, intent=result.intent,
+        response_text=result.response_text, workflow_state=result.workflow_state,
+        appointment_id=result.appointment_id, duplicate=result.duplicate,
+    )
+
+
 @router.put("/businesses/{business_id}/voice-rate-limit")
 def set_business_voice_rate_limit(
     business_id: str,
@@ -234,4 +315,7 @@ def set_business_voice_rate_limit(
     }
 
 
-__all__ = ["get_voice_call_service", "get_voice_delivery_service", "get_voice_number_resolver", "router"]
+__all__ = [
+    "get_voice_booking_service", "get_voice_call_service", "get_voice_delivery_service",
+    "get_voice_number_resolver", "router",
+]

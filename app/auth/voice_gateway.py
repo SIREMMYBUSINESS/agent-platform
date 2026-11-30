@@ -2,8 +2,8 @@
 
 The Worker must resolve a dialed number to a tenant *before* any tenant is known, so a
 tenant-scoped API key cannot be used. This credential is deliberately separate: it is
-accepted only by the number-resolution route, carries no tenant or roles, and only its
-SHA-256 digest is held by the platform.
+accepted only by the authenticated voice gateway routes, carries no tenant or roles,
+and only its SHA-256 digest is held by the platform.
 """
 
 import hashlib

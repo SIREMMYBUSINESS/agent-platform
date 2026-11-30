@@ -4,6 +4,7 @@ import type { Env } from "./types";
 import { parseStreamPath, verifyStreamToken } from "./twilio";
 import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
+import { processVoiceBookingTurn } from "./booking";
 import { canAcceptConsentDigit, consentOutcomeForDigit, hasAffirmativeTranscriptionConsent, mayForwardMedia, mayPersistTranscript } from "./consent";
 import {
   closeSocketSafely,
@@ -44,6 +45,7 @@ type CallState = {
   streamSid?: string;
   speaking?: boolean;
   turns?: number;
+  voiceTurnIndex?: number;
   hangupScheduleId?: string;
   consentTimeoutScheduleId?: string;
   callerPhone?: string;
@@ -204,6 +206,9 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     if (outcome === "accepted") {
       this.transcriptionPermitted = true;
       this.setState({ ...this.state, transcriptionPermitted: true });
+      // Persist the contact/lead capture before allowing the conversation to
+      // reach the booking endpoint. STT remains consent-gated independently.
+      await this.persistCallCapture();
       try {
         await this.openStt(conn);
         console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "persisted" }));
@@ -295,6 +300,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     }
     this.transcriptionPermitted = true;
     this.setState({ ...this.state, transcriptionPermitted: true });
+    await this.persistCallCapture();
     try {
       await this.openStt(conn);
       console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "accepted" }));
@@ -317,9 +323,10 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     await this.finalizeCall();
   }
 
-  private async persistCallCapture(): Promise<void> {
-    if (this.state.callCaptureDone || this.callCaptureInFlight || !this.state.callerPhone ||
-        !this.state.callSid || !this.state.tenantId || !this.state.businessId) return;
+  private async persistCallCapture(): Promise<boolean> {
+    if (this.state.callCaptureDone) return true;
+    if (this.callCaptureInFlight || !this.state.callerPhone ||
+        !this.state.callSid || !this.state.tenantId || !this.state.businessId) return false;
     this.callCaptureInFlight = true;
     try {
       const response = await fetch(new URL("/voice/calls/capture", this.env.PLATFORM_API_URL), {
@@ -336,17 +343,18 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       });
       if (response.ok) {
         this.setState({ ...this.state, callCaptureDone: true });
-        return;
+        return true;
       }
       if (response.status === 409 || response.status === 404) {
         logStreamFailure("call_capture", new Error(`call capture rejected (HTTP ${response.status})`));
-        return;
+        return false;
       }
       throw new Error(`call capture failed (HTTP ${response.status})`);
     } catch (error) {
       logStreamFailure("call_capture", error);
       try { await this.schedule(30, "retryCallCapture", {}); }
       catch (scheduleError) { logStreamFailure("call_capture_retry_schedule", scheduleError); }
+      return false;
     } finally {
       this.callCaptureInFlight = false;
     }
@@ -431,7 +439,42 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     if (!this.transcriptionPermitted || this.ending || turns >= 100) return;
     this.history.push({ role: "user", content: text });
     this.saveTranscript("user", text);
-    this.setState({ ...this.state, turns: turns + 1 });
+    const turnIndex = (this.state.voiceTurnIndex ?? 0) + 1;
+    this.setState({ ...this.state, turns: turns + 1, voiceTurnIndex: turnIndex });
+
+    // Booking decisions are made by the tenant-scoped backend scheduler, never
+    // by the generic LLM. The backend requires both persisted consent and the
+    // idempotent call/contact/lead capture record before it will process turns.
+    const captureReady = await this.persistCallCapture();
+    if (captureReady && this.transcriptionPermitted && this.state.callerPhone &&
+        this.state.callSid && this.state.tenantId && this.state.businessId) {
+      const booking = await processVoiceBookingTurn({
+        apiUrl: this.env.PLATFORM_API_URL,
+        apiKey: this.env.PLATFORM_API_KEY,
+        tenantId: this.state.tenantId,
+        businessId: this.state.businessId,
+        callSid: this.state.callSid,
+        callerPhone: this.state.callerPhone,
+        turnIndex,
+        utterance: text,
+      });
+      if (booking === null) {
+        // A timeout can happen after the backend commits a booking turn. Do not
+        // let the generic LLM imply that no booking exists or invent availability.
+        const unavailable = "I could not verify the result of that request. I will not confirm a time without checking the schedule. Please ask the team to follow up with you.";
+        this.history.push({ role: "assistant", content: unavailable });
+        this.saveTranscript("assistant", unavailable);
+        await this.say(conn, unavailable);
+        return;
+      }
+      if (booking.handled && booking.responseText) {
+        this.history.push({ role: "assistant", content: booking.responseText });
+        this.saveTranscript("assistant", booking.responseText);
+        await this.say(conn, booking.responseText);
+        return;
+      }
+    }
+
     const response = await this.env.AI.run(
       LLM_MODEL as keyof AiModels,
       {
@@ -463,7 +506,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       while (this.state.speaking && !this.ending) {
         const { done, value } = await reader.read();
         if (done) break;
-        // Twilio Media Streams expects outbound audio payloads in small μ-law chunks.
+        // Twilio Media Streams expects outbound audio payloads in small Î¼-law chunks.
         for (let offset = 0; offset < value.length && this.state.speaking; offset += 160) {
           const frame = value.subarray(offset, Math.min(offset + 160, value.length));
           conn.send(JSON.stringify({

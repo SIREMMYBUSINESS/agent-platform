@@ -33,7 +33,7 @@ The health endpoint is `GET http://127.0.0.1:8000/health`.
 
 ## Database schema
 
-**Current migration head:** `0037_booking_slot_overlap_protection` (37 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Current migration head:** `0040_voice_call_booking_turns` (40 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
@@ -360,7 +360,7 @@ routes; older endpoint response contracts are unchanged.
 | Endpoint | Required role | Input |
 | --- | --- | --- |
 | `POST /conversations` | `conversation_writer` | `contact_id`, `channel` |
-| `GET /conversations` | `conversation_reader` | `offset`, `limit` (1100) |
+| `GET /conversations` | `conversation_reader` | `offset`, `limit` (1Â100) |
 | `GET /conversations/{id}` | `conversation_reader` | Conversation ID |
 | `PATCH /conversations/{id}/status` | `conversation_writer` | `status`, `expected_version` |
 | `PUT /conversations/{id}/assignment` | `conversation_writer` | `staff_id` (null to unassign), `expected_version` |
@@ -502,6 +502,9 @@ Provider credentials belong in a protected, read-only secret volume, never in ap
 
 Supported adapters include Twilio SMS and voice, SMTP email, Google Calendar, and HubSpot or Salesforce CRM. Configure Twilio inbound SMS to `POST /webhooks/sms?tenant_id=...&business_id=...` and set the exact public URL in `sms_inbound_webhook_url`. Configure the Twilio call callback at `/webhooks/call` and set `call_webhook_url`. Email and CRM callbacks use `/webhooks/email` and `/webhooks/crm`, scoped with those query parameters and signed with the configured callback secret. Verified webhook events are idempotently stored in `provider_webhook_events`; provider attempt metadata is stored in `provider_interaction_logs` without credentials or message content. Inbound SMS must match a contact provisioned under that tenant and business and is sent through the existing intake queue and policy checks. Inbound email replies use `POST /webhooks/email/inbound?tenant_id=...&business_id=...`; configure `inbound_email_address` and a high-entropy `email_inbound_webhook_secret` in that business secret file. The trusted mail gateway sends JSON `{ "from": "customer@example.com", "to": "inbox@example.com", "message_id": "provider-id", "text": "reply" }` with `X-Provider-Signature: sha256=<HMAC-SHA256 of the exact raw body>`. The endpoint matches the provisioned email, persists webhook idempotency, applies opt-outs immediately, and queues other replies for intake. For chat that should execute asynchronously, use the authenticated `POST /inbound/queue`; `/inbound` remains the backward-compatible synchronous API.
 
+
+The Cloudflare voice Worker uses the separate voice-gateway credential to resolve a dialed number and to submit call-scoped consent, CRM capture, and booking turns. A call turn is accepted only after the server has persisted affirmative transcription consent and the Call SID is bound to the resolved tenant, business, caller, contact, and lead. `POST /voice/calls/turn` delegates appointment availability and confirmation to the existing tenant-scoped scheduler; callers choose from numbered spoken options. Voice responses omit the online action link. Cancellation and rescheduling requests are handed to staff rather than creating a second booking. Per-call turn results store a keyed HMAC digest and action outcome, not the spoken utterance; transcript text remains in the Worker transcript store with its 30-day purge policy. The Worker must not be deployed until its protected staging validation, Cloudflare secrets, consent gate, and runtime configuration are verified.
+
 Before production, configure sandbox credentials and callback URLs in the secret manager, apply the current migration head stated in the Database schema section, run provider tests, then exercise a controlled sandbox message and callback. SMTP uses a stable Message-ID and idempotency header, but SMTP servers do not universally guarantee deduplication after ambiguous connection failures; delivery is at-least-once. Twilio sends reuse the durable outreach message idempotency key.
 
 Provider secret file examples use these keys (values are supplied by the secret manager):
@@ -538,7 +541,7 @@ Historical Phase 6 schema baseline: `0024_outreach_dry_run_status`. For deployme
 
 ### Phase 6 workflow updates
 
-General customer questions are classified separately from scheduling and business-hours requests. `FAQService` is the knowledge boundary: until a trusted tenant/business knowledge adapter is configured, it returns a transparent âteam will follow upâ fallback and records `faq.answer.generated`; it does not invent factual answers. The resulting message still passes the outbound policy gate.
+General customer questions are classified separately from scheduling and business-hours requests. `FAQService` is the knowledge boundary: until a trusted tenant/business knowledge adapter is configured, it returns a transparent Ã¢ÂÂteam will follow upÃ¢ÂÂ fallback and records `faq.answer.generated`; it does not invent factual answers. The resulting message still passes the outbound policy gate.
 
 Human escalation tickets appear in the authenticated dashboard inbox at `GET /escalations?status=open` (filter by `in_progress`, `resolved`, or `escalated_to_human`; paginate with `offset` and `limit`). The endpoint is tenant-scoped and requires `workflow_executor`. Staff can resolve through `POST /escalations/{id}/resolve` with `resolution`; to send an approved answer to the customer, also provide `response_to_contact`. That reply is durably queued and rechecked against current consent and suppression before provider delivery. The `human.escalation.alert` event is the durable alert/inbox signal; an external Slack/email notifier still requires deployment wiring.
 
@@ -631,7 +634,7 @@ The Grafana overview includes optimization recommendations and audit panels. Com
 
 Phase 8 operational updates: `GET /optimization/next-best-actions/{lead_id}` derives the lead state from persisted feedback and checks persisted channel consent/suppression policy before ranking send actions. Each recommendation is recorded for audit and later action/outcome learning. The daily analytics job also monitors approved flags against captured treatment/control exposures and records rollout advancement or rollback. For a confirmed appointment that has ended without attendance, an authorized feedback writer can post `event_type: "appointment_no_show"` with the scoped `appointment_id`; the service derives campaign, lead, contact, and correlation from the appointment record and uses a stable idempotency key. Campaign funnel snapshots are available from `GET /optimization/metrics`. Prometheus rules alert on durable batch failures and any automatic rollout rollback; Grafana includes recommendation and rollout activity panels.
 
-Escalation tickets now persist an assigned staff member. The assignment uses a stable contact hash when there is not enough history; after three or more recorded resolutions per staff member, it prioritizes higher customer satisfaction and shorter resolution time. Notifications go to the assigned staff member when an email is available and otherwise use the configured active staff recipients. Staff can include `customer_satisfaction` (1â5) when resolving a ticket; the value is stored only as bounded optimization feedback. Historical escalation assignment behavior was introduced at `0026_escalation_staff_assignment`; deployments must use the current migration head stated above.
+Escalation tickets now persist an assigned staff member. The assignment uses a stable contact hash when there is not enough history; after three or more recorded resolutions per staff member, it prioritizes higher customer satisfaction and shorter resolution time. Notifications go to the assigned staff member when an email is available and otherwise use the configured active staff recipients. Staff can include `customer_satisfaction` (1Ã¢ÂÂ5) when resolving a ticket; the value is stored only as bounded optimization feedback. Historical escalation assignment behavior was introduced at `0026_escalation_staff_assignment`; deployments must use the current migration head stated above.
 
 ## Phase 9 regional deployment and data residency
 
@@ -649,7 +652,7 @@ Region timezone is used for business-hours evaluation when a business-specific t
 
 For each environment, deploy one API/worker set and durable queue per region, keep routing and secrets in protected deployment configuration, and test policy, provider, and failover behavior in that region before traffic cutover. Roll back regionally by routing traffic away, disabling the affected region feature flag, and restoring the prior deployment configuration; preserve the regional audit records. The catalog and settings do not create nearest-region DNS or automatic cross-region failover on their own.
 
-Configure optional region-specific retention periods in `retention_policy` when enabling a region. Supported categories are `contact_days`, `conversation_days`, `message_days`, `event_days`, `audit_days`, and `analytics_days`; each value is 1â3650 days. The values are reviewed and persisted as regional policy metadata. Automated deletion/retention execution remains the responsibility of the deployment's scheduled data lifecycle jobs.
+Configure optional region-specific retention periods in `retention_policy` when enabling a region. Supported categories are `contact_days`, `conversation_days`, `message_days`, `event_days`, `audit_days`, and `analytics_days`; each value is 1Ã¢ÂÂ3650 days. The values are reviewed and persisted as regional policy metadata. Automated deletion/retention execution remains the responsibility of the deployment's scheduled data lifecycle jobs.
 
 ## Phase 10 dental clinic onboarding
 

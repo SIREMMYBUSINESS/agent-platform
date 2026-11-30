@@ -81,6 +81,7 @@ EXPECTED_TABLES = {
     "voice_number_routes",
     "voice_transcription_consents",
     "voice_call_captures",
+    "voice_call_turns",
     "workspace_users",
     "tenant_memberships",
     "magic_link_challenges",
