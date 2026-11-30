@@ -5,8 +5,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 
-revision = "control_0002_api_key_auth"
-down_revision = "control_0001_tenant_directory"
+revision = "ctrl_0002_api_keys"
+down_revision = "ctrl_0001_directory"
 branch_labels = None
 depends_on = None
 

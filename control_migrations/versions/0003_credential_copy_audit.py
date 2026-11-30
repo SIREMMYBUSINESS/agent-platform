@@ -4,8 +4,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "control_0003_credential_copy_audit"
-down_revision = "control_0002_api_key_auth"
+revision = "ctrl_0003_copy_audit"
+down_revision = "ctrl_0002_api_keys"
 branch_labels = None
 depends_on = None
 
