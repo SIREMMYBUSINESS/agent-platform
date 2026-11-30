@@ -32,6 +32,7 @@ from app.persistence.models import (
     Conversation,
     ConversationAssignment,
     EventLog,
+    Lead,
     Message,
     QueueTaskRecord,
     RoutingRule,
@@ -143,7 +144,7 @@ def test_postgres_concurrent_buffered_slot_reservations_allow_only_one(migrated_
         ])
         session.commit()
 
-    # The appointment bodies do not overlap (09:00â09:30 and 09:40â10:10),
+    # The appointment bodies do not overlap (09:00–09:30 and 09:40–10:10),
     # but their occupied ranges do overlap once the 15/10 minute buffers apply.
     barrier = Barrier(2)
 
