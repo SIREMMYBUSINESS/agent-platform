@@ -18,7 +18,8 @@ import {
 
 // ---- Model contracts: verify against the live Workers AI model schemas before production. ----
 const LLM_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const TTS_MODEL = "@cf/deepgram/aura-1";
+const TTS_MODEL_EN = "@cf/deepgram/aura-2-en";
+const TTS_MODEL_ES = "@cf/deepgram/aura-2-es";
 // -----------------------------------------------------------------------------------------------
 
 const MAX_CALL_SECONDS = 15 * 60;
@@ -27,16 +28,25 @@ const FRAME_BYTES = 160; // 20 ms of 8 kHz mu-law
 const BARGE_IN_GUARD_MS = 400; // ignore speech-start right after we begin speaking (line echo)
 const SENTENCE_END = /[.!?]\s/;
 
-const SYSTEM_PROMPT = `You are a polite phone receptionist.
+const SYSTEM_PROMPTS = {
+  en: `You are a polite phone receptionist. Answer in natural English.
 Keep every reply to one or two short spoken sentences. No lists, no markdown.
-Find out who is calling and why. You cannot book, transfer or look anything up yet:
-offer to take a message and say a team member will follow up.
-Never invent availability, prices or policies.
-If the caller describes a medical or safety emergency, tell them to hang up and call their local emergency number immediately.`;
+Booking decisions must come only from the trusted booking endpoint.
+Never invent availability, prices, appointment status, or policies.
+If the caller describes a medical or safety emergency, tell them to hang up and call their local emergency number immediately.`,
+  es: `Eres una persona amable que atiende llamadas telefónicas. Responde en español natural.
+Mantén cada respuesta en una o dos frases breves, sin listas ni formato Markdown.
+Las decisiones de reserva solo pueden proceder del servicio de reservas autorizado.
+Nunca inventes disponibilidad, precios, estado de citas ni políticas.
+Si la persona describe una emergencia médica o de seguridad, dile que cuelgue y llame inmediatamente al número local de emergencias.`,
+} as const;
 
-const GREETING = "Thanks for calling. How can I help you today?";
-const TRANSCRIPTION_DISCLOSURE =
-  "To help the receptionist handle your request, this call may be transcribed live and the transcript stored for up to 30 days, then deleted. Press 1 to agree to live transcription, or press 2 to decline. If you do not choose, transcription stays off.";
+const GREETING_EN = "Thanks for calling. How can I help you today?";
+const GREETING_ES = "Gracias por llamar. ¿En qué puedo ayudarle hoy?";
+const TRANSCRIPTION_DISCLOSURE_EN =
+  "This call may be transcribed live. It is stored up to 30 days, then deleted. Press 1 to agree or 2 to decline. Without a choice, transcription stays off.";
+const TRANSCRIPTION_DISCLOSURE_ES =
+  "Esta llamada puede transcribirse en vivo. Se guarda hasta 30 días y luego se elimina. Presione 1 para aceptar o 2 para rechazar. Sin respuesta, la transcripción se desactiva.";
 // Tenant scope is set only from the signed stream path (verified in onConnect), never from caller input.
 type CallState = {
   callSid?: string;
@@ -186,7 +196,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       disclosure_version?: unknown; acknowledged_at?: unknown;
     };
     if (hasAffirmativeTranscriptionConsent(body) &&
-        body.disclosure_version === "voice-transcription-v2" &&
+        ["voice-transcription-v2", "voice-transcription-v3"].includes(String(body.disclosure_version)) &&
         typeof body.acknowledged_at === "string") return "accepted";
     if (body.outcome === "declined") return "declined";
     if (body.outcome === "unanswered") return "unanswered";
@@ -199,7 +209,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       outcome = await this.loadConsent();
     } catch (error) {
       logStreamFailure("consent_lookup", error);
-      await this.say(conn, "We cannot verify transcription consent right now, so transcription will remain off. Please try calling again later.");
+      await this.say(conn, "We cannot verify transcription consent right now, so transcription will remain off. Please try calling again later.", "en");
+      await this.say(conn, "No podemos verificar el consentimiento para transcribir ahora, por lo que la transcripción permanecerá desactivada. Inténtelo de nuevo más tarde.", "es");
       await this.finalizeCall();
       return;
     }
@@ -212,7 +223,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       try {
         await this.openStt(conn);
         console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "persisted" }));
-        await this.say(conn, GREETING);
+        await this.say(conn, GREETING_EN, "en");
+        await this.say(conn, GREETING_ES, "es");
       } catch (error) {
         logStreamFailure("stt_open", error);
         await this.fallback(conn);
@@ -220,7 +232,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       return;
     }
     if (outcome === "declined" || outcome === "unanswered") {
-      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.");
+      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.", "en");
+      await this.say(conn, "Gracias. No transcribiremos esta llamada. Comuníquese nuevamente con el negocio si necesita ayuda.", "es");
       await this.finalizeCall();
       return;
     }
@@ -228,8 +241,11 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     // Do not accept DTMF until the complete disclosure has been sent to Twilio.
     this.consentPending = false;
     try {
-      const disclosureSent = await this.say(conn, TRANSCRIPTION_DISCLOSURE);
-      if (!disclosureSent) {
+      const disclosureEnglishSent = await this.say(conn, TRANSCRIPTION_DISCLOSURE_EN, "en");
+      const disclosureSpanishSent = disclosureEnglishSent
+        ? await this.say(conn, TRANSCRIPTION_DISCLOSURE_ES, "es")
+        : false;
+      if (!disclosureEnglishSent || !disclosureSpanishSent) {
         this.consentPending = false;
         await this.finalizeCall();
         return;
@@ -281,7 +297,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     if (!(await this.persistConsent(outcome))) {
       this.consentPending = false;
       this.consentDecisionInFlight = false;
-      await this.say(conn, "We could not save your choice, so transcription will remain off. Please try calling again later.");
+      await this.say(conn, "We could not save your choice, so transcription will remain off. Please try calling again later.", "en");
+      await this.say(conn, "No pudimos guardar su elección, por lo que la transcripción permanecerá desactivada. Inténtelo de nuevo más tarde.", "es");
       await this.finalizeCall();
       return;
     }
@@ -304,7 +321,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     try {
       await this.openStt(conn);
       console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "accepted" }));
-      await this.say(conn, GREETING);
+      await this.say(conn, GREETING_EN, "en");
+      await this.say(conn, GREETING_ES, "es");
     } catch (error) {
       logStreamFailure("stt_open", error);
       await this.fallback(conn);
@@ -318,7 +336,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     this.consentPending = false;
     this.consentDecisionInFlight = false;
     if (this.activeConnection) {
-      await this.say(this.activeConnection, "No choice was received. We will not transcribe this call. Please contact the business again if you need assistance.");
+      await this.say(this.activeConnection, "No choice was received. We will not transcribe this call. Please contact the business again if you need assistance.", "en");
+      await this.say(this.activeConnection, "No recibimos ninguna elección. No transcribiremos esta llamada. Comuníquese nuevamente con el negocio si necesita ayuda.", "es");
     }
     await this.finalizeCall();
   }
@@ -425,7 +444,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     this.utteranceQueue = this.utteranceQueue
       .then(async () => {
         if (!isCurrentSocketGeneration(this.socketGeneration, generation)) return;
-        await this.handleUtterance(conn, completed.text);
+        await this.handleUtterance(conn, completed.text, completed.language);
       })
       .catch((error) => {
         if (!isCurrentSocketGeneration(this.socketGeneration, generation)) return;
@@ -434,7 +453,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       });
   }
 
-  private async handleUtterance(conn: Connection, text: string) {
+  private async handleUtterance(conn: Connection, text: string, language: "en" | "es") {
     const turns = this.state.turns ?? 0;
     if (!this.transcriptionPermitted || this.ending || turns >= 100) return;
     this.history.push({ role: "user", content: text });
@@ -457,20 +476,23 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         callerPhone: this.state.callerPhone,
         turnIndex,
         utterance: text,
+        language,
       });
       if (booking === null) {
         // A timeout can happen after the backend commits a booking turn. Do not
         // let the generic LLM imply that no booking exists or invent availability.
-        const unavailable = "I could not verify the result of that request. I will not confirm a time without checking the schedule. Please ask the team to follow up with you.";
+        const unavailable = language === "es"
+          ? "No pude verificar el resultado de su solicitud. No confirmaré un horario sin comprobar la agenda. Pediré al equipo que se comunique con usted."
+          : "I could not verify the result of that request. I will not confirm a time without checking the schedule. Please ask the team to follow up with you.";
         this.history.push({ role: "assistant", content: unavailable });
         this.saveTranscript("assistant", unavailable);
-        await this.say(conn, unavailable);
+        await this.say(conn, unavailable, language);
         return;
       }
       if (booking.handled && booking.responseText) {
         this.history.push({ role: "assistant", content: booking.responseText });
         this.saveTranscript("assistant", booking.responseText);
-        await this.say(conn, booking.responseText);
+        await this.say(conn, booking.responseText, language);
         return;
       }
     }
@@ -478,7 +500,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     const response = await this.env.AI.run(
       LLM_MODEL as keyof AiModels,
       {
-        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...this.history.slice(-20)],
+        messages: [{ role: "system", content: SYSTEM_PROMPTS[language] }, ...this.history.slice(-20)],
         max_tokens: 180,
         temperature: 0.2,
       } as never,
@@ -487,18 +509,20 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     if (!reply) return this.fallback(conn);
     this.history.push({ role: "assistant", content: reply });
     this.saveTranscript("assistant", reply);
-    await this.say(conn, reply);
+    await this.say(conn, reply, language);
   }
 
-  private async say(conn: Connection, text: string): Promise<boolean> {
+  private async say(conn: Connection, text: string, language: "en" | "es" = "en"): Promise<boolean> {
     if (this.ending || !this.state.streamSid) return false;
     let sent = false;
     this.speakStartedAt = Date.now();
     this.setState({ ...this.state, speaking: true });
     try {
+      const ttsModel = language === "es" ? TTS_MODEL_ES : TTS_MODEL_EN;
+      const speaker = language === "es" ? "aquila" : "luna";
       const audio = await this.env.AI.run(
-        TTS_MODEL as keyof AiModels,
-        { text, speaker: "luna", encoding: "mulaw", container: "none", sample_rate: 8000 } as never,
+        ttsModel as keyof AiModels,
+        { text, speaker, encoding: "mulaw", container: "none", sample_rate: 8000 } as never,
         { returnRawResponse: true } as never,
       ) as unknown as Response;
       const reader = audio.body?.getReader();

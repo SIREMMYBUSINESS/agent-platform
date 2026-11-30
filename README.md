@@ -683,3 +683,8 @@ The UI health check reports missing required adapter configuration, region appro
 ## License and intellectual property
 
 Agent Platform is proprietary software. Copyright (c) 2026 SIREMMYBUSINESS. All rights reserved. Unless expressly authorized in a separate written agreement, this repository may not be copied, modified, redistributed, sublicensed, or commercially exploited. Access to this repository does not grant a license. Third-party dependencies and assets remain subject to their own license terms; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Customer data ownership and permitted platform processing are governed by applicable customer agreements and privacy terms.
+
+
+## Bilingual voice receptionist
+
+Inbound voice supports English and Spanish through the same voice gateway, call capture, and booking workflow. A bilingual 30-day transcription disclosure is delivered before the consent gate opens. Nova-3 language detection carries the dominant language to backend intent and appointment handling, while Worker prompts and Aura-2 speech output follow that language. Booking availability and confirmation still come only from the existing tenant-scoped scheduler.
