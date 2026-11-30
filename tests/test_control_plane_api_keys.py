@@ -10,6 +10,7 @@ from sqlmodel import SQLModel, Session, create_engine, select
 
 from app.auth.api_keys import ApiKeyVerifier, generate_api_key, hash_api_key
 from app.auth.dependencies import _resolve_control_plane_api_key
+from app.observability.request_context import current_request_context
 from app.auth.principal_resolver import PrincipalResolver
 from app.persistence.models import (
     ApiKey, ApiKeyGrant, ControlPlaneApiKey, ControlPlaneApiKeyGrant,
@@ -131,7 +132,11 @@ def test_control_plane_auth_route_does_not_read_regional_api_key_tables(monkeypa
     monkeypatch.setattr(dependencies.settings, "deployment_region_id", "us-east-1")
     monkeypatch.setattr(dependencies.RegionService, "assert_runtime_data_access", lambda *args, **kwargs: None)
     request = Request({"type": "http", "method": "GET", "path": "/test", "headers": []})
-    principal = _resolve_control_plane_api_key(request, raw)
+    context_token = current_request_context.set(None)
+    try:
+        principal = _resolve_control_plane_api_key(request, raw)
+    finally:
+        current_request_context.reset(context_token)
     assert principal.tenant_id == "cp-tenant"
     assert request.state.principal_tenant_id == "cp-tenant"
     assert regional_queries == []
