@@ -213,7 +213,6 @@ def test_persistence_timestamps_are_timezone_aware():
         "control_plane_api_keys": ("issued_at", "expires_at"),
         "control_plane_api_key_grants": ("expires_at",),
         "control_plane_credential_copy_audits": ("created_at",),
-        "control_plane_credential_copy_audits": ("created_at",),
     }
 
     for table_name, column_names in timestamp_columns.items():
