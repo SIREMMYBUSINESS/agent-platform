@@ -311,7 +311,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       (error) => logStreamFailure("consent_timeout_cancel", error),
     );
     if (outcome === "declined") {
-      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.");
+      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.", "en");
+      await this.say(conn, "Gracias. No transcribiremos esta llamada. Comuníquese nuevamente con el negocio si necesita ayuda.", "es");
       await this.finalizeCall();
       return;
     }

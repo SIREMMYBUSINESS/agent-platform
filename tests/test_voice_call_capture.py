@@ -480,3 +480,20 @@ def test_voice_booking_selects_service_from_spanish_spoken_ordinal(voice_client)
     assert second.status_code == 200, second.text
     assert second.json()["workflow_state"] == "appointment_proposed"
     assert second.json()["response_text"].startswith("Puedo programar su cita")
+
+
+def test_spanish_voice_booking_reschedule_is_handed_to_staff_without_new_appointment(voice_client):
+    client, engine = voice_client
+    _seed_voice_booking_schedule(engine)
+    _prepare_consented_call(client)
+    response = client.post("/voice/calls/turn", headers=gateway_headers(), json={
+        "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
+        "caller_phone": CALLER, "turn_index": 1,
+        "utterance": "Necesito reprogramar mi cita",
+        "language": "es",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["workflow_state"] == "escalated"
+    assert "cambiar o cancelar" in response.json()["response_text"]
+    with Session(engine) as session:
+        assert session.exec(select(Appointment)).all() == []

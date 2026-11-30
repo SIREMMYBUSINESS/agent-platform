@@ -372,7 +372,7 @@ class VoiceBookingService:
                         if len(services) > 1 and matching_service is None:
                             handled = True
                             workflow_state = "voice_booking_select_service"
-                            response_text = self._service_selection_prompt(services)
+                            response_text = self._service_selection_prompt(services, language=language)
                             self._transition(
                                 uow, tenant_id=tenant_id, business_id=business_id,
                                 conversation_id=conversation.id, call_sid=call_sid,
@@ -404,7 +404,11 @@ class VoiceBookingService:
                                     priority="normal",
                                 )
                                 workflow_state = "escalated"
-                                response_text = "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                response_text = (
+                                    "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
+                                    if language == "es" else
+                                    "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                )
                             else:
                                 workflow_state = "appointment_proposed"
                                 appointment_id = scheduled.appointment.id
