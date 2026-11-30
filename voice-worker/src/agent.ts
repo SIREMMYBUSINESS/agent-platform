@@ -1,6 +1,7 @@
 import { cancelHangupSchedule } from "./schedule";
 import { Agent, type Connection, type ConnectionContext, type WSMessage } from "agents";
 import type { Env } from "./types";
+import type { VoiceLanguage } from "./stt";
 import { parseStreamPath, verifyStreamToken } from "./twilio";
 import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
@@ -40,6 +41,11 @@ Mantén cada respuesta en una o dos frases breves, sin listas ni formato Markdow
 Las decisiones de reserva solo pueden proceder del servicio de reservas autorizado.
 Nunca inventes disponibilidad, precios, estado de citas ni políticas.
 Si la persona describe una emergencia médica o de seguridad, dile que cuelgue y llame inmediatamente al número local de emergencias.`,
+  fr: `Vous êtes un réceptionniste téléphonique poli. Répondez en français naturel.
+Gardez chaque réponse à une ou deux phrases courtes, sans listes ni Markdown.
+Les décisions de réservation doivent provenir uniquement du service de réservation autorisé.
+N’inventez jamais de disponibilités, de prix, de statut de rendez-vous ou de politiques.
+En cas d’urgence médicale ou de sécurité, demandez à la personne de raccrocher et d’appeler immédiatement le numéro d’urgence local.`,
 } as const;
 
 const GREETING_EN = "Thanks for calling. How can I help you today?";
@@ -462,7 +468,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       });
   }
 
-  private async handleUtterance(conn: Connection, text: string, language: "en" | "es") {
+  private async handleUtterance(conn: Connection, text: string, language: VoiceLanguage) {
     const turns = this.state.turns ?? 0;
     if (!this.transcriptionPermitted || this.ending || turns >= 100) return;
     this.history.push({ role: "user", content: text });
@@ -509,7 +515,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     const response = await this.env.AI.run(
       LLM_MODEL as keyof AiModels,
       {
-        messages: [{ role: "system", content: SYSTEM_PROMPTS[language] }, ...this.history.slice(-20)],
+        messages: [{ role: "system", content: SYSTEM_PROMPTS[language] ?? SYSTEM_PROMPTS.en }, ...this.history.slice(-20)],
         max_tokens: 180,
         temperature: 0.2,
       } as never,
@@ -521,7 +527,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     await this.say(conn, reply, language);
   }
 
-  private async say(conn: Connection, text: string, language: "en" | "es" = "en"): Promise<boolean> {
+  private async say(conn: Connection, text: string, language: VoiceLanguage = "en"): Promise<boolean> {
     if (this.ending || !this.state.streamSid) return false;
     let sent = false;
     let pendingPlaybackMark: string | undefined;

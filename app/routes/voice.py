@@ -78,7 +78,7 @@ class VoiceCallTurnRequest(BaseModel):
     caller_phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
     turn_index: int = Field(ge=1, le=100)
     utterance: str = Field(min_length=1, max_length=4000)
-    language: Literal["en", "es"] = "en"
+    language: Literal["en", "es", "fr"] = "en"
 
 
 class VoiceCallTurnResponse(BaseModel):

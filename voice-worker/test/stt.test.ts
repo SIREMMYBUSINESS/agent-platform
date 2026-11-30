@@ -68,7 +68,7 @@ test("Nova-3 opens through the documented AI Gateway websocket upgrade contract"
   assert.equal(requestedUrl?.pathname, `/v1/${ENV.CF_ACCOUNT_ID}/${ENV.AI_GATEWAY_NAME}/workers-ai`);
   assert.equal(requestedUrl?.searchParams.get("model"), "@cf/deepgram/nova-3");
   assert.equal(requestedUrl?.searchParams.get("language"), "multi");
-  assert.deepEqual(requestedUrl?.searchParams.getAll("language_hint"), ["en", "es"]);
+  assert.deepEqual(requestedUrl?.searchParams.getAll("language_hint"), ["en", "es", "fr"]);
   assert.equal(requestedUrl?.searchParams.get("encoding"), "linear16");
   assert.equal(requestedUrl?.searchParams.get("sample_rate"), "16000");
   assert.equal(requestedUrl?.searchParams.get("interim_results"), "true");
