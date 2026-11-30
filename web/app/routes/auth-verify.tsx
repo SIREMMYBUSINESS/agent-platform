@@ -2,7 +2,6 @@ import { Form, Link, useNavigation } from "react-router";
 import type { Route } from "./+types/auth-verify";
 import {
   clearPendingLoginCookie,
-  clearSessionCookie,
   createPendingLoginCookie,
   createWorkspaceSessionCookie,
   readPendingLoginTicket,
@@ -140,7 +139,6 @@ export async function action({ request, context }: Route.ActionArgs) {
     });
     headers.append("Set-Cookie", await createWorkspaceSessionCookie(payload.session_token, sessionSecret, payload.expires_at));
     headers.append("Set-Cookie", clearPendingLoginCookie());
-    headers.append("Set-Cookie", clearSessionCookie());
     return new Response(null, { status: 303, headers });
   } catch {
     return { error: "The workspace session could not be created. Check API availability and try again." };
