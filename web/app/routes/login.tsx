@@ -97,8 +97,8 @@ export function headers() {
   return { "Cache-Control": "private, no-store, max-age=0", "Referrer-Policy": "no-referrer" };
 }
 export async function action({ request, context }: Route.ActionArgs) {
-  if (!originMatches(request)) return { error: "Request origin could not be verified.", magicLinkSent: false };
-  if (!API_BASE) return { error: "The staging API URL is not configured.", magicLinkSent: false };
+  if (!originMatches(request)) return { error: "Request origin could not be verified.", magicLinkSent: false, intent: "unknown" };
+  if (!API_BASE) return { error: "The staging API URL is not configured.", magicLinkSent: false, intent: "unknown" };
   const form = await request.formData();
   const intent = String(form.get("intent") || "api_key");
   const returnTo = safeReturnTo(form.get("returnTo"));
@@ -123,10 +123,10 @@ export async function action({ request, context }: Route.ActionArgs) {
           error: response.status === 503
             ? "Passwordless workspace email is not configured on the API yet."
             : "The sign-in link could not be requested. Check the API and try again.",
-          magicLinkSent: false,
+          magicLinkSent: false, intent: "magic_link",
         };
       }
-      return { error: null, magicLinkSent: true };
+      return { error: null, magicLinkSent: true, intent: "magic_link" };
     } catch {
       return { error: "The staging API could not send a sign-in-link request. Check service availability.", magicLinkSent: false };
     }
@@ -134,11 +134,11 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   const apiKey = String(form.get("apiKey") || "").trim();
   if (!API_KEY_PATTERN.test(apiKey)) {
-    return { error: "Enter a valid provisioned API key.", magicLinkSent: false };
+    return { error: "Enter a valid provisioned API key.", magicLinkSent: false, intent: "api_key" };
   }
   const sessionSecret = context.cloudflare.env.SESSION_ENCRYPTION_KEY;
   if (!sessionSecret) {
-    return { error: "Workspace session encryption is not configured.", magicLinkSent: false };
+    return { error: "Workspace session encryption is not configured.", magicLinkSent: false, intent: "api_key" };
   }
   try {
     await validateApiKey(apiKey);
@@ -146,7 +146,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     headers.append("Set-Cookie", await createSessionCookie(apiKey, sessionSecret));
     return new Response(null, { status: 303, headers });
   } catch (error) {
-    return { error: loginError(error), magicLinkSent: false };
+    return { error: loginError(error), magicLinkSent: false, intent: "api_key" };
   }
 }
 export default function LoginRoute({ actionData, loaderData }: Route.ComponentProps) {
@@ -172,7 +172,7 @@ export default function LoginRoute({ actionData, loaderData }: Route.ComponentPr
             </button>
           </div>
           {actionData?.magicLinkSent && <p className="notice" role="status">If an eligible workspace account exists for that email, a sign-in link will be sent. Check your inbox.</p>}
-          {actionData?.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
+          {actionData?.intent === "magic_link" && actionData.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
         </Form>
         <details className="workspace-api-key-login">
           <summary>Sign in with a provisioned API key</summary>
@@ -186,7 +186,7 @@ export default function LoginRoute({ actionData, loaderData }: Route.ComponentPr
               {isSubmitting ? "Signing in…" : "Sign in to staging workspace"}
             </button>
           </div>
-          {actionData?.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
+          {actionData?.intent === "api_key" && actionData.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
           <p className="helper" id="api-key-help">The key is validated server-side and stored only in an encrypted, one-hour HttpOnly session. It is never placed in browser storage or returned to client-side code. API-key sessions cannot manage owner/admin-only staff availability.</p>
         </Form>
         </details>
