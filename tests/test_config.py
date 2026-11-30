@@ -218,3 +218,9 @@ def test_invalid_environment_settings_raise_clear_errors(monkeypatch, name, valu
         Settings(_env_file=None)
 
     assert message in str(error.value)
+
+
+def test_control_plane_api_keys_flag_default_is_off():
+    from app.config import Settings
+
+    assert Settings.model_fields["control_plane_api_keys_enabled"].default is False
