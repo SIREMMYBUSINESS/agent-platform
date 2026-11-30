@@ -110,6 +110,36 @@ class TenantDatabaseAssignment(SQLModel, table=True):
     )
 
 
+class TenantDatabaseAssignmentAudit(SQLModel, table=True):
+    """Append-only control-directory audit for tenant home-region assignments."""
+
+    __tablename__ = "tenant_database_assignment_audits"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_tenant_database_assignment_audits"),
+        CheckConstraint("action IN ('assignment_provisioned')",
+                        name="ck_tenant_database_assignment_audits_action"),
+        CheckConstraint("reason_code IN ('initial_provisioning')",
+                        name="ck_tenant_database_assignment_audits_reason"),
+        Index("ix_tenant_database_assignment_audits_tenant_created", "tenant_id", "created_at"),
+    )
+
+    # Deliberately no FK: the directory is independently deployable from customer data.
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    action: str = Field(default="assignment_provisioned", max_length=40)
+    actor_id: str = Field(max_length=128)
+    previous_home_region_id: str | None = Field(default=None, max_length=64)
+    new_home_region_id: str = Field(max_length=64)
+    previous_status: str | None = Field(default=None, max_length=16)
+    new_status: str = Field(default="active", max_length=16)
+    reason_code: str = Field(default="initial_provisioning", max_length=40)
+    change_reference: str | None = Field(default=None, max_length=80)
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
 class VoiceNumberRoute(SQLModel, table=True):
     """Control-directory mapping from one dialed E.164 number to one tenant business."""
     __tablename__ = "voice_number_routes"

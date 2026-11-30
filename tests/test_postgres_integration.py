@@ -18,7 +18,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -44,6 +44,8 @@ from app.persistence.models import (
     VoiceCallCapture,
     VoiceCallTurn,
     VoiceTranscriptionConsent,
+    TenantDatabaseAssignment,
+    TenantDatabaseAssignmentAudit,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
@@ -630,3 +632,39 @@ def test_postgres_concurrent_same_voice_turn_creates_one_appointment(migrated_po
         assert len(appointments) == 1
         assert turns[0].appointment_id == appointments[0].id
         assert turns[0].input_digest != "I need an appointment for Consultation"
+
+
+@pytest.mark.postgres
+def test_postgres_tenant_directory_assignment_audit_is_append_only(migrated_postgres_schema):
+    engine = migrated_postgres_schema
+    tenant_id = f"directory-{uuid4()}"
+    audit_id = uuid4()
+
+    with Session(engine) as session:
+        session.add(TenantDatabaseAssignment(
+            tenant_id=tenant_id, home_region_id="eu-west-1", status="active",
+        ))
+        session.add(TenantDatabaseAssignmentAudit(
+            id=audit_id, tenant_id=tenant_id, action="assignment_provisioned",
+            actor_id="ops-automation", new_home_region_id="eu-west-1",
+            new_status="active", reason_code="initial_provisioning",
+            change_reference="OPS-2026-041",
+        ))
+        session.commit()
+
+    with Session(engine) as session:
+        assert session.get(Tenant, tenant_id) is None
+        assert not inspect(engine).get_foreign_keys("tenant_database_assignment_audits")
+        row = session.get(TenantDatabaseAssignmentAudit, audit_id)
+        row.change_reference = "OPS-2026-042"
+        with pytest.raises(DBAPIError, match="append-only"):
+            session.commit()
+        session.rollback()
+
+    with Session(engine) as session:
+        row = session.get(TenantDatabaseAssignmentAudit, audit_id)
+        assert row.change_reference == "OPS-2026-041"
+        session.delete(row)
+        with pytest.raises(DBAPIError, match="append-only"):
+            session.commit()
+        session.rollback()

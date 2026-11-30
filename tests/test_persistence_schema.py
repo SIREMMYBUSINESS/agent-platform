@@ -76,6 +76,7 @@ EXPECTED_TABLES = {
     "region_feature_flags",
     "business_vertical_profiles",
     "vertical_intake_sessions",
+    "tenant_database_assignment_audits",
     "worker_heartbeats",
     "tenant_database_assignments",
     "voice_number_routes",

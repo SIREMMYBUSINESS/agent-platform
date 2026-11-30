@@ -5,7 +5,7 @@ Complete this checklist in the target staging environment before production traf
 ## PostgreSQL validation
 
 - [ ] Use an isolated disposable PostgreSQL database ending in `_test`; set `POSTGRES_TEST_DATABASE_URL` and run `python -m pytest -v -m postgres tests/test_postgres_integration.py`.
-- [ ] Confirm `alembic upgrade head` completes once as a deployment job and `alembic current` reports the repository head (`0037_booking_slot_overlap_protection`).
+- [ ] Confirm `alembic upgrade head` completes once as a deployment job and `alembic current` reports the repository head (`0041_tenant_directory_audit`).
 - [ ] Confirm `/ready` succeeds against the target database and fails closed with a generic 503 when PostgreSQL is unavailable.
 - [ ] Verify a managed backup and a restore into an isolated database before launch.
 

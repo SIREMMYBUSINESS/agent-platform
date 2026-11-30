@@ -33,7 +33,7 @@ The health endpoint is `GET http://127.0.0.1:8000/health`.
 
 ## Database schema
 
-**Current migration head:** `0040_voice_call_booking_turns` (40 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Current migration head:** `0041_tenant_directory_audit` (41 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
