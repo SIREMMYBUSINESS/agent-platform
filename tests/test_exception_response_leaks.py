@@ -49,7 +49,7 @@ def test_campaign_schedule_does_not_return_exception_text(observability_caplog):
         "Campaign message could not be scheduled with the supplied details."
     )
     assert SECRET_MARKER not in str(caught.value.detail)
-    assert "Campaign message scheduling failed validation" in observability_observability_caplog.text
+    assert "Campaign message scheduling failed validation" in observability_caplog.text
 
 
 @pytest.mark.parametrize(
