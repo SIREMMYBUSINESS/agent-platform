@@ -141,7 +141,7 @@ test("voice booking sends the detected Spanish language to the existing endpoint
 
 test("unsupported language is rejected before a backend request", async () => {
   let calls = 0;
-  const invalid = { ...input, language: "fr" as "en" | "es" };
+  const invalid = { ...input, language: "de" as never };
   const result = await processVoiceBookingTurn(invalid, async () => {
     calls += 1;
     return Response.json({ handled: false });
