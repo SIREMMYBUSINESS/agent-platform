@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -9,6 +10,14 @@ from app.routes import campaigns, optimization
 
 
 SECRET_MARKER = "postgres://internal-user:super-secret@db.internal/private"
+
+
+@pytest.fixture(autouse=True)
+def _capture_route_exception_logs(caplog):
+    # Route modules use dedicated loggers; set their levels explicitly so the
+    # security tests verify diagnostics independently of global pytest logging.
+    caplog.set_level(logging.ERROR, logger=campaigns.logger.name)
+    caplog.set_level(logging.ERROR, logger=optimization.logger.name)
 
 
 def _raises(*args, **kwargs):
