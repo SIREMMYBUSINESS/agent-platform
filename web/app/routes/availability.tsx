@@ -37,7 +37,7 @@ class AvailabilityApiError extends Error {
 function safeApiMessage(error: unknown) {
   if (error instanceof AvailabilityApiError) {
     if (error.status === 401) return "Your workspace session expired. Sign in again.";
-    if (error.status === 403) return "Staff availability is restricted to verified workspace owners and admins. Sign in with your work email rather than an API key.";
+    if (error.status === 403) return "Your API key is authenticated but lacks the staff_availability_admin permission. Use an explicitly provisioned availability-admin key or an active verified workspace owner/admin session.";
     if (error.status === 404) return "The selected business, staff member, or availability record is no longer available.";
     if (error.status === 409) return error.message || "This availability record conflicts with an existing entry.";
     if (error.status === 422) return error.message || "Check the submitted dates and times.";
@@ -357,9 +357,7 @@ export default function AvailabilityRoute({ loaderData }: Route.ComponentProps) 
         <section className="card availability-error" role="alert">
           <span className="availability-icon" aria-hidden="true">!</span>
           <div><h2>Availability workspace unavailable</h2><p>{loaderData.error}</p>
-            {loaderData.error.toLowerCase().includes("owner") || loaderData.error.toLowerCase().includes("api key")
-              ? <Link className="primary-button" to="/login?returnTo=%2Favailability">Sign in with work email</Link>
-              : <Link className="secondary-button" to="/dashboard">Return to overview</Link>}
+            <Link className="secondary-button" to="/dashboard">Return to overview</Link>
           </div>
         </section>
       ) : loaderData.businesses.length === 0 ? (

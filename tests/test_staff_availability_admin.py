@@ -31,10 +31,14 @@ def availability_admin_client(monkeypatch):
     SQLModel.metadata.create_all(engine)
     tenant_id, business_id = "availability-tenant", "availability-business"
     other_business_id = "availability-other-business"
+    foreign_business_id = "availability-foreign-business"
     owner_id, staff_id = uuid4(), uuid4()
     now = datetime.now(UTC)
     with Session(engine) as session:
-        session.add(Tenant(id=tenant_id, name="Availability tenant", default_timezone="UTC"))
+        session.add_all([
+            Tenant(id=tenant_id, name="Availability tenant", default_timezone="UTC"),
+            Tenant(id="availability-foreign-tenant", name="Foreign tenant", default_timezone="UTC"),
+        ])
         session.flush()
         session.add_all([
             Business(
@@ -44,6 +48,10 @@ def availability_admin_client(monkeypatch):
             Business(
                 id=other_business_id, tenant_id=tenant_id, name="Other business",
                 vertical="general", timezone="UTC",
+            ),
+            Business(
+                id=foreign_business_id, tenant_id="availability-foreign-tenant",
+                name="Foreign business", vertical="general", timezone="UTC",
             ),
         ])
         session.flush()
@@ -69,7 +77,7 @@ def availability_admin_client(monkeypatch):
         auth_source="email_magic_link", issued_at=now,
     )}
 
-    def set_principal(*, role="owner", auth_source="email_magic_link"):
+    def set_principal(*, role="owner", auth_source="email_magic_link", permissions=()):
         with Session(engine) as session:
             membership = session.exec(select(TenantMembership).where(
                 TenantMembership.user_id == owner_id,
@@ -80,9 +88,9 @@ def availability_admin_client(monkeypatch):
         current["principal"] = AuthenticatedPrincipal(
             principal_id=(
                 f"workspace-user:{owner_id}" if auth_source == "email_magic_link"
-                else "integration-key"
+                else str(uuid4())
             ),
-            tenant_id=tenant_id, roles=("conversation_writer",),
+            tenant_id=tenant_id, roles=tuple(permissions) or ("conversation_writer",),
             auth_source=auth_source, issued_at=datetime.now(UTC),
         )
 
@@ -94,7 +102,8 @@ def availability_admin_client(monkeypatch):
             yield {
                 "client": client, "engine": engine, "factory": factory,
                 "tenant_id": tenant_id, "business_id": business_id,
-                "other_business_id": other_business_id, "staff_id": staff_id,
+                "other_business_id": other_business_id, "foreign_business_id": foreign_business_id,
+                "staff_id": staff_id,
                 "owner_id": owner_id, "set_principal": set_principal,
             }
     finally:
@@ -256,6 +265,21 @@ def test_owner_admin_role_and_business_tenant_scope_are_enforced(availability_ad
 
     ctx["set_principal"](role="owner", auth_source="api_key")
     assert client.get(f"/businesses/{business_id}/staff-availability").status_code == 403
+
+    ctx["set_principal"](role="owner", auth_source="api_key", permissions=("staff_availability_admin",))
+    allowed = client.get(f"/businesses/{business_id}/staff-availability")
+    assert allowed.status_code == 200
+    saved = client.put(
+        f"/businesses/{business_id}/staff/{ctx['staff_id']}/availability",
+        json={"schedule_mode": "custom", "weekly_schedule": []},
+    )
+    assert saved.status_code == 200, saved.text
+    assert client.get(f"/businesses/{ctx['foreign_business_id']}/staff-availability").status_code == 404
+    with Session(ctx["engine"]) as session:
+        event = session.exec(select(EventLog).where(EventLog.event_type == "staff.availability.updated")).one()
+    assert event.payload["actor_type"] == "api_key"
+    assert "actor_api_key_id" in event.payload
+    assert "actor_workspace_user_id" not in event.payload
 
     ctx["set_principal"](role="owner")
     assert client.get(f"/businesses/{other_business_id}/staff-availability").status_code == 200

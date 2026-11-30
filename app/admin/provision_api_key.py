@@ -26,7 +26,7 @@ def _positive_days(value: str) -> int:
     return days
 
 
-def provision_dashboard_key(*, tenant_id: str, expires_in_days: int = 90) -> tuple[str, str, datetime]:
+def provision_dashboard_key(*, tenant_id: str, expires_in_days: int = 90, staff_availability_admin: bool = False) -> tuple[str, str, datetime]:
     """Atomically persist the dashboard's tenant-scoped read grant."""
     from app.persistence import UnitOfWork, session_factory
     from app.persistence.models import ApiKey, ApiKeyGrant
@@ -67,7 +67,10 @@ def provision_dashboard_key(*, tenant_id: str, expires_in_days: int = 90) -> tup
             ApiKeyGrant(
                 principal_id=principal_id,
                 tenant_id=tenant.id,
-                roles=["lead_reader", "conversation_reader"],
+                roles=[
+                    "lead_reader", "conversation_reader",
+                    *(["staff_availability_admin"] if staff_availability_admin else []),
+                ],
                 enabled=True,
                 expires_at=expires_at,
             ),
@@ -85,13 +88,18 @@ def main(argv: list[str] | None = None) -> int:
         "--expires-in-days", type=_positive_days, default=90,
         help="key and grant lifetime in days (default: 90; maximum: 3650)",
     )
+    parser.add_argument(
+        "--staff-availability-admin", action="store_true",
+        help="explicitly grant staff_availability_admin (owner/admin-only availability management)",
+    )
     args = parser.parse_args(argv)
 
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         parser.error("requires an interactive terminal; do not run from CI or captured deployment logs")
 
+    grant_label = "dashboard read + staff availability admin" if args.staff_availability_admin else "dashboard read-only"
     confirmation = input(
-        f"Create a {args.expires_in_days}-day dashboard read key for tenant {args.tenant_id!r}? [y/N] "
+        f"Create a {args.expires_in_days}-day {grant_label} API key for tenant {args.tenant_id!r}? [y/N] "
     ).strip().lower()
     if confirmation not in {"y", "yes"}:
         print("No key created.", file=sys.stderr)
@@ -101,12 +109,13 @@ def main(argv: list[str] | None = None) -> int:
         tenant_name, raw_key, expires_at = provision_dashboard_key(
             tenant_id=args.tenant_id,
             expires_in_days=args.expires_in_days,
+            staff_availability_admin=args.staff_availability_admin,
         )
     except ValueError as exc:
         parser.error(str(exc))
 
     print(f"Provisioned tenant: {tenant_name} ({args.tenant_id})")
-    print("Grants: lead_reader, conversation_reader")
+    print("Grants: lead_reader, conversation_reader" + (", staff_availability_admin" if args.staff_availability_admin else ""))
     print(f"Expires (UTC): {expires_at.isoformat()}")
     print("Copy this key now; it will not be shown again:")
     print(raw_key)
