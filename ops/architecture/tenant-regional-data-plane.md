@@ -36,8 +36,8 @@ Tenant assignment is derived from the trusted directory after verifying the cred
 
 ## Implementation sequence
 
-1. **In progress:** add the control-directory assignment schema, backfill, and authenticated request guard. Keep customer data out of the directory.
-2. Add directory provisioning and assignment-audit services, then separate API-key/grant storage into the control database without retaining customer tenant details there.
+1. **Implemented:** add the control-directory assignment schema, migration backfill, and opt-in authenticated request guard. These remain disabled in the live deployment.
+2. **In progress:** add operator-only directory provisioning and append-only assignment audit (PR #114). The API-key/grant records still need to be separated into the control database without retaining customer tenant details there.
 3. Add an authenticated regional API routing boundary and session-factory registry. Require explicit region selection; keep the single-database path only as a development compatibility mode. The current guard rejects authenticated requests sent to the wrong region with 421; gateway forwarding is still pending.
 4. Preserve tenant scoping inside every regional repository/service and prove that a caller cannot override the resolved assignment.
 5. Make regional service configuration explicit: one database secret per region, matching `DATABASE_REGION_ID` and `DEPLOYMENT_REGION_ID`, separate API and worker deployments, and no cross-region database credentials in the process.
@@ -62,4 +62,4 @@ Do not onboard a tenant outside the EU database until all are true:
 
 ## Current limitation
 
-The assignment table and opt-in guard are not enabled in Railway and do not split customer data from the current Amsterdam database. The existing API-key and grant tables still depend on the legacy tenant table, so their metadata must be separated before the control database can be minimal. Provider webhook routes consult the assignment and reject tenants assigned to another region; contact-capability routes return 503 while routing is enabled. Authenticated forwarding remains pending. No production customer-region guarantee should be made until the control database schema, regional databases, all request paths, regional workers, forwarding, migration tooling, and release gates above are implemented and verified.
+The assignment table, operator-only provisioning path, and append-only assignment audit do not enable routing in Railway and do not split customer data from the current Amsterdam database. The existing API-key and grant tables still depend on the legacy tenant table, so their metadata must be separated before the control database can be minimal. Provider webhook routes consult the assignment and reject tenants assigned to another region; contact-capability routes return 503 while routing is enabled. Authenticated forwarding remains pending. No production customer-region guarantee should be made until the control database schema, regional databases, all request paths, regional workers, forwarding, migration tooling, and release gates above are implemented and verified.

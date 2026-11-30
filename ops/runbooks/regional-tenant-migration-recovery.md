@@ -45,4 +45,4 @@ This procedure is for the planned tenant-home-region data plane described in [th
 
 ## Required tooling not yet present
 
-The cutover is intentionally blocked until the project has a tenant-scoped export/import tool, assignment state machine, source/destination verification report, safe pause/drain controls, and tested rollback automation. Do not improvise these operations with manual SQL against customer data.
+Initial tenant-directory provisioning and an append-only assignment-provisioning audit are implemented, but no assignment migration state machine exists yet. Cutover remains blocked until the project has a tenant-scoped export/import tool, assignment state machine, source/destination verification report, safe pause/drain controls, and tested rollback automation. Do not improvise these operations with manual SQL against customer data.

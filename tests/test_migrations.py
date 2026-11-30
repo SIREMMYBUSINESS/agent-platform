@@ -65,6 +65,7 @@ def test_initial_migration_renders_postgresql_schema_offline(capsys):
         "region_feature_flags",
         "business_vertical_profiles",
         "vertical_intake_sessions",
+        "tenant_database_assignment_audits",
     ):
         assert f"create table {table_name}" in sql
 
@@ -224,3 +225,21 @@ def test_voice_booking_turn_migration_creates_and_drops_idempotency_table(capsys
     )
     downgrade_sql = capsys.readouterr().out.lower()
     assert "drop table voice_call_turns" in downgrade_sql
+
+
+def test_tenant_directory_audit_migration_is_append_only_and_reversible(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0041_tenant_directory_audit", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "create table tenant_database_assignment_audits" in upgrade_sql
+    assert "ix_tenant_database_assignment_audits_tenant_created" in upgrade_sql
+    assert "trg_tenant_database_assignment_audit_append_only" in upgrade_sql
+    assert "reject_tenant_database_assignment_audit_mutation" in upgrade_sql
+
+    command.downgrade(
+        config, "0041_tenant_directory_audit:0040_voice_call_booking_turns", sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert "drop trigger if exists trg_tenant_database_assignment_audit_append_only" in downgrade_sql
+    assert "drop function if exists reject_tenant_database_assignment_audit_mutation" in downgrade_sql
+    assert "drop table tenant_database_assignment_audits" in downgrade_sql
