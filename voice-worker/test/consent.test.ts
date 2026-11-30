@@ -14,6 +14,9 @@ test("only an explicitly persisted accepted decision permits transcription", () 
     disclosure_version: "voice-transcription-v2", acknowledged_at: "2026-11-30T00:00:00Z",
   };
   assert.equal(hasAffirmativeTranscriptionConsent(persistedAcceptance), true);
+  assert.equal(hasAffirmativeTranscriptionConsent({
+    ...persistedAcceptance, disclosure_version: "voice-transcription-v3",
+  }), true);
   assert.equal(hasAffirmativeTranscriptionConsent({ ...persistedAcceptance, acknowledged_at: null }), false);
   assert.equal(hasAffirmativeTranscriptionConsent({ ...persistedAcceptance, disclosure_version: "v1" }), false);
   assert.equal(hasAffirmativeTranscriptionConsent({ ...persistedAcceptance, transcription_permitted: false }), false);

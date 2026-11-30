@@ -12,7 +12,11 @@ export interface Nova3Result {
   start?: number;
   duration?: number;
   channel?: {
-    alternatives?: Array<{ transcript?: string }>;
+    alternatives?: Array<{
+      transcript?: string;
+      languages?: string[];
+      words?: Array<{ language?: string }>;
+    }>;
   };
   [key: string]: unknown;
 }
@@ -35,6 +39,9 @@ export async function openNova3WebSocket(
     `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(env.CF_ACCOUNT_ID)}/${encodeURIComponent(env.AI_GATEWAY_NAME)}/workers-ai`,
   );
   url.searchParams.set("model", "@cf/deepgram/nova-3");
+  url.searchParams.set("language", "multi");
+  url.searchParams.append("language_hint", "en");
+  url.searchParams.append("language_hint", "es");
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
   url.searchParams.set("interim_results", "true");
@@ -78,19 +85,49 @@ export function isNova3SpeechStarted(result: Nova3Result): boolean {
   return result.type === "SpeechStarted" || result.event === "SpeechStarted";
 }
 
+export type VoiceLanguage = "en" | "es";
+
 export interface CompletedTranscript {
   text: string;
+  language: VoiceLanguage;
   start?: number;
   duration?: number;
+}
+
+function baseLanguage(value: unknown): VoiceLanguage | undefined {
+  if (typeof value !== "string") return undefined;
+  const base = value.toLowerCase().split(/[-_]/, 1)[0];
+  return base === "es" ? "es" : base === "en" ? "en" : undefined;
+}
+
+/** Use per-word language votes for code-switching, then Nova-3's ranked language list. */
+export function detectTranscriptLanguage(alternative: {
+  languages?: string[];
+  words?: Array<{ language?: string }>;
+}): VoiceLanguage {
+  const counts: Record<VoiceLanguage, number> = { en: 0, es: 0 };
+  for (const word of alternative.words ?? []) {
+    const language = baseLanguage(word.language);
+    if (language) counts[language] += 1;
+  }
+  if (counts.en || counts.es) {
+    if (counts.en === counts.es) {
+      return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
+    }
+    return counts.es > counts.en ? "es" : "en";
+  }
+  return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
 }
 
 /** Return text only for the completed-utterance event; interim/final segments stay out of LLM. */
 export function getCompletedTranscript(result: Nova3Result): CompletedTranscript | null {
   if (!result.is_final || !result.speech_final) return null;
-  const transcript = result.channel?.alternatives?.[0]?.transcript;
+  const alternative = result.channel?.alternatives?.[0];
+  const transcript = alternative?.transcript;
   if (typeof transcript !== "string" || !transcript.trim()) return null;
   return {
     text: transcript.trim(),
+    language: detectTranscriptLanguage(alternative),
     ...(typeof result.start === "number" ? { start: result.start } : {}),
     ...(typeof result.duration === "number" ? { duration: result.duration } : {}),
   };
