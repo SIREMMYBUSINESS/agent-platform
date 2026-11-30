@@ -240,9 +240,10 @@ class SchedulingService:
             return None
 
         choices = choices[:3]
+        action_token = None
         action_token_hash = None
         if not voice_mode:
-            _, action_token_hash = ContactActionTokens.issue()
+            action_token, action_token_hash = ContactActionTokens.issue()
 
         selected_slot = uow.appointment_slots.reserve(
             tenant_id=tenant_id, slot_id=choices[0].id
