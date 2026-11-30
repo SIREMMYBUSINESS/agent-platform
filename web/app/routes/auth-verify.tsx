@@ -76,7 +76,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       || !/^lt_[A-Za-z0-9_-]{43}$/.test(payload.login_ticket)
       || !Array.isArray(payload.memberships)
     ) {
-      return { memberships: [] as Membership[], displayName: "", error: "The workspace returned an invalid sign-in response." };
+      return privateJson({ memberships: [] as Membership[], displayName: "", error: "The workspace returned an invalid sign-in response." });
     }
     const memberships = payload.memberships.filter((item): item is Membership =>
       !!item && typeof item === "object"
@@ -100,7 +100,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       error: null as string | null,
     }, { headers });
   } catch {
-    return { memberships: [] as Membership[], displayName: "", error: "The workspace sign-in service could not be reached. Try again." };
+    return privateJson({ memberships: [] as Membership[], displayName: "", error: "The workspace sign-in service could not be reached. Try again." });
   }
 }
 
