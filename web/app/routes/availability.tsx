@@ -370,7 +370,7 @@ export default function AvailabilityRoute({ loaderData }: Route.ComponentProps) 
       ) : (
         <>
           <section className="card availability-context">
-            <Form method="get" className="availability-context-form">
+            <Form method="get" key={loaderData.selectedBusinessId + ":" + loaderData.selectedStaffId} className="availability-context-form">
               <label>Business
                 <select name="businessId" defaultValue={loaderData.selectedBusinessId}>
                   {loaderData.businesses.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}
