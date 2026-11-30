@@ -72,6 +72,14 @@ class StaffAvailabilityAdminService:
             tenant_id=tenant_id, business_id=business_id,
         )
 
+    def list_businesses(self, *, tenant_id: str) -> list[dict]:
+        with self._uow_factory() as uow:
+            rows = uow.businesses.list_for_tenant(tenant_id=tenant_id)
+            return [
+                {"id": row.id, "name": row.name, "timezone": row.timezone}
+                for row in rows
+            ]
+
     def list_staff_availability(self, *, tenant_id: str, business_id: str) -> list[dict]:
         with self._uow_factory() as uow:
             self._business(uow, tenant_id=tenant_id, business_id=business_id)
