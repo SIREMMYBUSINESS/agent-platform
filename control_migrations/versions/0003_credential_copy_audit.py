@@ -45,10 +45,17 @@ def upgrade() -> None:
         FOR EACH ROW
         EXECUTE FUNCTION reject_control_plane_credential_copy_audit_mutation()
     """)
+    op.execute("""
+        CREATE TRIGGER trg_control_plane_credential_copy_audit_no_truncate
+        BEFORE TRUNCATE ON control_plane_credential_copy_audits
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION reject_control_plane_credential_copy_audit_mutation()
+    """)
 
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_control_plane_credential_copy_audit_append_only ON control_plane_credential_copy_audits")
+    op.execute("DROP TRIGGER IF EXISTS trg_control_plane_credential_copy_audit_no_truncate ON control_plane_credential_copy_audits")
     op.execute("DROP FUNCTION IF EXISTS reject_control_plane_credential_copy_audit_mutation()")
     op.drop_index("ix_control_plane_credential_copy_audits_tenant_created", table_name="control_plane_credential_copy_audits")
     op.drop_table("control_plane_credential_copy_audits")

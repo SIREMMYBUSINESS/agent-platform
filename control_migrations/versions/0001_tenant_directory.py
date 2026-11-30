@@ -63,10 +63,17 @@ def upgrade() -> None:
         FOR EACH ROW
         EXECUTE FUNCTION reject_tenant_database_assignment_audit_mutation()
     """)
+    op.execute("""
+        CREATE TRIGGER trg_tenant_database_assignment_audit_no_truncate
+        BEFORE TRUNCATE ON tenant_database_assignment_audits
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION reject_tenant_database_assignment_audit_mutation()
+    """)
 
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_tenant_database_assignment_audit_append_only ON tenant_database_assignment_audits")
+    op.execute("DROP TRIGGER IF EXISTS trg_tenant_database_assignment_audit_no_truncate ON tenant_database_assignment_audits")
     op.execute("DROP FUNCTION IF EXISTS reject_tenant_database_assignment_audit_mutation()")
     op.drop_index("ix_tenant_database_assignment_audits_tenant_created", table_name="tenant_database_assignment_audits")
     op.drop_table("tenant_database_assignment_audits")

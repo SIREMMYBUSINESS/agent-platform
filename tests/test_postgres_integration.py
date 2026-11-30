@@ -755,6 +755,9 @@ def test_postgres_control_plane_auth_tables_are_customer_data_independent(migrat
                 ControlPlaneCredentialCopyAudit.id == audit.id
             ).values(keys_copied=0))
         session.rollback()
+        with pytest.raises(DBAPIError):
+            session.exec(text("TRUNCATE control_plane_credential_copy_audits"))
+        session.rollback()
         session.add(ControlPlaneApiKeyGrant(
             principal_id="nonexistent-key", tenant_id="nonexistent-tenant",
             roles=["lead_reader"], enabled=True,
