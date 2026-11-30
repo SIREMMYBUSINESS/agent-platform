@@ -105,15 +105,15 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
-  if (!originMatches(request)) return privateJson({ error: "Request origin could not be verified." });
-  if (!API_BASE) return privateJson({ error: "The staging API URL is not configured." });
+  if (!originMatches(request)) return { error: "Request origin could not be verified."  };
+  if (!API_BASE) return { error: "The staging API URL is not configured."  };
   const sessionSecret = context.cloudflare.env.SESSION_ENCRYPTION_KEY;
-  if (!sessionSecret) return privateJson({ error: "Workspace session encryption is not configured." });
+  if (!sessionSecret) return { error: "Workspace session encryption is not configured."  };
   const ticket = await readPendingLoginTicket(request, sessionSecret);
-  if (!ticket) return privateJson({ error: "Your sign-in verification expired. Request a new email link." });
+  if (!ticket) return { error: "Your sign-in verification expired. Request a new email link."  };
   const form = await request.formData();
   const membershipId = String(form.get("membership_id") || "");
-  if (!UUID_PATTERN.test(membershipId)) return privateJson({ error: "Choose a valid workspace." });
+  if (!UUID_PATTERN.test(membershipId)) return { error: "Choose a valid workspace."  };
 
   try {
     const response = await fetch(API_BASE + "/auth/session", {
@@ -122,20 +122,19 @@ export async function action({ request, context }: Route.ActionArgs) {
       body: JSON.stringify({ login_ticket: ticket, membership_id: membershipId }),
       redirect: "follow",
     });
-    if (!sameApiOrigin(response)) return privateJson({ error: "The staging API redirected to an unexpected host." });
+    if (!sameApiOrigin(response)) return { error: "The staging API redirected to an unexpected host."  };
     const payload = await response.json().catch(() => ({})) as {
       session_token?: unknown;
       expires_at?: unknown;
     };
     if (!response.ok) {
-      return privateJson({
-        error: response.status === 401
+      return { error: response.status === 401
           ? "Your sign-in ticket expired or was already used. Request a new link."
           : "This workspace membership is no longer available. Contact your workspace owner.",
-      });
+       };
     }
     if (typeof payload.session_token !== "string" || typeof payload.expires_at !== "string") {
-      return privateJson({ error: "The workspace returned an invalid session response." });
+      return { error: "The workspace returned an invalid session response."  };
     }
     const headers = new Headers({
       Location: "/availability",
@@ -146,7 +145,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     headers.append("Set-Cookie", clearPendingLoginCookie());
     return new Response(null, { status: 303, headers });
   } catch {
-    return privateJson({ error: "The workspace session could not be created. Check API availability and try again." });
+    return { error: "The workspace session could not be created. Check API availability and try again."  };
   }
 }
 
