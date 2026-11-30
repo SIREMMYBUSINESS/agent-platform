@@ -10,6 +10,17 @@ from pydantic import BaseModel, ConfigDict, Field
 ScheduleMode = Literal["inherit_business_hours", "custom"]
 
 
+
+class StaffAvailabilityBusinessView(BaseModel):
+    id: str
+    name: str
+    timezone: str
+
+
+class StaffAvailabilityBusinessesResponse(BaseModel):
+    items: list[StaffAvailabilityBusinessView]
+
+
 class StaffWeeklyScheduleInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
