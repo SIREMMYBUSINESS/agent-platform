@@ -2,6 +2,7 @@
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth.api_keys import ApiKeyVerifier
 from app.auth.workspace_roles import CompositeCredentialVerifier, CompositeGrantLookup, WorkspaceSessionCredentialVerifier
@@ -102,6 +103,8 @@ def _resolve_control_plane_api_key(request: Request, raw_key: str) -> Authentica
         raise HTTPException(403, "Tenant access denied") from None
     except RegionAccessDenied:
         raise HTTPException(403, "Tenant data residency access denied") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Control-plane or regional authentication dependency unavailable") from None
 
 
 def get_authenticated_principal(

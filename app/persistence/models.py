@@ -99,6 +99,29 @@ class ControlPlaneApiKeyGrant(SQLModel, table=True):
     expires_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
 
 
+class ControlPlaneCredentialCopyAudit(SQLModel, table=True):
+    """Append-only record of API-key hash/grant transfers into control storage."""
+
+    __tablename__ = "control_plane_credential_copy_audits"
+    __table_args__ = (
+        CheckConstraint("operation IN ('api_key_hash_copy')", name="ck_control_plane_credential_copy_audits_operation"),
+        CheckConstraint("keys_copied >= 0 AND grants_copied >= 0", name="ck_control_plane_credential_copy_audits_counts"),
+        Index("ix_control_plane_credential_copy_audits_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    actor_id: str = Field(max_length=128)
+    operation: str = Field(default="api_key_hash_copy", max_length=40)
+    keys_copied: int = Field(default=0)
+    grants_copied: int = Field(default=0)
+    change_reference: str | None = Field(default=None, max_length=80)
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
 class Tenant(SQLModel, table=True):
     __tablename__ = "tenants"
     __table_args__ = (PrimaryKeyConstraint("id", name="pk_tenants"),)

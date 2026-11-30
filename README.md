@@ -702,7 +702,7 @@ python -m alembic -c alembic-control.ini upgrade head
 To copy one tenant's existing API-key hashes and grants without deleting or altering regional source rows, use a private TTY in staging after the control schema and active tenant assignment exist. Set the explicit staging guard `CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED=true` for this maintenance window, then:
 
 ```bash
-python -m app.admin.migrate_api_keys_to_control_plane --tenant-id <tenant-id>
+python -m app.admin.migrate_api_keys_to_control_plane --tenant-id <tenant-id> --actor-id <operator-id> --change-reference <ticket-id>
 ```
 
 The copy is tenant-scoped and idempotent; it copies only hashes, IDs, revocation, expiry and grants. Cross-database transactions are not atomic, so rerun safely after an interruption and inspect conflicts before retrying. It never prints or handles raw API keys and never deletes source rows.

@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         print("No key created.", file=sys.stderr)
         return 1
 
+    from app.config import settings
     try:
         tenant_name, raw_key, expires_at = provision_dashboard_key(
             tenant_id=args.tenant_id,
@@ -149,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    if tenant_name == args.tenant_id:
+    if settings.control_plane_api_keys_enabled:
         print(f"Provisioned control-plane tenant ID: {args.tenant_id}")
     else:
         print(f"Provisioned tenant: {tenant_name} ({args.tenant_id})")

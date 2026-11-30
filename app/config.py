@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     control_database_url: str | None = Field(default=None, repr=False)
     control_database_url_file: Path | None = None
     tenant_region_routing_enabled: bool = False
+    # API-key verification and grants may be opted into from the separate control database (staging only).
+    control_plane_api_keys_enabled: bool = False
     redis_url_file: Path | None = None
     provider_secrets_dir: Path | None = None
     # SHA-256 (hex) of the voice gateway service key. Only the hash is stored here; the

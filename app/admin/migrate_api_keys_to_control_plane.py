@@ -10,25 +10,39 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime
 import os
+import re
 import sys
 from urllib.parse import urlsplit
 
 from sqlmodel import select
 
-from app.persistence.models import ApiKey, ApiKeyGrant, ControlPlaneApiKey, ControlPlaneApiKeyGrant
+from app.persistence.models import (
+    ApiKey, ApiKeyGrant, ControlPlaneApiKey, ControlPlaneApiKeyGrant,
+    ControlPlaneCredentialCopyAudit, Tenant,
+)
 
 
 def _utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
-def copy_tenant_api_keys(*, tenant_id: str, regional_session_factory, control_uow_factory) -> dict[str, int]:
-    """Copy key hashes and grants into the control DB; never delete regional records."""
+def copy_tenant_api_keys(*, tenant_id: str, actor_id: str, change_reference: str | None = None,
+                         regional_session_factory, control_uow_factory) -> dict[str, int]:
+    """Copy key hashes/grants to control DB and append an audit row; source rows stay intact."""
     tenant_id = tenant_id.strip() if isinstance(tenant_id, str) else ""
     if not tenant_id or any(ch.isspace() for ch in tenant_id) or len(tenant_id) > 160:
         raise ValueError("tenant_id must be a valid nonblank identifier")
+    actor_id = actor_id.strip() if isinstance(actor_id, str) else ""
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", actor_id) is None:
+        raise ValueError("actor_id must be a stable non-email operator identifier")
+    if change_reference is not None:
+        change_reference = change_reference.strip()
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{2,79}", change_reference) is None:
+            raise ValueError("change_reference must be a 3-80 character ticket/reference ID")
 
     with regional_session_factory() as regional:
+        if regional.get(Tenant, tenant_id) is None:
+            raise ValueError("source regional tenant does not exist")
         source_keys = list(regional.exec(
             select(ApiKey).where(ApiKey.tenant_id == tenant_id).order_by(ApiKey.id)
         ).all())
@@ -82,6 +96,10 @@ def copy_tenant_api_keys(*, tenant_id: str, regional_session_factory, control_uo
             elif (existing.roles != tuple(grant["roles"]) or existing.enabled != grant["enabled"]
                   or _utc(existing.expires_at) != grant["expires_at"]):
                 raise ValueError("existing control-plane grant conflicts; copy aborted")
+        control.session.add(ControlPlaneCredentialCopyAudit(
+            tenant_id=tenant_id, actor_id=actor_id, operation="api_key_hash_copy",
+            keys_copied=copied_keys, grants_copied=copied_grants, change_reference=change_reference,
+        ))
         return {"keys_copied": copied_keys, "grants_copied": copied_grants,
                 "keys_total": len(key_snapshot), "grants_total": len(grant_snapshot)}
 
@@ -91,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Copy a tenant's API-key hashes and grants into the separate control database without deleting regional source records."
     )
     parser.add_argument("--tenant-id", required=True)
+    parser.add_argument("--actor-id", required=True, help="stable operator ID, not an email address")
+    parser.add_argument("--change-reference", help="optional change ticket/reference")
     args = parser.parse_args(argv)
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         parser.error("requires a private interactive terminal")
@@ -106,23 +126,28 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("refused: CONTROL_DATABASE_URL must be configured")
     regional = urlsplit(settings.database_url)
     control = urlsplit(settings.control_database_url)
-    if (regional.hostname or "").lower() == (control.hostname or "").lower() and regional.path == control.path:
+    if ((regional.hostname or "").lower(), regional.port, regional.path) == (
+        (control.hostname or "").lower(), control.port, control.path
+    ):
         parser.error("regional and control databases must be separate")
     if not (regional.hostname or "").lower().endswith(".neon.tech") or not (control.hostname or "").lower().endswith(".neon.tech"):
         parser.error("staging credential migration requires separate Neon databases")
 
-    confirm = input(f"Copy API-key hashes and grants for tenant {args.tenant_id!r} to control DB? Source rows will remain. [y/N] ").strip().lower()
-    if confirm not in {"y", "yes"}:
+    confirmation = input(
+        f"Copy API-key hashes/grants for tenant {args.tenant_id!r} under operator {args.actor_id!r}? Source rows remain. [y/N] "
+    ).strip().lower()
+    if confirmation not in {"y", "yes"}:
         print("No credentials copied.")
         return 1
     try:
         result = copy_tenant_api_keys(
-            tenant_id=args.tenant_id, regional_session_factory=session_factory,
+            tenant_id=args.tenant_id, actor_id=args.actor_id, change_reference=args.change_reference,
+            regional_session_factory=session_factory,
             control_uow_factory=lambda: ControlPlaneAuthUnitOfWork(control_session_factory),
         )
     except ValueError as exc:
         parser.error(str(exc))
-    print("Credential hashes and grants copied; source rows were not deleted.")
+    print("Credential hashes/grants copied and audit appended; regional source rows remain unchanged.")
     print(f"New keys: {result['keys_copied']}; new grants: {result['grants_copied']}")
     print(f"Tenant totals: {result['keys_total']} keys; {result['grants_total']} grants.")
     return 0

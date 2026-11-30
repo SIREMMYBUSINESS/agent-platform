@@ -3,22 +3,19 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import event
+from starlette.requests import Request
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, Session, create_engine, select
 
-from app.auth.api_keys import generate_api_key, hash_api_key
+from app.auth.api_keys import ApiKeyVerifier, generate_api_key, hash_api_key
 from app.auth.dependencies import _resolve_control_plane_api_key
 from app.auth.principal_resolver import PrincipalResolver
 from app.persistence.models import (
     ApiKey, ApiKeyGrant, ControlPlaneApiKey, ControlPlaneApiKeyGrant,
-    Tenant, TenantDatabaseAssignment,
+    ControlPlaneCredentialCopyAudit, Tenant, TenantDatabaseAssignment,
 )
 from app.persistence.control_auth_uow import ControlPlaneAuthUnitOfWork
-from app.persistence.control_auth_repositories import (
-    SQLControlPlaneApiKeyRepository, SQLControlPlaneApiKeyGrantRepository,
-)
 from app.admin.migrate_api_keys_to_control_plane import copy_tenant_api_keys
 
 
@@ -59,7 +56,7 @@ def test_control_plane_resolver_checks_hash_assignment_and_grant():
         session.commit()
     with ControlPlaneAuthUnitOfWork(lambda: Session(engine)) as uow:
         principal = PrincipalResolver(
-            credentials=__import__("app.auth.api_keys", fromlist=["ApiKeyVerifier"]).ApiKeyVerifier(uow.api_keys),
+            credentials=ApiKeyVerifier(uow.api_keys),
             tenants=uow.tenant_database_assignments, grants=uow.api_key_grants,
         ).resolve(raw)
     assert principal.tenant_id == "directory-tenant"
@@ -133,7 +130,6 @@ def test_control_plane_auth_route_does_not_read_regional_api_key_tables(monkeypa
     monkeypatch.setattr(dependencies.settings, "database_region_id", "us-east-1")
     monkeypatch.setattr(dependencies.settings, "deployment_region_id", "us-east-1")
     monkeypatch.setattr(dependencies.RegionService, "assert_runtime_data_access", lambda *args, **kwargs: None)
-    from starlette.requests import Request
     request = Request({"type": "http", "method": "GET", "path": "/test", "headers": []})
     credential = HTTPAuthorizationCredentials(scheme="Bearer", credentials=raw)
     principal = _resolve_control_plane_api_key(request, raw)
@@ -161,13 +157,17 @@ def test_control_plane_credential_copy_is_idempotent_and_non_destructive():
         control.add(TenantDatabaseAssignment(tenant_id="copy-tenant", home_region_id="us-east-1", status="active"))
         control.commit()
     control_factory = lambda: ControlPlaneAuthUnitOfWork(lambda: Session(control_engine))
-    first = copy_tenant_api_keys(tenant_id="copy-tenant", regional_session_factory=lambda: Session(regional_engine),
+    first = copy_tenant_api_keys(tenant_id="copy-tenant", actor_id="operator-test", regional_session_factory=lambda: Session(regional_engine),
                                  control_uow_factory=control_factory)
-    second = copy_tenant_api_keys(tenant_id="copy-tenant", regional_session_factory=lambda: Session(regional_engine),
+    second = copy_tenant_api_keys(tenant_id="copy-tenant", actor_id="operator-test", regional_session_factory=lambda: Session(regional_engine),
                                   control_uow_factory=control_factory)
     assert first == {"keys_copied": 1, "grants_copied": 1, "keys_total": 1, "grants_total": 1}
     assert second == {"keys_copied": 0, "grants_copied": 0, "keys_total": 1, "grants_total": 1}
     with Session(control_engine) as control:
+        audits = control.exec(select(ControlPlaneCredentialCopyAudit).order_by(ControlPlaneCredentialCopyAudit.created_at)).all()
+        assert len(audits) == 2
+        assert sorted(row.keys_copied for row in audits) == [0, 1]
+        assert all(row.actor_id == "operator-test" for row in audits)
         cpkey = control.exec(select(ControlPlaneApiKey)).one()
         cpgrant = control.exec(select(ControlPlaneApiKeyGrant)).one()
         assert cpkey.key_hash == hash_api_key(raw)
@@ -176,5 +176,79 @@ def test_control_plane_credential_copy_is_idempotent_and_non_destructive():
     with Session(regional_engine) as source:
         assert source.exec(select(ApiKey)).one().key_hash == hash_api_key(raw)
         assert source.exec(select(ApiKeyGrant)).one().roles == ["lead_reader"]
+    regional_engine.dispose()
+    control_engine.dispose()
+
+def test_control_plane_api_key_wrong_region_rejected_before_regional_db_access(monkeypatch):
+    import app.auth.dependencies as dependencies
+
+    control_engine, regional_engine = _engine(), _engine()
+    raw = generate_api_key()
+    now = datetime.now(UTC)
+    with Session(control_engine) as session:
+        session.add(TenantDatabaseAssignment(tenant_id="cross-region", home_region_id="eu-west-1", status="active"))
+        session.add(ControlPlaneApiKey(
+            id="cross-key", tenant_id="cross-region", key_hash=hash_api_key(raw),
+            revoked=False, issued_at=now - timedelta(seconds=1), expires_at=now + timedelta(days=1),
+        ))
+        session.flush()
+        session.add(ControlPlaneApiKeyGrant(
+            principal_id="cross-key", tenant_id="cross-region", roles=["lead_reader"], enabled=True,
+        ))
+        session.commit()
+    regional_queries = []
+    event.listen(regional_engine, "before_cursor_execute", lambda *args: regional_queries.append(args[2]))
+    monkeypatch.setattr(dependencies, "control_session_factory", lambda: Session(control_engine))
+    monkeypatch.setattr(dependencies, "session_factory", lambda: Session(regional_engine))
+    monkeypatch.setattr(dependencies.settings, "control_plane_api_keys_enabled", True)
+    monkeypatch.setattr(dependencies.settings, "tenant_region_routing_enabled", False)
+    monkeypatch.setattr(dependencies.settings, "control_database_url", "postgresql://control.invalid/control")
+    monkeypatch.setattr(dependencies.settings, "database_region_id", "us-east-1")
+    monkeypatch.setattr(dependencies.settings, "deployment_region_id", "us-east-1")
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+    with pytest.raises(HTTPException) as rejected:
+        _resolve_control_plane_api_key(request, raw)
+    assert rejected.value.status_code == 421
+    assert rejected.value.headers["X-Tenant-Home-Region"] == "eu-west-1"
+    assert regional_queries == []
+    control_engine.dispose()
+    regional_engine.dispose()
+
+
+def test_control_plane_copy_conflict_rolls_back_new_rows_and_audit():
+    regional_engine, control_engine = _engine(), _engine()
+    raw = generate_api_key()
+    now = datetime.now(UTC)
+    with Session(regional_engine) as source:
+        source.add(Tenant(id="conflict-tenant", name="Conflict"))
+        source.flush()
+        source.add(ApiKey(id="conflict-key", tenant_id="conflict-tenant", key_hash=hash_api_key(raw),
+                         revoked=False, issued_at=now, expires_at=now + timedelta(days=2)))
+        source.flush()
+        source.add(ApiKeyGrant(principal_id="conflict-key", tenant_id="conflict-tenant",
+                              roles=["lead_reader"], enabled=True, expires_at=now + timedelta(days=2)))
+        source.commit()
+    with Session(control_engine) as control:
+        control.add(TenantDatabaseAssignment(tenant_id="conflict-tenant", home_region_id="us-east-1", status="active"))
+        control.add(ControlPlaneApiKey(
+            id="conflict-key", tenant_id="conflict-tenant", key_hash=hash_api_key(raw),
+            revoked=False, issued_at=now, expires_at=now + timedelta(days=2),
+        ))
+        control.flush()
+        control.add(ControlPlaneApiKeyGrant(
+            principal_id="conflict-key", tenant_id="conflict-tenant",
+            roles=["conversation_reader"], enabled=True, expires_at=now + timedelta(days=2),
+        ))
+        control.commit()
+    control_factory = lambda: ControlPlaneAuthUnitOfWork(lambda: Session(control_engine))
+    with pytest.raises(ValueError, match="grant conflicts"):
+        copy_tenant_api_keys(
+            tenant_id="conflict-tenant", actor_id="test-operator",
+            regional_session_factory=lambda: Session(regional_engine), control_uow_factory=control_factory,
+        )
+    with Session(control_engine) as control:
+        assert len(control.exec(select(ControlPlaneApiKey)).all()) == 1
+        assert len(control.exec(select(ControlPlaneApiKeyGrant)).all()) == 1
+        assert control.exec(select(ControlPlaneCredentialCopyAudit)).all() == []
     regional_engine.dispose()
     control_engine.dispose()

@@ -67,4 +67,6 @@ The control DB uses a separate migration chain; do not apply the full regional A
 python -m alembic -c alembic-control.ini upgrade head
 ```
 
+Credential copy invocation requires `--tenant-id`, `--actor-id`, and optional `--change-reference`.
+
 Credential-copy operations require `ENVIRONMENT=staging`, distinct regional/control Neon URLs, `CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED=true`, and a private interactive TTY. The command copies hashes/grants tenant-by-tenant without deleting regional rows. Validate control assignment and grant rows before enabling `CONTROL_PLANE_API_KEYS_ENABLED`; keep the flag off until staging authentication and PostgreSQL tests are green. Keep `TENANT_REGION_ROUTING_ENABLED=false`; control-plane credential authentication can be tested independently. Never enable this flag in production under this PR's rollout scope.

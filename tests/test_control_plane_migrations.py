@@ -17,3 +17,5 @@ def test_control_plane_migrations_create_only_directory_auth_tables(capsys):
                           "appointments", "leads", "campaigns", "queue_task_records"):
         assert f"create table {customer_table}" not in sql
     assert "fk_control_plane_api_key_grants_key" in sql
+    assert "create table control_plane_credential_copy_audits" in sql
+    assert "trg_control_plane_credential_copy_audit_append_only" in sql

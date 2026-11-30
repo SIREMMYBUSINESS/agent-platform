@@ -48,6 +48,7 @@ from app.persistence.models import (
     TenantDatabaseAssignmentAudit,
     ControlPlaneApiKey,
     ControlPlaneApiKeyGrant,
+    ControlPlaneCredentialCopyAudit,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
@@ -134,6 +135,7 @@ def migrated_control_postgres_schema():
             control_config.attributes["connection"] = connection
             command.upgrade(control_config, "head")
             assert "control_plane_api_keys" in inspect(connection).get_table_names()
+            assert "control_plane_credential_copy_audits" in inspect(connection).get_table_names()
             assert "tenants" not in inspect(connection).get_table_names()
         yield control_engine
     finally:
@@ -732,6 +734,10 @@ def test_postgres_control_plane_auth_tables_are_customer_data_independent(migrat
             principal_id=principal_id, tenant_id=tenant_id, roles=["lead_reader"],
             enabled=True, expires_at=now + timedelta(days=1),
         ))
+        session.add(ControlPlaneCredentialCopyAudit(
+            tenant_id=tenant_id, actor_id="postgres-test-operator", operation="api_key_hash_copy",
+            keys_copied=1, grants_copied=1, change_reference="ci-control-auth",
+        ))
         session.commit()
     with Session(engine) as session:
         assert "tenants" not in inspect(engine).get_table_names()
@@ -741,6 +747,14 @@ def test_postgres_control_plane_auth_tables_are_customer_data_independent(migrat
         assert session.exec(select(ControlPlaneApiKeyGrant).where(
             ControlPlaneApiKeyGrant.tenant_id == tenant_id
         )).one().roles == ["lead_reader"]
+        audit = session.exec(select(ControlPlaneCredentialCopyAudit).where(
+            ControlPlaneCredentialCopyAudit.tenant_id == tenant_id
+        )).one()
+        with pytest.raises(DBAPIError):
+            session.exec(update(ControlPlaneCredentialCopyAudit).where(
+                ControlPlaneCredentialCopyAudit.id == audit.id
+            ).values(keys_copied=0))
+        session.rollback()
         session.add(ControlPlaneApiKeyGrant(
             principal_id="nonexistent-key", tenant_id="nonexistent-tenant",
             roles=["lead_reader"], enabled=True,
