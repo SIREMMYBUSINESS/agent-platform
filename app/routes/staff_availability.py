@@ -15,6 +15,7 @@ from app.services.staff_availability_admin_service import (
 )
 from app.services.workspace_staff_mapping_service import workspace_user_id_from_principal
 from app.staff_availability_schemas import (
+    StaffAvailabilityBusinessesResponse,
     BusinessHolidayCreateRequest,
     BusinessHolidayListResponse,
     BusinessHolidayView,
@@ -56,6 +57,19 @@ def _authorize_owner_or_admin(
 
 def _not_found() -> None:
     raise HTTPException(404, "Business, staff, or availability record not found")
+
+
+@router.get(
+    "/staff-availability/businesses",
+    response_model=StaffAvailabilityBusinessesResponse,
+)
+def list_staff_availability_businesses(
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    identity_uow_factory=Depends(get_auth_uow_factory),
+    service: StaffAvailabilityAdminService = Depends(get_staff_availability_admin_service),
+):
+    _authorize_owner_or_admin(principal, identity_uow_factory)
+    return {"items": service.list_businesses(tenant_id=principal.tenant_id)}
 
 
 @router.get(
