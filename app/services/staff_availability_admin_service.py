@@ -101,7 +101,7 @@ class StaffAvailabilityAdminService:
 
     def update_staff_availability(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
-        schedule_mode: str, weekly_schedule: list[dict], actor_id: UUID,
+        schedule_mode: str, weekly_schedule: list[dict], actor_id: UUID, actor_type: str = "workspace_user",
     ) -> dict:
         if schedule_mode not in {"inherit_business_hours", "custom"}:
             raise ValueError("Invalid staff schedule mode")
@@ -147,7 +147,8 @@ class StaffAvailabilityAdminService:
                 tenant_id=tenant_id, business_id=business_id, conversation_id=None,
                 event_type="staff.availability.updated",
                 payload={
-                    "staff_id": str(staff_id), "actor_workspace_user_id": str(actor_id),
+                    "staff_id": str(staff_id), "actor_type": actor_type,
+                    ("actor_workspace_user_id" if actor_type == "workspace_user" else "actor_api_key_id"): str(actor_id),
                     "schedule_mode": schedule_mode, "weekdays": sorted(requested),
                 },
                 source="workspace_admin",
@@ -179,7 +180,7 @@ class StaffAvailabilityAdminService:
 
     def create_time_off(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
-        starts_at: datetime, ends_at: datetime, reason: str | None, actor_id: UUID,
+        starts_at: datetime, ends_at: datetime, reason: str | None, actor_id: UUID, actor_type: str = "workspace_user",
     ) -> dict:
         if (
             starts_at.tzinfo is None or starts_at.utcoffset() is None
@@ -206,7 +207,8 @@ class StaffAvailabilityAdminService:
                 event_type="staff.time_off.created",
                 payload={
                     "staff_id": str(staff_id), "time_off_id": str(row.id),
-                    "actor_workspace_user_id": str(actor_id),
+                    "actor_type": actor_type,
+                    ("actor_workspace_user_id" if actor_type == "workspace_user" else "actor_api_key_id"): str(actor_id),
                     "starts_at": start_utc.isoformat(), "ends_at": end_utc.isoformat(),
                 },
                 source="workspace_admin",
@@ -215,7 +217,7 @@ class StaffAvailabilityAdminService:
 
     def delete_time_off(
         self, *, tenant_id: str, business_id: str, staff_id: UUID,
-        time_off_id: UUID, actor_id: UUID,
+        time_off_id: UUID, actor_id: UUID, actor_type: str = "workspace_user",
     ) -> None:
         with self._uow_factory() as uow:
             if uow.staff.get_active_for_update(
@@ -235,7 +237,8 @@ class StaffAvailabilityAdminService:
                 event_type="staff.time_off.cancelled",
                 payload={
                     "staff_id": str(staff_id), "time_off_id": str(time_off_id),
-                    "actor_workspace_user_id": str(actor_id),
+                    "actor_type": actor_type,
+                    ("actor_workspace_user_id" if actor_type == "workspace_user" else "actor_api_key_id"): str(actor_id),
                 },
                 source="workspace_admin",
             )
@@ -249,7 +252,7 @@ class StaffAvailabilityAdminService:
 
     def create_holiday(
         self, *, tenant_id: str, business_id: str,
-        holiday_date: date, name: str, actor_id: UUID,
+        holiday_date: date, name: str, actor_id: UUID, actor_type: str = "workspace_user",
     ) -> dict:
         normalized_name = name.strip()
         if not normalized_name:
@@ -278,7 +281,8 @@ class StaffAvailabilityAdminService:
                     event_type="business.holiday.created",
                     payload={
                         "holiday_id": str(row.id), "holiday_date": holiday_date.isoformat(),
-                        "actor_workspace_user_id": str(actor_id),
+                        "actor_type": actor_type,
+                    ("actor_workspace_user_id" if actor_type == "workspace_user" else "actor_api_key_id"): str(actor_id),
                     },
                     source="workspace_admin",
                 )
@@ -287,7 +291,7 @@ class StaffAvailabilityAdminService:
             raise StaffAvailabilityAdminConflict("A holiday is already configured for this date") from None
 
     def delete_holiday(
-        self, *, tenant_id: str, business_id: str, holiday_id: UUID, actor_id: UUID,
+        self, *, tenant_id: str, business_id: str, holiday_id: UUID, actor_id: UUID, actor_type: str = "workspace_user",
     ) -> None:
         with self._uow_factory() as uow:
             self._business(uow, tenant_id=tenant_id, business_id=business_id)
@@ -304,7 +308,8 @@ class StaffAvailabilityAdminService:
                 event_type="business.holiday.cancelled",
                 payload={
                     "holiday_id": str(holiday_id),
-                    "actor_workspace_user_id": str(actor_id),
+                    "actor_type": actor_type,
+                    ("actor_workspace_user_id" if actor_type == "workspace_user" else "actor_api_key_id"): str(actor_id),
                 },
                 source="workspace_admin",
             )

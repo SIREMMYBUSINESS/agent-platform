@@ -310,6 +310,17 @@ directly through a secure channel; do not paste it into chat or save it in
 logs or source control. This command does not create tenants or expose a
 public credential-provisioning endpoint.
 
+For staff schedule/time-off/holiday management, use the same command with the explicit
+`--staff-availability-admin` option. This adds only the `staff_availability_admin`
+permission to the otherwise read-only key; it does not grant tenant-wide owner/admin
+identity. Availability operations still enforce the key's tenant scope, and requests
+for businesses or staff outside that tenant are denied. Treat this key as privileged
+and distribute it only to authorized workspace administrators:
+
+```bash
+python -m app.runtime_entry provision-api-key --tenant-id '<existing-tenant-id>' --staff-availability-admin
+```
+
 For admins without a private terminal, open
 [ops/staging/provision-dashboard-key.html](ops/staging/provision-dashboard-key.html)
 locally in a current browser; do not host it. It generates the raw key in the

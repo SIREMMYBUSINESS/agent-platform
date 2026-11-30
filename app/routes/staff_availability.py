@@ -39,6 +39,13 @@ def _authorize_owner_or_admin(
     principal: AuthenticatedPrincipal,
     identity_uow_factory,
 ) -> UUID:
+    # API keys are never treated as workspace users. Elevated access is an
+    # explicit, tenant-scoped permission provisioned on the key's grant.
+    if principal.auth_source == "api_key" and "staff_availability_admin" in principal.roles:
+        try:
+            return UUID(principal.principal_id)
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(403, "Staff availability admin permission is not valid for this API key") from None
     actor_id = workspace_user_id_from_principal(principal)
     if actor_id is None:
         raise HTTPException(403, "Workspace owner or admin access is required")
@@ -109,7 +116,7 @@ def update_staff_availability(
             tenant_id=principal.tenant_id, business_id=business_id,
             staff_id=staff_id, schedule_mode=request.schedule_mode,
             weekly_schedule=[item.model_dump() for item in request.weekly_schedule],
-            actor_id=actor_id,
+            actor_id=actor_id, actor_type=("api_key" if principal.auth_source == "api_key" else "workspace_user"),
         )
     except StaffAvailabilityAdminNotFound:
         _not_found()
@@ -155,7 +162,7 @@ def create_staff_time_off(
         return service.create_time_off(
             tenant_id=principal.tenant_id, business_id=business_id, staff_id=staff_id,
             starts_at=request.starts_at, ends_at=request.ends_at,
-            reason=request.reason, actor_id=actor_id,
+            reason=request.reason, actor_id=actor_id, actor_type=("api_key" if principal.auth_source == "api_key" else "workspace_user"),
         )
     except StaffAvailabilityAdminNotFound:
         _not_found()
@@ -181,7 +188,7 @@ def delete_staff_time_off(
     try:
         service.delete_time_off(
             tenant_id=principal.tenant_id, business_id=business_id, staff_id=staff_id,
-            time_off_id=time_off_id, actor_id=actor_id,
+            time_off_id=time_off_id, actor_id=actor_id, actor_type=("api_key" if principal.auth_source == "api_key" else "workspace_user"),
         )
     except StaffAvailabilityAdminNotFound:
         _not_found()
@@ -223,7 +230,7 @@ def create_business_holiday(
     try:
         return service.create_holiday(
             tenant_id=principal.tenant_id, business_id=business_id,
-            holiday_date=request.holiday_date, name=request.name, actor_id=actor_id,
+            holiday_date=request.holiday_date, name=request.name, actor_id=actor_id, actor_type=("api_key" if principal.auth_source == "api_key" else "workspace_user"),
         )
     except StaffAvailabilityAdminNotFound:
         _not_found()
@@ -248,7 +255,7 @@ def delete_business_holiday(
     try:
         service.delete_holiday(
             tenant_id=principal.tenant_id, business_id=business_id,
-            holiday_id=holiday_id, actor_id=actor_id,
+            holiday_id=holiday_id, actor_id=actor_id, actor_type=("api_key" if principal.auth_source == "api_key" else "workspace_user"),
         )
     except StaffAvailabilityAdminNotFound:
         _not_found()
