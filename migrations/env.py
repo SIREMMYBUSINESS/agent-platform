@@ -10,7 +10,9 @@ from app.persistence import models  # noqa: F401 - registers all table models
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep application loggers enabled: the default (True) disables every logger that already exists,
+    # which silently drops their records for the rest of the process.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = SQLModel.metadata
 

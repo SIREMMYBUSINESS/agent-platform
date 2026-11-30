@@ -7,7 +7,8 @@ from app.config import settings
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Do not disable application loggers that already exist in this process.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 CONTROL_VERSION_TABLE = "control_plane_alembic_version"
 
