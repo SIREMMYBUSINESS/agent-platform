@@ -25,7 +25,7 @@ export function mayPersistTranscript(consentPersisted: boolean): boolean {
 
 export function canAcceptConsentDigit(
   disclosureDelivered: boolean, consentPending: boolean, ending: boolean, digit: string,
-): boolean {
+): digit is "1" | "2" {
   return disclosureDelivered && consentPending && !ending && (digit === "1" || digit === "2");
 }
 

@@ -141,10 +141,11 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       }
       case "media": {
         // Media is deliberately discarded until the backend confirms affirmative consent.
-        if (mayForwardMedia(this.transcriptionPermitted, Boolean(this.stt && this.stt.readyState === WebSocket.OPEN)) && msg.media?.payload) {
+        const stt = this.stt;
+        if (mayForwardMedia(this.transcriptionPermitted, Boolean(stt && stt.readyState === WebSocket.OPEN)) && stt && msg.media?.payload) {
           const mulaw = decodeBase64(msg.media.payload);
           const pcm16 = decodeMulaw8kToLinear16k(mulaw);
-          this.stt.send(pcm16.buffer.slice(pcm16.byteOffset, pcm16.byteOffset + pcm16.byteLength) as ArrayBuffer);
+          stt.send(pcm16.buffer.slice(pcm16.byteOffset, pcm16.byteOffset + pcm16.byteLength) as ArrayBuffer);
         }
         break;
       }
@@ -462,7 +463,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       while (this.state.speaking && !this.ending) {
         const { done, value } = await reader.read();
         if (done) break;
-        // Twilio Media Streams expects outbound audio payloads in small Î¼-law chunks.
+        // Twilio Media Streams expects outbound audio payloads in small μ-law chunks.
         for (let offset = 0; offset < value.length && this.state.speaking; offset += 160) {
           const frame = value.subarray(offset, Math.min(offset + 160, value.length));
           conn.send(JSON.stringify({
