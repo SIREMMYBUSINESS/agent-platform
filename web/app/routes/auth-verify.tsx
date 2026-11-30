@@ -173,7 +173,7 @@ export default function AuthVerifyRoute({ loaderData, actionData }: Route.Compon
             <button className="primary-button" type="submit" disabled={busy || loaderData.memberships.length === 0}>
               {busy ? "Opening workspace…" : "Continue to staff availability"}
             </button>
-            <p className="helper">Your one-time sign-in ticket is held in a short-lived, encrypted HttpOnly cookie. The workspace session is also stored server-side in an encrypted HttpOnly cookie.</p>
+            <p className="helper">Your one-time sign-in ticket is held in a short-lived, encrypted HttpOnly cookie. The session token is held in an encrypted HttpOnly cookie and is never exposed to browser JavaScript.</p>
           </Form>
         )}
       </section>
