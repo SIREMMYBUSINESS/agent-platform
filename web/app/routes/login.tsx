@@ -105,8 +105,8 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (intent === "magic_link") {
     const email = String(form.get("email") || "").trim().toLocaleLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email)) {
-      return { error: "Enter a valid work email address.", magicLinkSent: false };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { error: "Enter a valid work email address.", magicLinkSent: false, intent: "magic_link" };
     }
     try {
       const response = await fetch(API_BASE + "/auth/magic-link", {
@@ -116,7 +116,7 @@ export async function action({ request, context }: Route.ActionArgs) {
         redirect: "follow",
       });
       if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-        return { error: "The staging API redirected to an unexpected host.", magicLinkSent: false };
+        return { error: "The staging API redirected to an unexpected host.", magicLinkSent: false, intent: "magic_link" };
       }
       if (!response.ok) {
         return {
@@ -128,7 +128,7 @@ export async function action({ request, context }: Route.ActionArgs) {
       }
       return { error: null, magicLinkSent: true, intent: "magic_link" };
     } catch {
-      return { error: "The staging API could not send a sign-in-link request. Check service availability.", magicLinkSent: false };
+      return { error: "The staging API could not send a sign-in-link request. Check service availability.", magicLinkSent: false, intent: "magic_link" };
     }
   }
 
