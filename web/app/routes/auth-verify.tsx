@@ -1,4 +1,4 @@
-import { Form, Link, useNavigation } from "react-router";
+import { data, Form, Link, useNavigation } from "react-router";
 import type { Route } from "./+types/auth-verify";
 import {
   clearPendingLoginCookie,
@@ -32,8 +32,8 @@ export function meta() {
     { name: "robots", content: "noindex, nofollow" },
   ];
 }
-function privateJson(payload: unknown) {
-  return Response.json(payload, {
+function privateData<T>(payload: T) {
+  return data(payload, {
     headers: {
       "Cache-Control": "private, no-store, max-age=0",
       "Referrer-Policy": "no-referrer",
@@ -44,11 +44,11 @@ function privateJson(payload: unknown) {
 export async function loader({ request, context }: Route.LoaderArgs) {
   const sessionSecret = context.cloudflare.env.SESSION_ENCRYPTION_KEY;
   if (!sessionSecret) {
-    return privateJson({ memberships: [] as Membership[], displayName: "", error: "Workspace session encryption is not configured." });
+    return privateData({ memberships: [] as Membership[], displayName: "", error: "Workspace session encryption is not configured." });
   }
   const token = new URL(request.url).searchParams.get("token") || "";
   if (!MAGIC_LINK_PATTERN.test(token) || !API_BASE) {
-    return privateJson({ memberships: [] as Membership[], displayName: "", error: "This sign-in link is invalid or expired. Request a new link." });
+    return privateData({ memberships: [] as Membership[], displayName: "", error: "This sign-in link is invalid or expired. Request a new link." });
   }
   try {
     const response = await fetch(API_BASE + "/auth/magic-link/verify", {
@@ -58,7 +58,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       redirect: "follow",
     });
     if (!sameApiOrigin(response) || !response.ok) {
-      return privateJson({
+      return privateData({
         memberships: [] as Membership[],
         displayName: "",
         error: response.status === 503
@@ -76,7 +76,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       || !/^lt_[A-Za-z0-9_-]{43}$/.test(payload.login_ticket)
       || !Array.isArray(payload.memberships)
     ) {
-      return privateJson({ memberships: [] as Membership[], displayName: "", error: "The workspace returned an invalid sign-in response." });
+      return privateData({ memberships: [] as Membership[], displayName: "", error: "The workspace returned an invalid sign-in response." });
     }
     const memberships = payload.memberships.filter((item): item is Membership =>
       !!item && typeof item === "object"
@@ -87,20 +87,20 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       && typeof (item as Membership).role === "string"
     );
     if (!memberships.length) {
-      return privateJson({ memberships: [], displayName: "", error: "No active workspace membership is available for this account." });
+      return privateData({ memberships: [], displayName: "", error: "No active workspace membership is available for this account." });
     }
     const headers = new Headers({
       "Cache-Control": "private, no-store, max-age=0",
       "Referrer-Policy": "no-referrer",
       "Set-Cookie": await createPendingLoginCookie(payload.login_ticket, sessionSecret),
     });
-    return Response.json({
+    return data({
       memberships,
       displayName: typeof payload.display_name === "string" ? payload.display_name : "",
       error: null as string | null,
     }, { headers });
   } catch {
-    return privateJson({ memberships: [] as Membership[], displayName: "", error: "The workspace sign-in service could not be reached. Try again." });
+    return privateData({ memberships: [] as Membership[], displayName: "", error: "The workspace sign-in service could not be reached. Try again." });
   }
 }
 
