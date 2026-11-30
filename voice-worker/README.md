@@ -57,3 +57,15 @@ If STT cannot open or the provider socket fails, the per-call Durable Object att
 After the caller has affirmatively consented and the platform has persisted that decision, the Durable Object creates the idempotent CRM call-capture record before opening the normal conversation. Each completed caller utterance is first sent to `POST /voice/calls/turn` with the signed stream's tenant, business, Call SID and caller number, plus a monotonically increasing turn index. The endpoint accepts only the existing voice-gateway credential and revalidates the stored consent, call capture, caller and tenant/business scope.
 
 Appointment availability, proposals and confirmations are handled by the platform's existing tenant-scoped scheduler. The Worker speaks a returned booking response; it does not generate availability or create appointments itself. Other questions fall back to the standard receptionist. The backend stores only a keyed input digest and booking outcome for turn idempotency, not the spoken utterance. Spoken transcripts remain in the Durable Object's existing transcript store and its configured 30-day retention/purge flow.
+
+
+## English and Spanish calls
+
+Nova-3 runs in multilingual mode with English and Spanish language hints. Each completed utterance carries the detected dominant language, including per-word voting for code-switched speech, into the existing voice-booking endpoint and the language-specific receptionist prompt. Spanish intent, urgency, service and slot selection, staff hand-off, and confirmation responses use the same tenant-scoped scheduler and idempotent call-turn records. Audio replies use the corresponding Aura-2 English or Spanish model.
+
+The call disclosure is spoken in both English and Spanish before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
+
+
+### Outbound playback acknowledgement
+
+The Worker sends a Twilio `mark` after each outbound TTS response and waits for the matching playback acknowledgement before treating the audio as delivered. The bilingual consent gate remains closed until both disclosure messages have reached playback completion. A missing acknowledgement times out closed; barge-in and stream cleanup cancel outstanding playback marks.

@@ -10,7 +10,7 @@ export function hasAffirmativeTranscriptionConsent(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const consent = value as PersistedTranscriptionConsent;
   return consent.outcome === "accepted" && consent.transcription_permitted === true &&
-    consent.disclosure_version === "voice-transcription-v2" &&
+    ["voice-transcription-v2", "voice-transcription-v3"].includes(String(consent.disclosure_version)) &&
     typeof consent.acknowledged_at === "string";
 }
 

@@ -67,6 +67,8 @@ test("Nova-3 opens through the documented AI Gateway websocket upgrade contract"
   assert.equal(requestedUrl?.hostname, "gateway.ai.cloudflare.com");
   assert.equal(requestedUrl?.pathname, `/v1/${ENV.CF_ACCOUNT_ID}/${ENV.AI_GATEWAY_NAME}/workers-ai`);
   assert.equal(requestedUrl?.searchParams.get("model"), "@cf/deepgram/nova-3");
+  assert.equal(requestedUrl?.searchParams.get("language"), "multi");
+  assert.deepEqual(requestedUrl?.searchParams.getAll("language_hint"), ["en", "es"]);
   assert.equal(requestedUrl?.searchParams.get("encoding"), "linear16");
   assert.equal(requestedUrl?.searchParams.get("sample_rate"), "16000");
   assert.equal(requestedUrl?.searchParams.get("interim_results"), "true");
@@ -127,8 +129,12 @@ test("one completed utterance queues one LLM turn; interim and duplicate finals 
     if (completed && gate.shouldAccept(completed, 1000 + llmTurns)) llmTurns += 1;
   }
   assert.equal(llmTurns, 1);
-  assert.equal(gate.shouldAccept({ text: "hello there", start: 4.1, duration: 0.8 }, 1200), true);
-  assert.equal(gate.shouldAccept({ text: "hello there", start: 1.25, duration: 0.8 }, 4000), true);
+  assert.equal(gate.shouldAccept({
+    text: "hello there", start: 4.1, duration: 0.8, language: "en",
+  }, 1200), true);
+  assert.equal(gate.shouldAccept({
+    text: "hello there", start: 1.25, duration: 0.8, language: "en",
+  }, 4000), true);
 });
 
 test("speech-start event is recognized for barge-in clearing", () => {
@@ -144,4 +150,49 @@ test("stale socket generations are rejected and socket cleanup is safe", () => {
   closeSocketSafely(socket);
   assert.equal(socket.closed, true);
   closeSocketSafely(undefined);
+});
+
+
+test("completed Nova-3 transcripts preserve Spanish as the response language", () => {
+  const completed = getCompletedTranscript({
+    is_final: true, speech_final: true,
+    channel: { alternatives: [{ transcript: "Quiero reservar una cita", languages: ["es"] }] },
+  });
+  assert.equal(completed?.language, "es");
+});
+
+test("code-switched utterances choose the dominant per-word language", () => {
+  const completed = getCompletedTranscript({
+    is_final: true, speech_final: true,
+    channel: { alternatives: [{
+      transcript: "I need una cita next week", languages: ["en", "es"],
+      words: [
+        { language: "en" }, { language: "en-US" }, { language: "es" },
+        { language: "es-MX" }, { language: "en" },
+      ],
+    }] },
+  });
+  assert.equal(completed?.language, "en");
+});
+
+test("Spanish wins code-switching when its per-word count is higher", () => {
+  const completed = getCompletedTranscript({
+    is_final: true, speech_final: true,
+    channel: { alternatives: [{
+      transcript: "I need una cita para mañana", languages: ["es", "en"],
+      words: [
+        { language: "en" }, { language: "es" }, { language: "es" },
+        { language: "es-MX" }, { language: "es" },
+      ],
+    }] },
+  });
+  assert.equal(completed?.language, "es");
+});
+
+test("supported language detection falls back to English when tags are absent", () => {
+  const completed = getCompletedTranscript({
+    is_final: true, speech_final: true,
+    channel: { alternatives: [{ transcript: "hello there" }] },
+  });
+  assert.equal(completed?.language, "en");
 });

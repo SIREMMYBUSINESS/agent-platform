@@ -11,6 +11,7 @@ const input: VoiceBookingInput = {
   callerPhone: "+15552223333",
   turnIndex: 1,
   utterance: "I need an appointment for consultation next Tuesday morning",
+  language: "en",
 };
 
 test("voice booking uses the gateway credential and trusted call scope", async () => {
@@ -34,6 +35,7 @@ test("voice booking uses the gateway credential and trusted call scope", async (
   assert.equal(body.caller_phone, input.callerPhone);
   assert.equal(body.turn_index, 1);
   assert.equal(body.utterance, input.utterance);
+  assert.equal(body.language, "en");
   assert.deepEqual(result, {
     handled: true,
     responseText: "I can offer Tuesday at 10 AM. Say 1 to choose.",
@@ -117,4 +119,33 @@ test("does not accept a response for a different call or turn index", async () =
     response_text: "A time is available.",
   }));
   assert.equal(result, null);
+});
+
+
+test("voice booking sends the detected Spanish language to the existing endpoint", async () => {
+  let observed: Record<string, unknown> | undefined;
+  const spanishInput = {
+    ...input, utterance: "Quiero reservar una cita para consulta", language: "es" as const,
+  };
+  const result = await processVoiceBookingTurn(spanishInput, async (_url, init) => {
+    observed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({
+      call_sid: spanishInput.callSid, turn_index: spanishInput.turnIndex, handled: true,
+      intent: "appointment", response_text: "Puedo ofrecerle el martes a las diez.",
+      workflow_state: "appointment_proposed", appointment_id: "appointment-es",
+    });
+  });
+  assert.equal(observed?.language, "es");
+  assert.equal(result?.responseText, "Puedo ofrecerle el martes a las diez.");
+});
+
+test("unsupported language is rejected before a backend request", async () => {
+  let calls = 0;
+  const invalid = { ...input, language: "fr" as "en" | "es" };
+  const result = await processVoiceBookingTurn(invalid, async () => {
+    calls += 1;
+    return Response.json({ handled: false });
+  });
+  assert.equal(result, null);
+  assert.equal(calls, 0);
 });

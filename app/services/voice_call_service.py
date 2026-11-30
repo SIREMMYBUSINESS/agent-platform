@@ -53,13 +53,16 @@ def _is_call_sid_unique_violation(exc: IntegrityError, *, constraint_name: str, 
     )
 
 
-TRANSCRIPTION_DISCLOSURE_VERSION = "voice-transcription-v2"
+TRANSCRIPTION_DISCLOSURE_VERSION = "voice-transcription-v3"
 TRANSCRIPTION_DISCLOSURE_TEXT = (
-    "To help the receptionist handle your request, this call may be transcribed live "
-    "and the transcript stored for up to 30 days, then deleted. Press 1 to agree to "
-    "live transcription, or press 2 to decline. If you do not choose, transcription stays off."
+    "English: This call may be transcribed live. The transcript is stored up to 30 days, "
+    "then deleted. Press 1 to agree or 2 to decline. Without a choice, transcription stays off. "
+    "Español: Esta llamada puede transcribirse en vivo. La transcripción se guarda hasta 30 días "
+    "y luego se elimina. Presione 1 para aceptar o 2 para rechazar. Sin respuesta, la transcripción "
+    "permanece desactivada."
 )
-TRANSCRIPTION_PURPOSE = "live transcription for receptionist intake and follow-up"
+TRANSCRIPTION_SUPPORTED_VERSIONS = frozenset({"voice-transcription-v2", TRANSCRIPTION_DISCLOSURE_VERSION})
+TRANSCRIPTION_PURPOSE = "bilingual live transcription for receptionist intake and follow-up"
 TRANSCRIPTION_RETENTION_POLICY = "delete transcript no later than 30 days after the call"
 
 

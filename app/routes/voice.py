@@ -78,6 +78,7 @@ class VoiceCallTurnRequest(BaseModel):
     caller_phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
     turn_index: int = Field(ge=1, le=100)
     utterance: str = Field(min_length=1, max_length=4000)
+    language: Literal["en", "es"] = "en"
 
 
 class VoiceCallTurnResponse(BaseModel):
@@ -280,6 +281,7 @@ def process_voice_call_turn(
             tenant_id=request.tenant_id, business_id=request.business_id,
             call_sid=request.call_sid, caller_phone=request.caller_phone,
             turn_index=request.turn_index, utterance=request.utterance,
+            language=request.language,
         )
     except VoiceBookingNotReady:
         raise HTTPException(409, "A persisted affirmative transcription decision is required") from None

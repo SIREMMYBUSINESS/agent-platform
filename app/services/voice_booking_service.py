@@ -103,11 +103,12 @@ class VoiceBookingService:
     @staticmethod
     def _appointment_change_request(utterance: str) -> bool:
         normalized = " ".join(utterance.casefold().split())
-        if re.search(r"\b(cancel|reschedule)\b", normalized):
+        if re.search(r"\b(cancel|reschedule|cancelar|reprogramar)\b", normalized):
             return True
         return any(term in normalized for term in (
             "move my appointment", "move appointment", "change my appointment",
-            "change the appointment", "change appointment",
+            "change the appointment", "change appointment", "cambiar mi cita",
+            "cambiar la cita", "mover mi cita", "modificar mi cita",
         ))
 
     @staticmethod
@@ -118,22 +119,24 @@ class VoiceBookingService:
             if normalized in {name, f"the {name}", f"{name} please"}:
                 return service
         ordinal = {
-            "1": 0, "first": 0, "the first": 0, "option 1": 0,
-            "2": 1, "second": 1, "the second": 1, "option 2": 1,
-            "3": 2, "third": 2, "the third": 2, "option 3": 2,
-            "4": 3, "fourth": 3, "the fourth": 3, "option 4": 3,
-            "5": 4, "fifth": 4, "the fifth": 4, "option 5": 4,
-            "6": 5, "sixth": 5, "the sixth": 5, "option 6": 5,
-            "7": 6, "seventh": 6, "the seventh": 6, "option 7": 6,
-            "8": 7, "eighth": 7, "the eighth": 7, "option 8": 7,
+            "1": 0, "first": 0, "the first": 0, "option 1": 0, "opción 1": 0, "opcion 1": 0, "primero": 0, "primera": 0, "uno": 0, "una": 0,
+            "2": 1, "second": 1, "the second": 1, "option 2": 1, "opción 2": 1, "opcion 2": 1, "segundo": 1, "segunda": 1, "dos": 1,
+            "3": 2, "third": 2, "the third": 2, "option 3": 2, "opción 3": 2, "opcion 3": 2, "tercero": 2, "tercera": 2, "tres": 2,
+            "4": 3, "fourth": 3, "the fourth": 3, "option 4": 3, "opción 4": 3, "opcion 4": 3, "cuarto": 3, "cuarta": 3, "cuatro": 3,
+            "5": 4, "fifth": 4, "the fifth": 4, "option 5": 4, "opción 5": 4, "opcion 5": 4, "quinto": 4, "quinta": 4, "cinco": 4,
+            "6": 5, "sixth": 5, "the sixth": 5, "option 6": 5, "opción 6": 5, "opcion 6": 5, "sexto": 5, "sexta": 5, "seis": 5,
+            "7": 6, "seventh": 6, "the seventh": 6, "option 7": 6, "opción 7": 6, "opcion 7": 6, "séptimo": 6, "septimo": 6, "siete": 6,
+            "8": 7, "eighth": 7, "the eighth": 7, "option 8": 7, "opción 8": 7, "opcion 8": 7, "octavo": 7, "octava": 7, "ocho": 7,
         }.get(normalized)
         ordered = sorted(services, key=lambda row: row.name.casefold())
         return ordered[ordinal] if ordinal is not None and ordinal < len(ordered) else None
 
     @staticmethod
-    def _service_selection_prompt(services: list) -> str:
+    def _service_selection_prompt(services: list, *, language: str = "en") -> str:
         ordered = sorted(services, key=lambda row: row.name.casefold())[:8]
         choices = "; ".join(f"{index}) {row.name}" for index, row in enumerate(ordered, 1))
+        if language == "es":
+            return f"¿Qué servicio desea reservar? Ofrecemos: {choices}. Diga el número o el nombre del servicio."
         return f"Which service would you like to book? We offer: {choices}. Please say the number or the service name."
 
     @staticmethod
@@ -156,8 +159,10 @@ class VoiceBookingService:
 
     def handle_turn(
         self, *, tenant_id: str, business_id: str, call_sid: str,
-        caller_phone: str, turn_index: int, utterance: str,
+        caller_phone: str, turn_index: int, utterance: str, language: str = "en",
     ) -> VoiceBookingSnapshot:
+        if language not in {"en", "es"}:
+            raise ValueError("language must be 'en' or 'es'")
         cleaned = " ".join(utterance.split())
         if not cleaned or len(cleaned) > 4000:
             raise ValueError("utterance must contain 1 to 4000 characters")
@@ -192,7 +197,7 @@ class VoiceBookingService:
                 if (
                     consent.outcome != "accepted"
                     or consent.transcription_permitted is not True
-                    or consent.disclosure_version != TRANSCRIPTION_DISCLOSURE_VERSION
+                    or consent.disclosure_version not in {"voice-transcription-v2", TRANSCRIPTION_DISCLOSURE_VERSION}
                     or consent.acknowledged_at is None
                 ):
                     raise VoiceBookingNotReady("persisted affirmative transcription consent is required")
@@ -258,7 +263,7 @@ class VoiceBookingService:
                             handled = True
                             intent = "appointment"
                             workflow_state = "voice_booking_select_service"
-                            response_text = self._service_selection_prompt(services)
+                            response_text = self._service_selection_prompt(services, language=language)
                             event_conversation_id = conversation.id
                         else:
                             date_preference = prior.context.get("date_preference") if prior else None
@@ -271,7 +276,7 @@ class VoiceBookingService:
                                 text=booking_text, now=now, contact_timezone=contact.timezone,
                                 source="inbound", preferred_date=date_preference,
                                 preferred_weekday=weekday_preference,
-                                preferred_time=time_preference, voice_mode=True,
+                                preferred_time=time_preference, voice_mode=True, language=language,
                             )
                             handled = True
                             intent = "appointment"
@@ -283,7 +288,11 @@ class VoiceBookingService:
                                     priority="normal",
                                 )
                                 workflow_state = "escalated"
-                                response_text = "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                response_text = (
+                                    "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
+                                    if language == "es" else
+                                    "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                )
                             else:
                                 workflow_state = "appointment_proposed"
                                 appointment_id = scheduled.appointment.id
@@ -306,6 +315,8 @@ class VoiceBookingService:
                     handled = True
                     workflow_state = "escalated"
                     response_text = (
+                        "He avisado al equipo. Si se trata de una emergencia médica o de seguridad inmediata, cuelgue y llame ahora a los servicios de emergencia locales."
+                        if language == "es" else
                         "I have flagged this for the team. If this is an immediate medical or safety emergency, "
                         "please hang up and contact your local emergency services now."
                     )
@@ -327,6 +338,8 @@ class VoiceBookingService:
                     handled = True
                     workflow_state = "escalated"
                     response_text = (
+                        "Puedo pedir al equipo que le ayude a cambiar o cancelar una cita existente. Ya les he enviado su solicitud para que se comuniquen con usted."
+                        if language == "es" else
                         "I can ask the team to help change or cancel an existing appointment. "
                         "I have passed your request to them for follow-up."
                     )
@@ -348,6 +361,8 @@ class VoiceBookingService:
                         workflow_state = "appointment_proposed"
                         appointment_id = existing_proposal.id
                         response_text = (
+                            "Ya le ofrecí horarios para esta llamada. Diga el número de la opción que prefiere o pida que el equipo se comunique con usted."
+                            if language == "es" else
                             "I already offered appointment times for this call. Please say the number of your "
                             "preferred option, or ask me to have the team follow up."
                         )
@@ -357,7 +372,7 @@ class VoiceBookingService:
                         if len(services) > 1 and matching_service is None:
                             handled = True
                             workflow_state = "voice_booking_select_service"
-                            response_text = self._service_selection_prompt(services)
+                            response_text = self._service_selection_prompt(services, language=language)
                             self._transition(
                                 uow, tenant_id=tenant_id, business_id=business_id,
                                 conversation_id=conversation.id, call_sid=call_sid,
@@ -378,7 +393,7 @@ class VoiceBookingService:
                                 preferred_date=classification.entities.get("date_preference"),
                                 preferred_weekday=classification.entities.get("weekday_preference"),
                                 preferred_time=classification.entities.get("time_preference"),
-                                voice_mode=True,
+                                voice_mode=True, language=language,
                             )
                             handled = True
                             if scheduled is None:
@@ -389,7 +404,11 @@ class VoiceBookingService:
                                     priority="normal",
                                 )
                                 workflow_state = "escalated"
-                                response_text = "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                response_text = (
+                                    "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
+                                    if language == "es" else
+                                    "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
+                                )
                             else:
                                 workflow_state = "appointment_proposed"
                                 appointment_id = scheduled.appointment.id
@@ -407,6 +426,7 @@ class VoiceBookingService:
                                 uow=uow, tenant_id=tenant_id, business_id=business_id,
                                 contact_id=contact.id, contact_timezone=contact.timezone,
                                 now=now, appointment_id=proposed.id, selection_text=cleaned,
+                                language=language,
                             )
                             if scheduled is not None:
                                 handled = True
@@ -418,6 +438,8 @@ class VoiceBookingService:
                         handled = True
                         intent = "appointment_confirmation"
                         response_text = (
+                            "No tengo una opción de cita activa para esta llamada. ¿Desea que le ofrezca horarios?"
+                            if language == "es" else
                             "I do not have an active appointment choice for this call. Would you like me to offer times?"
                         )
                         workflow_state = conversation.workflow_state if conversation else None
