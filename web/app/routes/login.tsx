@@ -27,7 +27,7 @@ function safeReturnTo(value: unknown): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/dashboard";
   try {
     const destination = new URL(value, "https://agent-platform.invalid");
-    if (destination.origin !== "https://agent-platform.invalid" || !["/dashboard", "/onboarding", "/leads", "/conversations"].includes(destination.pathname)) return "/dashboard";
+    if (destination.origin !== "https://agent-platform.invalid" || !["/dashboard", "/onboarding", "/leads", "/conversations", "/availability"].includes(destination.pathname)) return "/dashboard";
     return destination.pathname + destination.search + destination.hash;
   } catch { return "/dashboard"; }
 }
@@ -97,24 +97,62 @@ export function headers() {
   return { "Cache-Control": "private, no-store, max-age=0", "Referrer-Policy": "no-referrer" };
 }
 export async function action({ request, context }: Route.ActionArgs) {
-  if (!originMatches(request)) return { error: "Request origin could not be verified." };
-  if (!API_BASE) return { error: "The staging API URL is not configured." };
+  if (!originMatches(request)) return { error: "Request origin could not be verified.", magicLinkSent: false };
+  if (!API_BASE) return { error: "The staging API URL is not configured.", magicLinkSent: false };
   const form = await request.formData();
-  const apiKey = String(form.get("apiKey") || "").trim();
+  const intent = String(form.get("intent") || "api_key");
   const returnTo = safeReturnTo(form.get("returnTo"));
-  if (!API_KEY_PATTERN.test(apiKey)) return { error: "Enter a valid provisioned API key." };
+
+  if (intent === "magic_link") {
+    const email = String(form.get("email") || "").trim().toLocaleLowerCase();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      return { error: "Enter a valid work email address.", magicLinkSent: false };
+    }
+    try {
+      const response = await fetch(API_BASE + "/auth/magic-link", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+        redirect: "follow",
+      });
+      if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
+        return { error: "The staging API redirected to an unexpected host.", magicLinkSent: false };
+      }
+      if (!response.ok) {
+        return {
+          error: response.status === 503
+            ? "Passwordless workspace email is not configured on the API yet."
+            : "The sign-in link could not be requested. Check the API and try again.",
+          magicLinkSent: false,
+        };
+      }
+      return { error: null, magicLinkSent: true };
+    } catch {
+      return { error: "The staging API could not send a sign-in-link request. Check service availability.", magicLinkSent: false };
+    }
+  }
+
+  const apiKey = String(form.get("apiKey") || "").trim();
+  if (!API_KEY_PATTERN.test(apiKey)) {
+    return { error: "Enter a valid provisioned API key.", magicLinkSent: false };
+  }
   const sessionSecret = context.cloudflare.env.SESSION_ENCRYPTION_KEY;
-  if (!sessionSecret) return { error: "Workspace session encryption is not configured." };
+  if (!sessionSecret) {
+    return { error: "Workspace session encryption is not configured.", magicLinkSent: false };
+  }
   try {
     await validateApiKey(apiKey);
     const headers = new Headers({ "Cache-Control": "private, no-store, max-age=0", "Referrer-Policy": "no-referrer", Location: returnTo });
     headers.append("Set-Cookie", await createSessionCookie(apiKey, sessionSecret));
     return new Response(null, { status: 303, headers });
-  } catch (error) { return { error: loginError(error) }; }
+  } catch (error) {
+    return { error: loginError(error), magicLinkSent: false };
+  }
 }
 export default function LoginRoute({ actionData, loaderData }: Route.ComponentProps) {
   const navigation = useNavigation();
   const [apiKey, setApiKey] = useState("");
+  const [email, setEmail] = useState("");
   const isSubmitting = navigation.state !== "idle";
   const isValid = API_KEY_PATTERN.test(apiKey.trim());
   return (
@@ -122,10 +160,26 @@ export default function LoginRoute({ actionData, loaderData }: Route.ComponentPr
       <section className="card workspace-credentials" aria-busy={isSubmitting}>
         <p className="eyebrow">Agent Platform · Staging</p>
         <h1>Connect to your workspace</h1>
-        <p className="workspace-description">Enter a provisioned staging API key to securely connect to its assigned tenant.</p>
+        <p className="workspace-description">Workspace owners and admins can sign in with a verified work email. Provisioned API keys remain available for integration access.</p>
         <Form method="post" className="key-form">
+          <input type="hidden" name="intent" value="magic_link" />
           <input type="hidden" name="returnTo" value={loaderData.returnTo} />
-          <label htmlFor="workspace-api-key">Provisioned API key</label>
+          <label htmlFor="workspace-email">Owner or admin work email</label>
+          <div className="key-entry">
+            <input id="workspace-email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@company.com" value={email} onChange={(event) => setEmail(event.target.value)} disabled={isSubmitting} />
+            <button className="primary-button" type="submit" disabled={isSubmitting || !email.trim()}>
+              {isSubmitting ? "Sending…" : "Email me a secure sign-in link"}
+            </button>
+          </div>
+          {actionData?.magicLinkSent && <p className="notice" role="status">If an eligible workspace account exists for that email, a sign-in link will be sent. Check your inbox.</p>}
+          {actionData?.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
+        </Form>
+        <details className="workspace-api-key-login">
+          <summary>Sign in with a provisioned API key</summary>
+          <Form method="post" className="key-form">
+            <input type="hidden" name="intent" value="api_key" />
+            <input type="hidden" name="returnTo" value={loaderData.returnTo} />
+            <label htmlFor="workspace-api-key">Provisioned API key</label>
           <div className="key-entry">
             <input id="workspace-api-key" name="apiKey" type="password" autoComplete="off" spellCheck={false} required maxLength={46} placeholder="ap_…" value={apiKey} onChange={(event) => setApiKey(event.target.value)} disabled={isSubmitting} aria-describedby="api-key-help" />
             <button className="primary-button" type="submit" disabled={isSubmitting || !isValid}>
@@ -133,8 +187,9 @@ export default function LoginRoute({ actionData, loaderData }: Route.ComponentPr
             </button>
           </div>
           {actionData?.error && <p className="notice error-notice" role="alert">{actionData.error}</p>}
-          <p className="helper" id="api-key-help">The key is validated server-side against your authenticated workspace identity and stored only in an encrypted, one-hour HttpOnly session. It is never placed in browser storage or returned to client-side code. Access to leads, conversations, and other workspace features is checked separately when you open those pages.</p>
+          <p className="helper" id="api-key-help">The key is validated server-side and stored only in an encrypted, one-hour HttpOnly session. It is never placed in browser storage or returned to client-side code. API-key sessions cannot manage owner/admin-only staff availability.</p>
         </Form>
+        </details>
         <p className="helper"><Link to="/">Back to Agent Platform</Link></p>
       </section>
     </main>
