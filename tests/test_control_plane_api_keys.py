@@ -131,7 +131,6 @@ def test_control_plane_auth_route_does_not_read_regional_api_key_tables(monkeypa
     monkeypatch.setattr(dependencies.settings, "deployment_region_id", "us-east-1")
     monkeypatch.setattr(dependencies.RegionService, "assert_runtime_data_access", lambda *args, **kwargs: None)
     request = Request({"type": "http", "method": "GET", "path": "/test", "headers": []})
-    credential = HTTPAuthorizationCredentials(scheme="Bearer", credentials=raw)
     principal = _resolve_control_plane_api_key(request, raw)
     assert principal.tenant_id == "cp-tenant"
     assert request.state.principal_tenant_id == "cp-tenant"
