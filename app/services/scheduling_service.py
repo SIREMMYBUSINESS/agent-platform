@@ -59,7 +59,7 @@ class SchedulingService:
     def is_confirmation(text: str) -> bool:
         normalized = text.casefold().strip()
         return SchedulingService.selection_index(normalized) is not None or any(
-            phrase in normalized
+            re.search(rf"\\b{re.escape(phrase)}\\b", normalized) is not None
             for phrase in (
                 "confirm", "yes", "that works", "book it", "accept the time",
                 "sí", "si", "claro", "de acuerdo", "está bien", "esta bien",

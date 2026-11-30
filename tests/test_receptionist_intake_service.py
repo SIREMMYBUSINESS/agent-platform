@@ -46,3 +46,12 @@ def test_receptionist_prioritizes_spanish_emergencies_and_understands_confirmati
     confirmation = service.classify("Sí, por favor")
     assert (urgent.intent, urgent.priority) == ("urgent", "urgent")
     assert confirmation.intent == "appointment_confirmation"
+
+
+def test_spanish_confirmation_tokens_match_whole_words_only():
+    from app.services.scheduling_service import SchedulingService
+
+    assert SchedulingService.is_confirmation("Sí, por favor")
+    assert SchedulingService.is_confirmation("Si, por favor")
+    assert not SchedulingService.is_confirmation("What are your business hours?")
+    assert not SchedulingService.is_confirmation("Necesito reprogramar mi cita")
