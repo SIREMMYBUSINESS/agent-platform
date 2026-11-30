@@ -5,7 +5,6 @@ export default [
   route("onboarding", "routes/_index.tsx"),
   route("api/onboarding", "routes/api-onboarding.ts"),
   route("login", "routes/login.tsx"),
-  route("auth/verify", "routes/auth-verify.tsx"),
   route("api/staff-availability", "routes/api-staff-availability.ts"),
   route("dashboard", "routes/dashboard.tsx"),
   route("availability", "routes/availability.tsx"),
