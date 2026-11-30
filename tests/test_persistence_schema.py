@@ -79,6 +79,8 @@ EXPECTED_TABLES = {
     "worker_heartbeats",
     "tenant_database_assignments",
     "voice_number_routes",
+    "voice_transcription_consents",
+    "voice_call_captures",
     "workspace_users",
     "tenant_memberships",
     "magic_link_challenges",
