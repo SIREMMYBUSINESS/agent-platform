@@ -72,10 +72,11 @@ export type StreamScope = {
   exp: number;
   tenantId: string;
   businessId: string;
+  callerPhone?: string;
 };
 
 function tokenPayload(s: StreamScope): string {
-  return `${s.callSid}\n${s.tenantId}\n${s.businessId}\n${s.exp}`;
+  return `${s.callSid}\n${s.tenantId}\n${s.businessId}\n${s.callerPhone ?? ""}\n${s.exp}`;
 }
 
 /** HMAC-SHA256 over callSid, tenant, business and expiry. Any change invalidates the token. */
@@ -83,17 +84,19 @@ export async function makeStreamToken(secret: string, scope: StreamScope): Promi
   return toHex(await hmac("SHA-256", secret, tokenPayload(scope)));
 }
 
-/** Path: /voice/stream/<callSid>/<exp>/<tenantId>/<businessId>/<token> */
+/** Path includes the caller number in the signed payload; '-' represents withheld caller ID. */
 export function streamPath(scope: StreamScope, token: string): string {
-  return `/voice/stream/${scope.callSid}/${scope.exp}/${scope.tenantId}/${scope.businessId}/${token}`;
+  const callerPhone = scope.callerPhone ?? "-";
+  return `/voice/stream/${scope.callSid}/${scope.exp}/${scope.tenantId}/${scope.businessId}/${callerPhone}/${token}`;
 }
 
 export function parseStreamPath(pathname: string): (StreamScope & { token: string }) | null {
-  const m = pathname.match(/^\/voice\/stream\/([^/]+)\/(\d{9,12})\/([^/]+)\/([^/]+)\/([0-9a-f]{64})$/);
+  const m = pathname.match(/^\/voice\/stream\/([^/]+)\/(\d{9,12})\/([^/]+)\/([^/]+)\/(-|\+[1-9][0-9]{6,14})\/([0-9a-f]{64})$/);
   if (!m) return null;
-  const [, callSid, exp, tenantId, businessId, token] = m;
+  const [, callSid, exp, tenantId, businessId, caller, token] = m;
   if (!CALL_SID_RE.test(callSid) || !SCOPE_ID_RE.test(tenantId) || !SCOPE_ID_RE.test(businessId)) return null;
-  return { callSid, exp: Number(exp), tenantId, businessId, token };
+  const callerPhone = caller === "-" ? undefined : caller;
+  return { callSid, exp: Number(exp), tenantId, businessId, ...(callerPhone ? { callerPhone } : {}), token };
 }
 
 export async function verifyStreamToken(

@@ -43,11 +43,11 @@ function env(calls: Array<{ id: string; body: unknown }>, response = "<Response>
 
 test("valid signed webhook dispatches to the Durable Object keyed by AccountSid", async () => {
   const calls: Array<{ id: string; body: unknown }> = [];
-  const res = await handleIncoming(await request({ AccountSid: ACCOUNT, CallSid: CALL, To: TO }), env(calls));
+  const res = await handleIncoming(await request({ AccountSid: ACCOUNT, CallSid: CALL, To: TO, From: "+15552223333" }), env(calls));
   assert.equal(res.status, 200);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].id, ACCOUNT);
-  assert.deepEqual(calls[0].body, { accountSid: ACCOUNT, callSid: CALL, to: TO });
+  assert.deepEqual(calls[0].body, { accountSid: ACCOUNT, callSid: CALL, to: TO, callerPhone: "+15552223333" });
 });
 
 test("missing TWILIO_ACCOUNT_SID fails closed with HTTP 500 before admission", async () => {

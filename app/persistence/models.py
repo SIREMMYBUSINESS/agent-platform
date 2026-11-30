@@ -1696,6 +1696,66 @@ class OptimizationAuditLog(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
 
 
+class VoiceTranscriptionConsent(SQLModel, table=True):
+    """Immutable, call-scoped affirmative transcription consent from the voice gateway."""
+    __tablename__ = "voice_transcription_consents"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_voice_transcription_consents"),
+        UniqueConstraint("provider", "call_sid", name="uq_voice_transcription_consent_call"),
+        ForeignKeyConstraint(["tenant_id"], ["tenants.id"], name="fk_voice_transcription_consents_tenant"),
+        ForeignKeyConstraint(["tenant_id", "business_id"], ["businesses.tenant_id", "businesses.id"], name="fk_voice_transcription_consents_business"),
+        CheckConstraint("provider = 'twilio'", name="ck_voice_transcription_consents_provider"),
+        CheckConstraint("outcome IN ('accepted', 'declined', 'unanswered')", name="ck_voice_transcription_consents_outcome"),
+        CheckConstraint("transcription_permitted = (outcome = 'accepted')", name="ck_voice_transcription_consents_permission"),
+        CheckConstraint("(outcome = 'unanswered' AND acknowledged_at IS NULL) OR (outcome IN ('accepted', 'declined') AND acknowledged_at IS NOT NULL)", name="ck_voice_transcription_consents_acknowledgement"),
+        Index("ix_voice_transcription_consents_scope", "tenant_id", "business_id", "call_sid"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    business_id: str = Field(max_length=160)
+    provider: str = Field(default="twilio", max_length=16)
+    call_sid: str = Field(max_length=64)
+    caller_phone: str | None = Field(default=None, max_length=16, repr=False)
+    disclosure_version: str = Field(default="voice-transcription-v2", max_length=64)
+    disclosure_text: str = Field(
+        default=("To help the receptionist handle your request, this call may be transcribed live "
+                 "and the transcript stored for up to 30 days, then deleted. Press 1 to agree to "
+                 "live transcription, or press 2 to decline. If you do not choose, transcription stays off."),
+        max_length=500,
+    )
+    purpose: str = Field(default="live transcription for receptionist intake and follow-up", max_length=160)
+    retention_policy: str = Field(default="delete transcript no later than 30 days after the call", max_length=160)
+    outcome: str = Field(max_length=16)
+    transcription_permitted: bool = False
+    disclosure_delivered_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    acknowledged_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+
+
+class VoiceCallCapture(SQLModel, table=True):
+    """Call-SID idempotency anchor and CRM result, committed with contact and lead creation."""
+    __tablename__ = "voice_call_captures"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_voice_call_captures"),
+        UniqueConstraint("provider", "call_sid", name="uq_voice_call_capture_call"),
+        ForeignKeyConstraint(["tenant_id"], ["tenants.id"], name="fk_voice_call_captures_tenant"),
+        ForeignKeyConstraint(["tenant_id", "business_id"], ["businesses.tenant_id", "businesses.id"], name="fk_voice_call_captures_business"),
+        ForeignKeyConstraint(["tenant_id", "contact_id", "business_id"], ["contacts.tenant_id", "contacts.id", "contacts.business_id"], name="fk_voice_call_captures_contact"),
+        ForeignKeyConstraint(["tenant_id", "business_id", "lead_id"], ["leads.tenant_id", "leads.business_id", "leads.id"], name="fk_voice_call_captures_lead"),
+        CheckConstraint("provider = 'twilio'", name="ck_voice_call_captures_provider"),
+        Index("ix_voice_call_captures_scope_created", "tenant_id", "business_id", "created_at"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    business_id: str = Field(max_length=160)
+    provider: str = Field(default="twilio", max_length=16)
+    call_sid: str = Field(max_length=64)
+    caller_phone: str = Field(max_length=16, repr=False)
+    contact_id: str | None = Field(default=None, max_length=160)
+    lead_id: UUID | None = None
+    created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+
+
 __all__ = [
     "Appointment",
     "AppointmentSlot",
@@ -1718,6 +1778,8 @@ __all__ = [
     "Contact",
     "ContactChannelConsent",
     "ConsentRecord",
+    "VoiceTranscriptionConsent",
+    "VoiceCallCapture",
     "CountryPolicy",
     "Conversation",
     "EventLog",

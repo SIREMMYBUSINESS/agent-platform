@@ -40,6 +40,8 @@ from app.persistence.models import (
     Tenant,
     WorkflowStateRecord,
     WorkspaceStaffMapping,
+    VoiceCallCapture,
+    VoiceTranscriptionConsent,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
@@ -48,6 +50,7 @@ from app.auth.dependencies import get_authenticated_principal
 from app.queue.contracts import QueueDomain
 from app.security import AuthenticatedPrincipal
 from app.services.outbound_delivery_service import OutboundDeliveryService
+from app.services.voice_call_service import VoiceCallScopeError, VoiceCallService
 from app.main import app
 
 
@@ -140,7 +143,7 @@ def test_postgres_concurrent_buffered_slot_reservations_allow_only_one(migrated_
         ])
         session.commit()
 
-    # The appointment bodies do not overlap (09:00–09:30 and 09:40–10:10),
+    # The appointment bodies do not overlap (09:00â09:30 and 09:40â10:10),
     # but their occupied ranges do overlap once the 15/10 minute buffers apply.
     barrier = Barrier(2)
 
@@ -201,6 +204,8 @@ def test_postgres_migrations_and_inbound_persistence(migrated_postgres_schema):
         "appointments",
         "workflow_state_records",
         "event_logs",
+        "voice_transcription_consents",
+        "voice_call_captures",
     } <= table_names
     outreach_columns = {column["name"] for column in inspect(engine).get_columns("outreach_messages")}
     assert {"provider_message_id", "provider_status", "provider_error_code"} <= outreach_columns
@@ -447,3 +452,97 @@ def test_postgres_composer_rolls_back_flushed_message_and_queue_on_integrity_err
             ).all() == []
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.postgres
+def test_postgres_concurrent_same_call_sid_creates_one_contact_and_lead(migrated_postgres_schema):
+    """A unique Call SID anchor serializes parallel call capture retries in PostgreSQL."""
+    engine = migrated_postgres_schema
+    tenant_id = f"voice-tenant-{uuid4()}"
+    business_id = f"voice-business-{uuid4()}"
+    call_sid = "CA" + uuid4().hex
+    caller_phone = "+15551234567"
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Voice capture concurrency tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Voice capture business",
+            vertical="general", region="US", timezone="UTC",
+        ))
+        session.commit()
+
+    service = VoiceCallService(uow_factory=lambda: UnitOfWork(lambda: Session(engine)))
+    barrier = Barrier(2)
+
+    def capture():
+        barrier.wait(timeout=15)
+        return service.capture_inbound_call(
+            tenant_id=tenant_id, business_id=business_id,
+            call_sid=call_sid, caller_phone=caller_phone,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: capture(), range(2)))
+
+    assert results[0].contact_id == results[1].contact_id
+    assert results[0].lead_id == results[1].lead_id
+    assert sorted([result.idempotent for result in results]) == [False, True]
+    with Session(engine) as session:
+        assert len(session.exec(select(VoiceCallCapture).where(
+            VoiceCallCapture.provider == "twilio", VoiceCallCapture.call_sid == call_sid,
+        )).all()) == 1
+        assert len(session.exec(select(Contact).where(
+            Contact.tenant_id == tenant_id, Contact.business_id == business_id,
+            Contact.phone == caller_phone,
+        )).all()) == 1
+        assert len(session.exec(select(Lead).where(
+            Lead.tenant_id == tenant_id, Lead.business_id == business_id,
+        )).all()) == 1
+
+    with pytest.raises(VoiceCallScopeError):
+        service.capture_inbound_call(
+            tenant_id=tenant_id, business_id=business_id,
+            call_sid=call_sid, caller_phone="+15557654321",
+        )
+
+
+@pytest.mark.postgres
+def test_postgres_transcription_consent_first_write_wins_for_call_sid(migrated_postgres_schema):
+    engine = migrated_postgres_schema
+    tenant_id = f"consent-tenant-{uuid4()}"
+    business_id = f"consent-business-{uuid4()}"
+    call_sid = "CA" + uuid4().hex
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Voice consent tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Voice consent business",
+            vertical="general", region="US", timezone="UTC",
+        ))
+        session.commit()
+
+    service = VoiceCallService(uow_factory=lambda: UnitOfWork(lambda: Session(engine)))
+    delivered = datetime.now(UTC)
+    first = service.record_transcription_consent(
+        tenant_id=tenant_id, business_id=business_id, call_sid=call_sid,
+        caller_phone="+15551234567", outcome="accepted",
+        disclosure_delivered_at=delivered,
+    )
+    replay = service.record_transcription_consent(
+        tenant_id=tenant_id, business_id=business_id, call_sid=call_sid,
+        caller_phone="+15551234567", outcome="accepted",
+        disclosure_delivered_at=delivered,
+    )
+    assert first.transcription_permitted is True
+    assert replay == first
+    with pytest.raises(VoiceCallScopeError):
+        service.record_transcription_consent(
+            tenant_id=tenant_id, business_id=business_id, call_sid=call_sid,
+            caller_phone="+15551234567", outcome="declined",
+            disclosure_delivered_at=delivered,
+        )
+    with Session(engine) as session:
+        rows = session.exec(select(VoiceTranscriptionConsent).where(
+            VoiceTranscriptionConsent.call_sid == call_sid,
+        )).all()
+    assert len(rows) == 1 and rows[0].outcome == "accepted"
