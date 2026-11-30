@@ -14,10 +14,18 @@ SECRET_MARKER = "postgres://internal-user:super-secret@db.internal/private"
 
 @pytest.fixture(autouse=True)
 def _capture_route_exception_logs(caplog):
-    # Route modules use dedicated loggers; set their levels explicitly so the
-    # security tests verify diagnostics independently of global pytest logging.
-    caplog.set_level(logging.ERROR, logger=campaigns.logger.name)
-    caplog.set_level(logging.ERROR, logger=optimization.logger.name)
+    # Attach pytest's handler directly: application logging configuration may
+    # change propagation on named loggers, but these assertions must capture
+    # the route's diagnostic record deterministically.
+    route_loggers = (campaigns.logger, optimization.logger)
+    for route_logger in route_loggers:
+        caplog.set_level(logging.ERROR, logger=route_logger.name)
+        route_logger.addHandler(caplog.handler)
+    try:
+        yield
+    finally:
+        for route_logger in route_loggers:
+            route_logger.removeHandler(caplog.handler)
 
 
 def _raises(*args, **kwargs):
