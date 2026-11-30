@@ -196,11 +196,15 @@ function businessDateTimeToUtc(value: string, timezone: string): string {
 
 function dateTimeLabel(value: string, timezone: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "Date unavailable"
-    : new Intl.DateTimeFormat(undefined, {
-        timeZone: timezone, dateStyle: "medium", timeStyle: "short", timeZoneName: "short",
-      }).format(date);
+  if (Number.isNaN(date.getTime())) return "Date unavailable";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: timezone, year: "numeric", month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  }
 }
 
 async function mutateAvailability(path: string, method: "PUT" | "POST" | "DELETE", body?: unknown) {
