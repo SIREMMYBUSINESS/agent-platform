@@ -1,7 +1,7 @@
 import { Link, redirect, useNavigate, useRevalidator } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Route } from "./+types/dashboard";
-import { clearSessionCookie, readSessionApiKey } from "../.server/session";
+import { clearSessionCookie, readSessionCredential } from "../.server/session";
 
 type Lead = {
   id: string;
@@ -138,7 +138,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       error: "Workspace authentication is not configured yet.",
     };
   }
-  const apiKey = await readSessionApiKey(request, sessionSecret);
+  const apiKey = await readSessionCredential(request, sessionSecret);
   if (!apiKey) return redirect("/login");
   try {
     const [leadResult, conversationResult] = await Promise.all([
@@ -168,11 +168,24 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   }
 }
 
-export async function action({ request }: Route.ActionArgs) {
+export async function action({ request, context }: Route.ActionArgs) {
   if (!originMatches(request)) return { error: "Request origin could not be verified." };
   const form = await request.formData();
   if (String(form.get("intent") || "") !== "logout") {
     return { error: "Invalid workspace action." };
+  }
+  const secret = context.cloudflare.env.SESSION_ENCRYPTION_KEY;
+  const credential = secret ? await readSessionCredential(request, secret) : null;
+  if (credential && API_BASE) {
+    try {
+      await fetch(API_BASE + "/auth/logout", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + credential, Accept: "application/json" },
+        redirect: "follow",
+      });
+    } catch {
+      // Local logout still clears the encrypted browser session if the API is unavailable.
+    }
   }
   return new Response(null, {
     status: 303,
