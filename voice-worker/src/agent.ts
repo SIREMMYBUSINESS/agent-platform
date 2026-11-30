@@ -462,7 +462,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       });
   }
 
-  private async handleUtterance(conn: Connection, text: string, language: "en" | "es") {
+  private async handleUtterance(conn: Connection, text: string, language: VoiceLanguage) {
     const turns = this.state.turns ?? 0;
     if (!this.transcriptionPermitted || this.ending || turns >= 100) return;
     this.history.push({ role: "user", content: text });
@@ -509,7 +509,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     const response = await this.env.AI.run(
       LLM_MODEL as keyof AiModels,
       {
-        messages: [{ role: "system", content: SYSTEM_PROMPTS[language] }, ...this.history.slice(-20)],
+        messages: [{ role: "system", content: SYSTEM_PROMPTS[language] ?? SYSTEM_PROMPTS.en }, ...this.history.slice(-20)],
         max_tokens: 180,
         temperature: 0.2,
       } as never,
@@ -521,7 +521,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     await this.say(conn, reply, language);
   }
 
-  private async say(conn: Connection, text: string, language: "en" | "es" = "en"): Promise<boolean> {
+  private async say(conn: Connection, text: string, language: VoiceLanguage = "en"): Promise<boolean> {
     if (this.ending || !this.state.streamSid) return false;
     let sent = false;
     let pendingPlaybackMark: string | undefined;

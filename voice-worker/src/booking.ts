@@ -15,7 +15,7 @@ export type VoiceBookingInput = {
   callerPhone: string;
   turnIndex: number;
   utterance: string;
-  language: "en" | "es";
+  language: "en" | "es" | "fr";
 };
 
 /**
@@ -32,7 +32,7 @@ export async function processVoiceBookingTurn(
     !/^\+[1-9][0-9]{6,14}$/.test(input.callerPhone) ||
     !Number.isInteger(input.turnIndex) || input.turnIndex < 1 || input.turnIndex > 100 ||
     !input.utterance.trim() || input.utterance.length > 4000 ||
-    !["en", "es"].includes(input.language)
+    !["en", "es", "fr"].includes(input.language)
   ) return null;
 
   const url = new URL("/voice/calls/turn", input.apiUrl);
