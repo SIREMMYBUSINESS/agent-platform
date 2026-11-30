@@ -18,12 +18,14 @@ def route_exception_caplog(caplog):
     loggers = [logging.getLogger("app.routes.campaigns"), logging.getLogger("app.routes.optimization")]
     originals = [(logger, logger.propagate, logger.level) for logger in loggers]
     for logger in loggers:
-        logger.propagate = True
-        caplog.set_level(logging.ERROR, logger=logger.name)
+        logger.propagate = False
+        logger.addHandler(caplog.handler)
+        logger.setLevel(logging.ERROR)
     try:
         yield caplog
     finally:
         for logger, propagate, level in originals:
+            logger.removeHandler(caplog.handler)
             logger.propagate = propagate
             logger.setLevel(level)
 
