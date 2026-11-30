@@ -14,11 +14,15 @@ SECRET_MARKER = "postgres://internal-user:super-secret@db.internal/private"
 
 @pytest.fixture(autouse=True)
 def _capture_route_exception_logs(caplog):
-    # Attach pytest's handler directly: application logging configuration may
-    # change propagation on named loggers, but these assertions must capture
-    # the route's diagnostic record deterministically.
+    # Application logging can globally disable records or leave named loggers
+    # disabled. Temporarily enable only the route loggers under test and attach
+    # pytest's handler directly, then restore every process-wide setting.
     route_loggers = (campaigns.logger, optimization.logger)
+    previous_disable = logging.root.manager.disable
+    previous_disabled = {route_logger: route_logger.disabled for route_logger in route_loggers}
+    logging.disable(logging.NOTSET)
     for route_logger in route_loggers:
+        route_logger.disabled = False
         caplog.set_level(logging.ERROR, logger=route_logger.name)
         route_logger.addHandler(caplog.handler)
     try:
@@ -26,6 +30,8 @@ def _capture_route_exception_logs(caplog):
     finally:
         for route_logger in route_loggers:
             route_logger.removeHandler(caplog.handler)
+            route_logger.disabled = previous_disabled[route_logger]
+        logging.disable(previous_disable)
 
 
 def _raises(*args, **kwargs):
