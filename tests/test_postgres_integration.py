@@ -21,6 +21,10 @@ from sqlalchemy import create_engine, inspect, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
+from fastapi.security import HTTPAuthorizationCredentials
+from starlette.requests import Request
+import hashlib
+import secrets
 from sqlmodel import Session, select
 
 from app.persistence.models import (
@@ -49,6 +53,9 @@ from app.persistence.models import (
     ControlPlaneApiKey,
     ControlPlaneApiKeyGrant,
     ControlPlaneCredentialCopyAudit,
+    WorkspaceUser,
+    TenantMembership,
+    WorkspaceSession,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
@@ -765,3 +772,119 @@ def test_postgres_control_plane_auth_tables_are_customer_data_independent(migrat
         with pytest.raises(IntegrityError):
             session.flush()
         session.rollback()
+
+def test_postgres_control_api_keys_and_workspace_sessions_use_separate_identity_stores(
+    migrated_postgres_schema, migrated_control_postgres_schema, monkeypatch,
+):
+    """Exercise ap_ and ws_ authentication against two independent PostgreSQL schemas."""
+    from app.auth.api_keys import generate_api_key, hash_api_key
+    from app.auth.dependencies import _resolve_control_plane_api_key
+    import app.auth.dependencies as dependencies
+    from app.observability.request_context import current_request_context
+
+    regional_engine = migrated_postgres_schema
+    control_engine = migrated_control_postgres_schema
+    tenant_id = "auth-separation-postgres-tenant"
+    now = datetime.now(UTC)
+    api_key = generate_api_key()
+    workspace_token = "ws_" + secrets.token_urlsafe(32)
+    user_id = uuid4()
+    membership_id = uuid4()
+
+    with Session(control_engine) as control:
+        control.add(TenantDatabaseAssignment(
+            tenant_id=tenant_id, home_region_id="us-east-1", status="active",
+        ))
+        control.add(ControlPlaneApiKey(
+            id="control-principal", tenant_id=tenant_id,
+            key_hash=hash_api_key(api_key), revoked=False,
+            issued_at=now - timedelta(minutes=1),
+            expires_at=now + timedelta(days=1),
+        ))
+        control.flush()
+        control.add(ControlPlaneApiKeyGrant(
+            principal_id="control-principal", tenant_id=tenant_id,
+            roles=["lead_reader"], enabled=True,
+        ))
+        control.commit()
+
+    with Session(regional_engine) as regional:
+        regional.add(Tenant(id=tenant_id, name="Regional workspace tenant"))
+        regional.add(WorkspaceUser(
+            id=user_id, email="auth-separation@example.test",
+            display_name="Regional Workspace User", status="active",
+            email_verified_at=now - timedelta(days=1),
+        ))
+        regional.flush()
+        regional.add(TenantMembership(
+            id=membership_id, user_id=user_id, tenant_id=tenant_id,
+            workspace_label="Regional workspace", role="owner", status="active",
+        ))
+        regional.flush()
+        regional.add(WorkspaceSession(
+            user_id=user_id, tenant_id=tenant_id, membership_id=membership_id,
+            token_hash=hashlib.sha256(workspace_token.encode("utf-8")).hexdigest(),
+            issued_at=now - timedelta(minutes=1),
+            expires_at=now + timedelta(hours=1),
+        ))
+        regional.commit()
+
+    regional_sql = []
+    event.listen(
+        regional_engine, "before_cursor_execute",
+        lambda _conn, _cursor, statement, _params, _context, _many: regional_sql.append(statement),
+    )
+    monkeypatch.setattr(dependencies, "control_session_factory", lambda: Session(control_engine))
+    monkeypatch.setattr(dependencies, "session_factory", lambda: Session(regional_engine))
+    monkeypatch.setattr(dependencies.settings, "control_plane_api_keys_enabled", True)
+    monkeypatch.setattr(dependencies.settings, "tenant_region_routing_enabled", True)
+    monkeypatch.setattr(
+        dependencies.settings, "control_database_url",
+        "postgresql://control.invalid/isolated_control_test",
+    )
+    monkeypatch.setattr(dependencies.settings, "database_region_id", "us-east-1")
+    monkeypatch.setattr(dependencies.settings, "deployment_region_id", "us-east-1")
+    monkeypatch.setattr(
+        dependencies.RegionService, "assert_runtime_data_access",
+        lambda *args, **kwargs: None,
+    )
+
+    api_request = Request({
+        "type": "http", "method": "GET", "path": "/auth/me", "headers": [],
+    })
+    context_token = current_request_context.set(None)
+    try:
+        api_principal = _resolve_control_plane_api_key(api_request, api_key)
+    finally:
+        current_request_context.reset(context_token)
+
+    api_regional_sql = " ".join(regional_sql).lower()
+    assert api_principal.tenant_id == tenant_id
+    assert "api_keys" not in api_regional_sql
+    assert "api_key_grants" not in api_regional_sql
+    assert regional_sql == [], "ap_ authentication must not open the regional database"
+
+    regional_sql.clear()
+    workspace_request = Request({
+        "type": "http", "method": "GET", "path": "/auth/me", "headers": [],
+    })
+    context_token = current_request_context.set(None)
+    try:
+        workspace_principal = get_authenticated_principal(
+            request=workspace_request,
+            credential=HTTPAuthorizationCredentials(
+                scheme="Bearer", credentials=workspace_token,
+            ),
+            uow_factory=dependencies.get_auth_uow_factory(),
+        )
+    finally:
+        current_request_context.reset(context_token)
+
+    workspace_regional_sql = " ".join(regional_sql).lower()
+    assert workspace_principal.tenant_id == tenant_id
+    assert workspace_principal.auth_source == "email_magic_link"
+    assert "workspace_sessions" in workspace_regional_sql
+    assert "workspace_users" in workspace_regional_sql
+    assert "tenant_memberships" in workspace_regional_sql
+    assert "api_keys" not in workspace_regional_sql
+    assert "api_key_grants" not in workspace_regional_sql
