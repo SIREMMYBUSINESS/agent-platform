@@ -105,7 +105,7 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (intent === "magic_link") {
     const email = String(form.get("email") || "").trim().toLocaleLowerCase();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email)) {
       return { error: "Enter a valid work email address.", magicLinkSent: false };
     }
     try {
