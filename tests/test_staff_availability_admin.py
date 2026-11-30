@@ -264,3 +264,15 @@ def test_owner_admin_role_and_business_tenant_scope_are_enforced(availability_ad
         json={"schedule_mode": "custom", "weekly_schedule": []},
     )
     assert missing.status_code == 404
+
+
+def test_owner_can_list_only_businesses_in_current_tenant(availability_admin_client):
+    ctx = availability_admin_client
+    response = ctx["client"].get("/staff-availability/businesses")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert {item["id"] for item in items} == {
+        ctx["business_id"], ctx["other_business_id"],
+    }
+    assert all(item["timezone"] == "UTC" for item in items)
+
