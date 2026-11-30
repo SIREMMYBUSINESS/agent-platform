@@ -14,7 +14,6 @@ SECRET_MARKER = "postgres://internal-user:super-secret@db.internal/private"
 
 
 @pytest.fixture
-@pytest.fixture
 def route_exception_caplog(caplog):
     loggers = [logging.getLogger("app.routes.campaigns"), logging.getLogger("app.routes.optimization")]
     originals = [(logger, logger.propagate, logger.level) for logger in loggers]
