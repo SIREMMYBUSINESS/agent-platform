@@ -181,3 +181,26 @@ def test_staff_availability_migration_renders_all_availability_tables(capsys):
     assert "fk_staff_weekly_schedules_staff" in sql
     assert "fk_staff_time_off_staff" in sql
     assert "uq_business_holidays_business_date" in sql
+
+
+def test_voice_call_consent_and_capture_migration_adds_and_drops_call_scoped_tables(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0039_voice_transcription_consent_and_call_capture", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "create table voice_transcription_consents" in upgrade_sql
+    assert "uq_voice_transcription_consent_call" in upgrade_sql
+    assert "transcription_permitted = (outcome = 'accepted')" in upgrade_sql
+    assert "create table voice_call_captures" in upgrade_sql
+    assert "uq_voice_call_capture_call" in upgrade_sql
+    assert "fk_voice_call_captures_contact" in upgrade_sql
+    assert "fk_voice_call_captures_lead" in upgrade_sql
+
+    command.downgrade(
+        config,
+        "0039_voice_transcription_consent_and_call_capture:0038_staff_availability_and_holidays",
+        sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert downgrade_sql.index("drop table voice_call_captures") < downgrade_sql.index(
+        "drop table voice_transcription_consents"
+    )

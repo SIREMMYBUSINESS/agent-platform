@@ -1,8 +1,11 @@
 """Authenticated, tenant-scoped outbound voice call requests."""
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.auth.dependencies import get_auth_uow_factory, require_role, require_tenant_home_region
 from app.auth.voice_gateway import require_voice_gateway
@@ -13,6 +16,9 @@ from app.queue.service import QueueTaskConflict, QueueAuthorizationError
 from app.security import AuthenticatedPrincipal
 from app.services.voice_delivery_service import VoiceDeliveryBlocked, VoiceDeliveryService
 from app.services.voice_number_resolver import VoiceNumberNotFound, VoiceNumberResolver
+from app.services.voice_call_service import (
+    VoiceCallProvisioningError, VoiceCallScopeError, VoiceCallService,
+)
 
 
 router = APIRouter(prefix="/voice", tags=["voice"])
@@ -35,6 +41,28 @@ class ResolveNumberResponse(BaseModel):
 class VoiceRateLimitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     calls_per_minute: int = Field(ge=1, le=60)
+
+
+class VoiceTranscriptionConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(min_length=1, max_length=160)
+    business_id: str = Field(min_length=1, max_length=160)
+    call_sid: str = Field(pattern=r"^CA[0-9a-fA-F]{32}$")
+    caller_phone: str | None = Field(default=None, pattern=r"^\+[1-9][0-9]{6,14}$")
+    outcome: Literal["accepted", "declined", "unanswered"]
+    disclosure_delivered_at: AwareDatetime
+
+
+class VoiceCallCaptureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(min_length=1, max_length=160)
+    business_id: str = Field(min_length=1, max_length=160)
+    call_sid: str = Field(pattern=r"^CA[0-9a-fA-F]{32}$")
+    caller_phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
+
+
+def get_voice_call_service() -> VoiceCallService:
+    return VoiceCallService(uow_factory=lambda: UnitOfWork(session_factory))
 
 
 def get_voice_number_resolver(
@@ -95,6 +123,97 @@ def resolve_number(
     )
 
 
+@router.get("/transcription-consent", response_model=None)
+def get_transcription_consent(
+    response: Response,
+    tenant_id: str = Query(min_length=1, max_length=160),
+    business_id: str = Query(min_length=1, max_length=160),
+    call_sid: str = Query(pattern=r"^CA[0-9a-fA-F]{32}$"),
+    caller_phone: str | None = Query(default=None, pattern=r"^\+[1-9][0-9]{6,14}$"),
+    _gateway: None = Depends(require_voice_gateway),
+    service: VoiceCallService = Depends(get_voice_call_service),
+) -> dict[str, str | bool | None] | Response:
+    """Read the immutable transcription decision for one authenticated call scope."""
+    response.headers["Cache-Control"] = "no-store"
+    require_tenant_home_region(tenant_id)
+    try:
+        result = service.get_transcription_consent(
+            tenant_id=tenant_id, business_id=business_id, call_sid=call_sid,
+            caller_phone=caller_phone,
+        )
+    except VoiceCallScopeError:
+        raise HTTPException(404, "Voice call not found") from None
+    except VoiceCallProvisioningError:
+        raise HTTPException(404, "Voice call not found") from None
+    if result is None:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    return {
+        "call_sid": result.call_sid, "outcome": result.outcome,
+        "transcription_permitted": result.transcription_permitted,
+        "disclosure_version": result.disclosure_version,
+        "disclosure_text": result.disclosure_text, "purpose": result.purpose,
+        "retention_policy": result.retention_policy,
+        "acknowledged_at": result.acknowledged_at.isoformat() if result.acknowledged_at else None,
+    }
+
+
+@router.post("/transcription-consent", status_code=201)
+def record_transcription_consent(
+    request: VoiceTranscriptionConsentRequest,
+    response: Response,
+    _gateway: None = Depends(require_voice_gateway),
+    service: VoiceCallService = Depends(get_voice_call_service),
+) -> dict[str, str | bool | None]:
+    """Persist a first-write-wins consent decision before any speech-to-text socket opens."""
+    response.headers["Cache-Control"] = "no-store"
+    require_tenant_home_region(request.tenant_id)
+    try:
+        result = service.record_transcription_consent(
+            tenant_id=request.tenant_id, business_id=request.business_id,
+            call_sid=request.call_sid, caller_phone=request.caller_phone,
+            outcome=request.outcome,
+            disclosure_delivered_at=request.disclosure_delivered_at,
+        )
+    except VoiceCallScopeError:
+        raise HTTPException(409, "Call SID is already bound to a different call or consent decision") from None
+    except VoiceCallProvisioningError:
+        raise HTTPException(404, "Voice call scope is not provisioned") from None
+    return {
+        "call_sid": result.call_sid, "outcome": result.outcome,
+        "transcription_permitted": result.transcription_permitted,
+        "disclosure_version": result.disclosure_version,
+        "disclosure_text": result.disclosure_text, "purpose": result.purpose,
+        "retention_policy": result.retention_policy,
+        "acknowledged_at": result.acknowledged_at.isoformat() if result.acknowledged_at else None,
+    }
+
+
+@router.post("/calls/capture", status_code=201)
+def capture_inbound_voice_call(
+    request: VoiceCallCaptureRequest,
+    response: Response,
+    _gateway: None = Depends(require_voice_gateway),
+    service: VoiceCallService = Depends(get_voice_call_service),
+) -> dict[str, str | bool]:
+    """Idempotently create or reuse the tenant-scoped contact and lead for a call SID."""
+    response.headers["Cache-Control"] = "no-store"
+    require_tenant_home_region(request.tenant_id)
+    try:
+        result = service.capture_inbound_call(
+            tenant_id=request.tenant_id, business_id=request.business_id,
+            call_sid=request.call_sid, caller_phone=request.caller_phone,
+        )
+    except VoiceCallScopeError:
+        raise HTTPException(409, "Call SID is already bound to a different call or caller") from None
+    except VoiceCallProvisioningError:
+        raise HTTPException(404, "Voice call scope is not provisioned") from None
+    return {
+        "call_sid": result.call_sid, "tenant_id": result.tenant_id,
+        "business_id": result.business_id, "contact_id": result.contact_id,
+        "lead_id": result.lead_id, "idempotent": result.idempotent,
+    }
+
+
 @router.put("/businesses/{business_id}/voice-rate-limit")
 def set_business_voice_rate_limit(
     business_id: str,
@@ -115,4 +234,4 @@ def set_business_voice_rate_limit(
     }
 
 
-__all__ = ["get_voice_delivery_service", "get_voice_number_resolver", "router"]
+__all__ = ["get_voice_call_service", "get_voice_delivery_service", "get_voice_number_resolver", "router"]

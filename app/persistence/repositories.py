@@ -275,6 +275,17 @@ class SQLContactRepository:
         statement = select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
         return _database_call(lambda: self._session.exec(statement).first())
 
+    def create(self, *, tenant_id: str, business_id: str, phone: str,
+               full_name: str | None = None) -> Contact:
+        _require_tenant(tenant_id)
+        contact = Contact(tenant_id=tenant_id, business_id=business_id,
+                          phone=phone, full_name=full_name)
+        def persist() -> Contact:
+            self._session.add(contact)
+            self._session.flush()
+            return contact
+        return _database_call(persist)
+
     def list_for_business(self, *, tenant_id: str, business_id: str,
                           limit: int = 500) -> list[Contact]:
         _require_tenant(tenant_id)

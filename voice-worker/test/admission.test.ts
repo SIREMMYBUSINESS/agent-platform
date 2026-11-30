@@ -54,9 +54,9 @@ function setup(options: { businessLimit?: number; lookupStatus?: number } = {}) 
         });
   }) as typeof fetch;
   const admission = new VoiceAdmission(state, env);
-  const request = (callSid: string) => new Request("https://admission.internal/admit", {
+  const request = (callSid: string, callerPhone?: string, to = TO) => new Request("https://admission.internal/admit", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ accountSid: ACCOUNT, callSid, to: TO }),
+    body: JSON.stringify({ accountSid: ACCOUNT, callSid, to, callerPhone }),
   });
   return { admission, request, storage, get lookups() { return lookups; }, restore: () => { globalThis.fetch = originalFetch; } };
 }
@@ -64,8 +64,8 @@ function setup(options: { businessLimit?: number; lookupStatus?: number } = {}) 
 test("same CallSid reuses the stored TwiML without a second lookup or token", async () => {
   const s = setup();
   try {
-    const first = await s.admission.fetch(s.request(CALL));
-    const second = await s.admission.fetch(s.request(CALL));
+    const first = await s.admission.fetch(s.request(CALL, "+15552223333"));
+    const second = await s.admission.fetch(s.request(CALL, "+15552223333"));
     assert.equal(first.status, 200);
     assert.equal(second.status, 200);
     assert.equal(await first.text(), await second.text());
@@ -114,5 +114,18 @@ test("failed number resolution is not cached", async () => {
     assert.match(await second.text(), /unable to connect/i);
     assert.equal(s.lookups, 2);
     assert.equal(await s.storage.get("number:" + TO), undefined);
+  } finally { s.restore(); }
+});
+
+test("same CallSid with a different caller or dialed business number fails closed", async () => {
+  const s = setup();
+  try {
+    const first = await s.admission.fetch(s.request(CALL, "+15552223333"));
+    assert.match(await first.text(), /<Stream/);
+    const conflictingCaller = await s.admission.fetch(s.request(CALL, "+15554445555"));
+    assert.match(await conflictingCaller.text(), /unable to connect/i);
+    const conflictingNumber = await s.admission.fetch(s.request(CALL, "+15552223333", "+15550002222"));
+    assert.match(await conflictingNumber.text(), /unable to connect/i);
+    assert.equal(s.lookups, 1);
   } finally { s.restore(); }
 });

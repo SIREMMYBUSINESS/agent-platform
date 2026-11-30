@@ -12,10 +12,10 @@ const ACCOUNT_SID_RE = /^AC[0-9a-f]{32}$/i;
 const PHONE_RE = /^\+[1-9][0-9]{6,14}$/;
 const SCOPE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-type AdmissionInput = { accountSid: string; callSid: string; to: string };
+type AdmissionInput = { accountSid: string; callSid: string; to: string; callerPhone?: string };
 type Scope = { tenantId: string; businessId: string; businessLimit: number };
 type CachedScope = Scope & { expiresAt: number };
-type StoredCall = { xml: string; expiresAt: number };
+type StoredCall = { xml: string; expiresAt: number; to: string; callerPhone?: string };
 
 const twiml = (body: string) => new Response(
   `<?xml version="1.0" encoding="UTF-8"?>\n${body}`,
@@ -28,6 +28,9 @@ const rawXml = (body: string) => new Response(body, {
 });
 
 export class VoiceAdmission {
+  private rememberTo = "";
+  private rememberCallerPhone?: string;
+
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
   async fetch(request: Request): Promise<Response> {
@@ -43,7 +46,8 @@ export class VoiceAdmission {
       return new Response("Bad Request", { status: 400 });
     }
     if (!input || !ACCOUNT_SID_RE.test(input.accountSid) ||
-        !CALL_SID_RE.test(input.callSid) || !PHONE_RE.test(input.to)) {
+        !CALL_SID_RE.test(input.callSid) || !PHONE_RE.test(input.to) ||
+        (input.callerPhone !== undefined && !PHONE_RE.test(input.callerPhone))) {
       return new Response("Bad Request", { status: 400 });
     }
 
@@ -53,10 +57,18 @@ export class VoiceAdmission {
   }
 
   private async admit(input: AdmissionInput): Promise<Response> {
+    this.rememberTo = input.to;
+    this.rememberCallerPhone = input.callerPhone;
     const now = Date.now();
     const callKey = `call:${input.callSid}`;
     const previous = await this.state.storage.get<StoredCall>(callKey);
-    if (previous && previous.expiresAt > now) return rawXml(previous.xml);
+    if (previous && previous.expiresAt > now) {
+      if (previous.to !== input.to || previous.callerPhone !== input.callerPhone) {
+        console.warn(JSON.stringify({ event: "voice_call_sid_scope_conflict" }));
+        return unavailable();
+      }
+      return rawXml(previous.xml);
+    }
     if (previous) await this.state.storage.delete(callKey);
 
     // Account-wide ceiling is checked before any number-to-business resolution.
@@ -79,7 +91,10 @@ export class VoiceAdmission {
     await this.state.storage.put(businessKey, businessTimes);
 
     const exp = Math.floor(now / 1000) + STREAM_TOKEN_TTL_SECONDS;
-    const stream = { callSid: input.callSid, exp, tenantId: scope.tenantId, businessId: scope.businessId };
+    const stream = {
+      callSid: input.callSid, exp, tenantId: scope.tenantId,
+      businessId: scope.businessId, callerPhone: input.callerPhone,
+    };
     const token = await makeStreamToken(this.env.STREAM_SECRET, stream);
     const wsOrigin = this.env.PUBLIC_ORIGIN.replace(/^https:/, "wss:");
     const response = twiml(
@@ -165,6 +180,7 @@ export class VoiceAdmission {
     const body = await response.text();
     await this.state.storage.put(key, {
       xml: body, expiresAt: now + CALL_RESULT_TTL_SECONDS * 1000,
+      to: this.rememberTo, callerPhone: this.rememberCallerPhone,
     } satisfies StoredCall);
     await this.scheduleCallCleanup(now + CALL_RESULT_TTL_SECONDS * 1000);
     return rawXml(body);

@@ -118,6 +118,15 @@ test("stream path round-trips and rejects malformed paths", async () => {
   assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/biz_1/zz`), null);
 });
 
+
+test("caller phone is covered by the stream signature and survives path parsing", async () => {
+  const s = scope({ callerPhone: "+15552223333" });
+  const token = await makeStreamToken("s3cret", s);
+  const parsed = parseStreamPath(streamPath(s, token));
+  assert.deepEqual(parsed, { ...s, token });
+  assert.equal(await verifyStreamToken("s3cret", { ...s, callerPhone: "+15554445555", token }, NOW), false);
+});
+
 test("safeEqual", () => {
   assert.equal(safeEqual("abc", "abc"), true);
   assert.equal(safeEqual("abc", "abd"), false);

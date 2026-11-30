@@ -64,6 +64,7 @@ from app.persistence.region_repositories import SQLRegionRepository
 from app.persistence.vertical_repositories import SQLVerticalRepository
 from app.persistence.directory_repositories import SQLTenantDatabaseAssignmentRepository
 from app.persistence.voice_number_repositories import SQLVoiceNumberRouteRepository
+from app.persistence.voice_call_repositories import SQLVoiceCallRepository
 from app.persistence.workspace_identity_repository import SQLWorkspaceIdentityRepository
 from app.persistence.workspace_staff_mapping_repository import SQLWorkspaceStaffMappingRepository
 
@@ -96,6 +97,7 @@ class UnitOfWork:
         self.tenants: SQLTenantRepository | None = None
         self.tenant_database_assignments: SQLTenantDatabaseAssignmentRepository | None = None
         self.voice_number_routes: SQLVoiceNumberRouteRepository | None = None
+        self.voice_calls: SQLVoiceCallRepository | None = None
         self.workspace_identity: SQLWorkspaceIdentityRepository | None = None
         self.workspace_staff_mappings: SQLWorkspaceStaffMappingRepository | None = None
         self.businesses: SQLBusinessRepository | None = None
@@ -166,6 +168,7 @@ class UnitOfWork:
             self.tenants = SQLTenantRepository(self._session)
             self.tenant_database_assignments = SQLTenantDatabaseAssignmentRepository(self._session)
             self.voice_number_routes = SQLVoiceNumberRouteRepository(self._session)
+            self.voice_calls = SQLVoiceCallRepository(self._session)
             self.workspace_identity = SQLWorkspaceIdentityRepository(self._session)
             self.workspace_staff_mappings = SQLWorkspaceStaffMappingRepository(self._session)
             self.businesses = SQLBusinessRepository(self._session)

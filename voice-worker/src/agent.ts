@@ -4,6 +4,7 @@ import type { Env } from "./types";
 import { parseStreamPath, verifyStreamToken } from "./twilio";
 import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
+import { canAcceptConsentDigit, consentOutcomeForDigit, hasAffirmativeTranscriptionConsent, mayForwardMedia, mayPersistTranscript } from "./consent";
 import {
   closeSocketSafely,
   FinalTranscriptDeduplicator,
@@ -33,6 +34,8 @@ Never invent availability, prices or policies.
 If the caller describes a medical or safety emergency, tell them to hang up and call their local emergency number immediately.`;
 
 const GREETING = "Thanks for calling. How can I help you today?";
+const TRANSCRIPTION_DISCLOSURE =
+  "To help the receptionist handle your request, this call may be transcribed live and the transcript stored for up to 30 days, then deleted. Press 1 to agree to live transcription, or press 2 to decline. If you do not choose, transcription stays off.";
 // Tenant scope is set only from the signed stream path (verified in onConnect), never from caller input.
 type CallState = {
   callSid?: string;
@@ -42,6 +45,10 @@ type CallState = {
   speaking?: boolean;
   turns?: number;
   hangupScheduleId?: string;
+  consentTimeoutScheduleId?: string;
+  callerPhone?: string;
+  transcriptionPermitted?: boolean;
+  callCaptureDone?: boolean;
 };
 
 type ChatMsg = { role: "system" | "user" | "assistant"; content: string };
@@ -76,6 +83,12 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   private ending = false;
   private socketGeneration = 0;
   private started = false;
+  private transcriptionPermitted = false;
+  private consentPending = false;
+  private consentDecisionInFlight = false;
+  private disclosureDeliveredAt?: string;
+  private activeConnection?: Connection;
+  private callCaptureInFlight = false;
 
   async onStart() {
     this.sql`CREATE TABLE IF NOT EXISTS transcript (
@@ -89,10 +102,14 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       conn.close(1008, "unauthorized");
       return;
     }
-    this.setState({ callSid: parsed.callSid, tenantId: parsed.tenantId, businessId: parsed.businessId });
+    this.setState({
+      ...this.state, callSid: parsed.callSid, tenantId: parsed.tenantId,
+      businessId: parsed.businessId, callerPhone: parsed.callerPhone,
+    });
   }
 
   async onMessage(conn: Connection, message: WSMessage) {
+    this.activeConnection = conn;
     if (typeof message !== "string") return;
     let msg: any;
     try {
@@ -112,27 +129,23 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         this.setState({ ...this.state, streamSid: msg.start?.streamSid });
         const hangupSchedule = await this.schedule(MAX_CALL_SECONDS, "hangup", {});
         this.setState({ ...this.state, hangupScheduleId: hangupSchedule.id });
-        try {
-          await this.openStt(conn);
-          console.log(JSON.stringify({ event: "stream_stt_open_ok" }));
-        } catch (e) {
-          logStreamFailure("stt_open", e);
-          await this.fallback(conn);
-          break;
-        }
-        try {
-          await this.say(conn, GREETING);
-        } catch (e) {
-          logStreamFailure("greeting", e);
-          await this.fallback(conn);
+        await this.startConsentFlow(conn);
+        break;
+      }
+      case "dtmf": {
+        const digit = String(msg.dtmf?.digit ?? "");
+        if (canAcceptConsentDigit(Boolean(this.disclosureDeliveredAt), this.consentPending, this.ending, digit)) {
+          await this.handleConsentDigit(conn, digit);
         }
         break;
       }
       case "media": {
-        if (this.stt && this.stt.readyState === WebSocket.OPEN && msg.media?.payload) {
+        // Media is deliberately discarded until the backend confirms affirmative consent.
+        const stt = this.stt;
+        if (mayForwardMedia(this.transcriptionPermitted, Boolean(stt && stt.readyState === WebSocket.OPEN)) && stt && msg.media?.payload) {
           const mulaw = decodeBase64(msg.media.payload);
           const pcm16 = decodeMulaw8kToLinear16k(mulaw);
-          this.stt.send(pcm16.buffer.slice(pcm16.byteOffset, pcm16.byteOffset + pcm16.byteLength) as ArrayBuffer);
+          stt.send(pcm16.buffer.slice(pcm16.byteOffset, pcm16.byteOffset + pcm16.byteLength) as ArrayBuffer);
         }
         break;
       }
@@ -147,7 +160,204 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   }
 
 
+  private consentUrl(): URL {
+    if (!this.state.callSid || !this.state.tenantId || !this.state.businessId) {
+      throw new Error("trusted call scope is unavailable");
+    }
+    const url = new URL("/voice/transcription-consent", this.env.PLATFORM_API_URL);
+    url.searchParams.set("tenant_id", this.state.tenantId);
+    url.searchParams.set("business_id", this.state.businessId);
+    url.searchParams.set("call_sid", this.state.callSid);
+    if (this.state.callerPhone) url.searchParams.set("caller_phone", this.state.callerPhone);
+    return url;
+  }
+
+  private async loadConsent(): Promise<"accepted" | "declined" | "unanswered" | "missing"> {
+    const response = await fetch(this.consentUrl().toString(), {
+      headers: { Authorization: `Bearer ${this.env.PLATFORM_API_KEY}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.status === 404) return "missing";
+    if (!response.ok) throw new Error(`consent lookup failed (HTTP ${response.status})`);
+    const body = await response.json() as {
+      outcome?: unknown; transcription_permitted?: unknown;
+      disclosure_version?: unknown; acknowledged_at?: unknown;
+    };
+    if (hasAffirmativeTranscriptionConsent(body) &&
+        body.disclosure_version === "voice-transcription-v2" &&
+        typeof body.acknowledged_at === "string") return "accepted";
+    if (body.outcome === "declined") return "declined";
+    if (body.outcome === "unanswered") return "unanswered";
+    throw new Error("consent lookup returned an invalid decision");
+  }
+
+  private async startConsentFlow(conn: Connection) {
+    let outcome: "accepted" | "declined" | "unanswered" | "missing";
+    try {
+      outcome = await this.loadConsent();
+    } catch (error) {
+      logStreamFailure("consent_lookup", error);
+      await this.say(conn, "We cannot verify transcription consent right now, so transcription will remain off. Please try calling again later.");
+      await this.finalizeCall();
+      return;
+    }
+    if (outcome === "accepted") {
+      this.transcriptionPermitted = true;
+      this.setState({ ...this.state, transcriptionPermitted: true });
+      try {
+        await this.openStt(conn);
+        console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "persisted" }));
+        await this.say(conn, GREETING);
+      } catch (error) {
+        logStreamFailure("stt_open", error);
+        await this.fallback(conn);
+      }
+      return;
+    }
+    if (outcome === "declined" || outcome === "unanswered") {
+      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.");
+      await this.finalizeCall();
+      return;
+    }
+
+    // Do not accept DTMF until the complete disclosure has been sent to Twilio.
+    this.consentPending = false;
+    try {
+      const disclosureSent = await this.say(conn, TRANSCRIPTION_DISCLOSURE);
+      if (!disclosureSent) {
+        this.consentPending = false;
+        await this.finalizeCall();
+        return;
+      }
+      this.disclosureDeliveredAt = new Date().toISOString();
+      this.consentPending = true;
+      const timeout = await this.schedule(20, "consentTimeout", {});
+      this.setState({ ...this.state, consentTimeoutScheduleId: timeout.id });
+    } catch (error) {
+      logStreamFailure("consent_disclosure", error);
+      this.consentPending = false;
+      await this.finalizeCall();
+    }
+  }
+
+  private async persistConsent(outcome: "accepted" | "declined" | "unanswered"): Promise<boolean> {
+    if (!this.state.callSid || !this.state.tenantId || !this.state.businessId || !this.disclosureDeliveredAt) return false;
+    try {
+      const response = await fetch(new URL("/voice/transcription-consent", this.env.PLATFORM_API_URL), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.env.PLATFORM_API_KEY}`,
+          "Content-Type": "application/json", Accept: "application/json",
+        },
+        body: JSON.stringify({
+          tenant_id: this.state.tenantId, business_id: this.state.businessId,
+          call_sid: this.state.callSid, caller_phone: this.state.callerPhone ?? null,
+          outcome, disclosure_delivered_at: this.disclosureDeliveredAt,
+        }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) {
+        logStreamFailure("consent_persist", new Error(`consent persistence failed (HTTP ${response.status})`));
+        return false;
+      }
+      return true;
+    } catch (error) {
+      logStreamFailure("consent_persist", error);
+      return false;
+    }
+  }
+
+  private async handleConsentDigit(conn: Connection, digit: "1" | "2") {
+    if (!this.consentPending || this.consentDecisionInFlight || this.ending) return;
+    const outcome = consentOutcomeForDigit(digit);
+    if (!outcome) return;
+    this.consentDecisionInFlight = true;
+    // The persistence acknowledgment is the gate: never open STT before it succeeds.
+    if (!(await this.persistConsent(outcome))) {
+      this.consentPending = false;
+      this.consentDecisionInFlight = false;
+      await this.say(conn, "We could not save your choice, so transcription will remain off. Please try calling again later.");
+      await this.finalizeCall();
+      return;
+    }
+    this.consentPending = false;
+    this.consentDecisionInFlight = false;
+    if (this.ending) return;
+    await cancelHangupSchedule(
+      this.state.consentTimeoutScheduleId,
+      (id) => this.cancelSchedule(id),
+      (error) => logStreamFailure("consent_timeout_cancel", error),
+    );
+    if (outcome === "declined") {
+      await this.say(conn, "Thank you. We will not transcribe this call. Please contact the business again if you need assistance.");
+      await this.finalizeCall();
+      return;
+    }
+    this.transcriptionPermitted = true;
+    this.setState({ ...this.state, transcriptionPermitted: true });
+    try {
+      await this.openStt(conn);
+      console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "accepted" }));
+      await this.say(conn, GREETING);
+    } catch (error) {
+      logStreamFailure("stt_open", error);
+      await this.fallback(conn);
+    }
+  }
+
+  async consentTimeout() {
+    if (!this.consentPending || this.consentDecisionInFlight || this.transcriptionPermitted || this.ending) return;
+    this.consentDecisionInFlight = true;
+    await this.persistConsent("unanswered");
+    this.consentPending = false;
+    this.consentDecisionInFlight = false;
+    if (this.activeConnection) {
+      await this.say(this.activeConnection, "No choice was received. We will not transcribe this call. Please contact the business again if you need assistance.");
+    }
+    await this.finalizeCall();
+  }
+
+  private async persistCallCapture(): Promise<void> {
+    if (this.state.callCaptureDone || this.callCaptureInFlight || !this.state.callerPhone ||
+        !this.state.callSid || !this.state.tenantId || !this.state.businessId) return;
+    this.callCaptureInFlight = true;
+    try {
+      const response = await fetch(new URL("/voice/calls/capture", this.env.PLATFORM_API_URL), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.env.PLATFORM_API_KEY}`,
+          "Content-Type": "application/json", Accept: "application/json",
+        },
+        body: JSON.stringify({
+          tenant_id: this.state.tenantId, business_id: this.state.businessId,
+          call_sid: this.state.callSid, caller_phone: this.state.callerPhone,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) {
+        this.setState({ ...this.state, callCaptureDone: true });
+        return;
+      }
+      if (response.status === 409 || response.status === 404) {
+        logStreamFailure("call_capture", new Error(`call capture rejected (HTTP ${response.status})`));
+        return;
+      }
+      throw new Error(`call capture failed (HTTP ${response.status})`);
+    } catch (error) {
+      logStreamFailure("call_capture", error);
+      try { await this.schedule(30, "retryCallCapture", {}); }
+      catch (scheduleError) { logStreamFailure("call_capture_retry_schedule", scheduleError); }
+    } finally {
+      this.callCaptureInFlight = false;
+    }
+  }
+
+  async retryCallCapture() {
+    await this.persistCallCapture();
+  }
+
   private async openStt(conn: Connection) {
+    if (!this.transcriptionPermitted) throw new Error("transcription consent has not been persisted");
     const socket = await openNova3WebSocket(this.env);
     socket.binaryType = "arraybuffer";
     socket.accept();
@@ -186,6 +396,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   }
 
   private async handleSttMessage(conn: Connection, data: unknown, generation: number) {
+    if (!this.transcriptionPermitted) return;
     const result = await parseNova3Message(data);
     if (!result || !isCurrentSocketGeneration(this.socketGeneration, generation)) return;
 
@@ -217,7 +428,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
 
   private async handleUtterance(conn: Connection, text: string) {
     const turns = this.state.turns ?? 0;
-    if (this.ending || turns >= 100) return;
+    if (!this.transcriptionPermitted || this.ending || turns >= 100) return;
     this.history.push({ role: "user", content: text });
     this.saveTranscript("user", text);
     this.setState({ ...this.state, turns: turns + 1 });
@@ -236,8 +447,9 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     await this.say(conn, reply);
   }
 
-  private async say(conn: Connection, text: string) {
-    if (this.ending || !this.state.streamSid) return;
+  private async say(conn: Connection, text: string): Promise<boolean> {
+    if (this.ending || !this.state.streamSid) return false;
+    let sent = false;
     this.speakStartedAt = Date.now();
     this.setState({ ...this.state, speaking: true });
     try {
@@ -261,12 +473,14 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         }
       }
       reader.releaseLock();
+      sent = true;
     } catch (e) {
       logStreamFailure("tts", e);
       await this.fallback(conn);
     } finally {
       this.setState({ ...this.state, speaking: false });
     }
+    return sent && !this.ending;
   }
 
   private async fallback(conn: Connection) {
@@ -300,6 +514,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   }
 
   private saveTranscript(role: string, text: string) {
+    if (!mayPersistTranscript(this.transcriptionPermitted)) return;
     this.sql`INSERT INTO transcript (role, text, ts) VALUES (${role}, ${text.slice(0, 4000)}, ${Date.now()})`;
   }
 
@@ -315,6 +530,10 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
 
   private async finalizeCall() {
     if (this.ending) return;
+    if (this.consentPending && !this.transcriptionPermitted && !this.consentDecisionInFlight) {
+      await this.persistConsent("unanswered");
+      this.consentPending = false;
+    }
     this.ending = true;
     this.finalized = true;
     this.socketGeneration++;
@@ -324,17 +543,27 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       (id) => this.cancelSchedule(id),
       (error) => logStreamFailure("hangup_schedule_cancel", error),
     );
+    await cancelHangupSchedule(
+      this.state.consentTimeoutScheduleId,
+      (id) => this.cancelSchedule(id),
+      (error) => logStreamFailure("consent_timeout_cancel", error),
+    );
 
     const socket = this.stt;
     this.stt = undefined;
     closeSocketSafely(socket);
 
-    try {
-      await this.schedule(TRANSCRIPT_RETENTION_SECONDS, "purgeTranscript", {});
-    } catch (error) {
-      logStreamFailure("transcript_retention_schedule", error);
+    if (this.transcriptionPermitted) {
+      try {
+        await this.schedule(TRANSCRIPT_RETENTION_SECONDS, "purgeTranscript", {});
+      } catch (error) {
+        logStreamFailure("transcript_retention_schedule", error);
+        this.sql`DELETE FROM transcript`;
+      }
+    } else {
       this.sql`DELETE FROM transcript`;
     }
+    await this.persistCallCapture();
   }
 }
 

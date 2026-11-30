@@ -67,6 +67,8 @@ export async function handleIncoming(req: Request, env: IncomingEnv): Promise<Re
   const accountSid = String(form.get("AccountSid") ?? "");
   const callSid = String(form.get("CallSid") ?? "");
   const to = String(form.get("To") ?? "");
+  const from = String(form.get("From") ?? "");
+  const callerPhone = PHONE_RE.test(from) ? from : undefined;
   if (!ACCOUNT_SID_RE.test(accountSid) || !CALL_SID_RE.test(callSid) || !PHONE_RE.test(to)) {
     return new Response("Bad Request", { status: 400 });
   }
@@ -81,7 +83,7 @@ export async function handleIncoming(req: Request, env: IncomingEnv): Promise<Re
     const response = await stub.fetch("https://voice-admission.internal/admit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accountSid, callSid, to }),
+      body: JSON.stringify({ accountSid, callSid, to, callerPhone }),
     });
     // The admission service returns TwiML with HTTP 200 for every valid call,
     // including over-limit responses, so Twilio does not treat busy calls as webhook errors.
