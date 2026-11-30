@@ -1,6 +1,7 @@
 import { cancelHangupSchedule } from "./schedule";
 import { Agent, type Connection, type ConnectionContext, type WSMessage } from "agents";
 import type { Env } from "./types";
+import type { VoiceLanguage } from "./stt";
 import { parseStreamPath, verifyStreamToken } from "./twilio";
 import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
@@ -40,6 +41,11 @@ Mantén cada respuesta en una o dos frases breves, sin listas ni formato Markdow
 Las decisiones de reserva solo pueden proceder del servicio de reservas autorizado.
 Nunca inventes disponibilidad, precios, estado de citas ni políticas.
 Si la persona describe una emergencia médica o de seguridad, dile que cuelgue y llame inmediatamente al número local de emergencias.`,
+  fr: `Vous êtes un réceptionniste téléphonique poli. Répondez en français naturel.
+Gardez chaque réponse à une ou deux phrases courtes, sans listes ni Markdown.
+Les décisions de réservation doivent provenir uniquement du service de réservation autorisé.
+N’inventez jamais de disponibilités, de prix, de statut de rendez-vous ou de politiques.
+En cas d’urgence médicale ou de sécurité, demandez à la personne de raccrocher et d’appeler immédiatement le numéro d’urgence local.`,
 } as const;
 
 const GREETING_EN = "Thanks for calling. How can I help you today?";
