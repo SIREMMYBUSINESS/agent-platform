@@ -46,13 +46,13 @@ class SchedulingService:
     @staticmethod
     def selection_index(text: str) -> int | None:
         normalized = " ".join(text.casefold().split())
-        if normalized in {"1", "1st", "option 1", "first", "the first"}:
+        if normalized in {"1", "1st", "option 1", "first", "the first", "opción 1", "opcion 1", "primero", "primera", "uno", "una"}:
             return 0
-        if normalized in {"2", "2nd", "option 2", "second", "the second"}:
+        if normalized in {"2", "2nd", "option 2", "second", "the second", "opción 2", "opcion 2", "segundo", "segunda", "dos"}:
             return 1
-        if normalized in {"3", "3rd", "option 3", "third", "the third"}:
+        if normalized in {"3", "3rd", "option 3", "third", "the third", "opción 3", "opcion 3", "tercero", "tercera", "tres"}:
             return 2
-        match = re.fullmatch(r"(?:option|slot)\s+([1-3])", normalized)
+        match = re.fullmatch(r"(?:option|slot|opci[oó]n|turno)\s+([1-3])", normalized)
         return int(match.group(1)) - 1 if match else None
 
     @staticmethod
@@ -60,7 +60,11 @@ class SchedulingService:
         normalized = text.casefold().strip()
         return SchedulingService.selection_index(normalized) is not None or any(
             phrase in normalized
-            for phrase in ("confirm", "yes", "that works", "book it", "accept the time")
+            for phrase in (
+                "confirm", "yes", "that works", "book it", "accept the time",
+                "sí", "si", "claro", "de acuerdo", "está bien", "esta bien",
+                "perfecto", "confirmar", "confirmo", "resérvelo", "reservelo", "acepto",
+            )
         )
 
     def _filter_available_slots(self, *, uow: Any, tenant_id: str, business_id: str,
@@ -147,7 +151,10 @@ class SchedulingService:
         preferred_weekday: int | None = None,
         preferred_time: list[str] | tuple[str, str] | None = None,
         voice_mode: bool = False,
+        language: str = "en",
     ) -> SchedulingResult | None:
+        if language not in {"en", "es"}:
+            raise ValueError("language must be 'en' or 'es'")
         services = uow.services.list_active(tenant_id=tenant_id, business_id=business_id)
         staff = uow.staff.list_active(tenant_id=tenant_id, business_id=business_id)
         if not services or not staff:
@@ -307,9 +314,13 @@ class SchedulingService:
             tenant_id=str(tenant_id), business_id=str(business_id),
         )
         response = (
-            f"I can schedule your {service.name} at: {option_text}. "
-            "Please say the number of your preferred time."
-            if voice_mode else
+            (
+                f"Puedo programar su cita de {service.name} en estos horarios: {option_text}. "
+                "Diga el número del horario que prefiere."
+                if language == "es" else
+                f"I can schedule your {service.name} at: {option_text}. "
+                "Please say the number of your preferred time."
+            ) if voice_mode else
             f"I can schedule your {service.name} at: {option_text}. "
             "Reply with the number of your preferred time, or choose online: "
             f"{self._public_app_url}/appointments/action?token={action_token}"
@@ -327,7 +338,10 @@ class SchedulingService:
         now: datetime | None = None,
         appointment_id=None,
         selection_text: str | None = None,
+        language: str = "en",
     ) -> SchedulingResult | None:
+        if language not in {"en", "es"}:
+            raise ValueError("language must be 'en' or 'es'")
         proposed = (uow.appointments.get_for_tenant(
             tenant_id=tenant_id, business_id=business_id, appointment_id=appointment_id,
         ) if appointment_id is not None else uow.appointments.latest_proposed(
@@ -381,14 +395,12 @@ class SchedulingService:
                 source=proposed.source, campaign_id=proposed.campaign_id,
                 campaign_enrollment_id=proposed.campaign_enrollment_id,
                 voice_mode=(getattr(proposed, "correlation_id", "") or "").startswith("voice:"),
+                language=language,
             )
             if alternative is None:
                 return None
-            return SchedulingResult(
-                appointment=alternative.appointment,
-                response=("That time is no longer available. " + alternative.response),
-                reproposed=True,
-            )
+            prefix = "Ese horario ya no está disponible. " if language == "es" else "That time is no longer available. "
+            return SchedulingResult(appointment=alternative.appointment, response=prefix + alternative.response, reproposed=True)
         confirmed = uow.appointments.confirm(
             tenant_id=tenant_id, appointment_id=proposed.id
         )
@@ -482,7 +494,11 @@ class SchedulingService:
         )
         return SchedulingResult(
             appointment=confirmed,
-            response=f"Your appointment is confirmed for {local_time}.",
+            response=(
+                f"Su cita está confirmada para {local_time}."
+                if language == "es" else
+                f"Your appointment is confirmed for {local_time}."
+            ),
         )
 
     @staticmethod

@@ -89,8 +89,9 @@ def test_consent_is_per_call_persisted_and_first_decision_is_immutable(voice_cli
     })
     assert fetched.status_code == 200
     assert fetched.json()["transcription_permitted"] is True
-    assert fetched.json()["disclosure_version"] == "voice-transcription-v2"
-    assert "stored for up to 30 days" in fetched.json()["disclosure_text"]
+    assert fetched.json()["disclosure_version"] == "voice-transcription-v3"
+    assert "stored up to 30 days" in fetched.json()["disclosure_text"]
+    assert "esta llamada puede transcribirse" in fetched.json()["disclosure_text"].casefold()
     assert fetched.json()["retention_policy"] == "delete transcript no later than 30 days after the call"
     assert fetched.json()["acknowledged_at"]
 
@@ -432,3 +433,50 @@ def test_urgent_voice_turn_takes_priority_over_pending_service_selection(voice_c
     assert "emergency services" in urgent.json()["response_text"]
     with Session(engine) as session:
         assert session.exec(select(Appointment)).all() == []
+
+
+def test_voice_booking_returns_spanish_service_proposal_and_confirmation(voice_client):
+    client, engine = voice_client
+    _seed_voice_booking_schedule(engine)
+    _prepare_consented_call(client)
+    proposal = client.post("/voice/calls/turn", headers=gateway_headers(), json={
+        "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
+        "caller_phone": CALLER, "turn_index": 1,
+        "utterance": "Quiero reservar una cita para Consultation el martes por la mañana",
+        "language": "es",
+    })
+    assert proposal.status_code == 200, proposal.text
+    assert proposal.json()["workflow_state"] == "appointment_proposed"
+    assert proposal.json()["response_text"].startswith("Puedo programar su cita")
+    assert "Diga el número" in proposal.json()["response_text"]
+
+    confirmation = client.post("/voice/calls/turn", headers=gateway_headers(), json={
+        "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
+        "caller_phone": CALLER, "turn_index": 2, "utterance": "uno", "language": "es",
+    })
+    assert confirmation.status_code == 200, confirmation.text
+    assert confirmation.json()["workflow_state"] == "appointment_confirmed"
+    assert confirmation.json()["response_text"].startswith("Su cita está confirmada")
+
+
+def test_voice_booking_selects_service_from_spanish_spoken_ordinal(voice_client):
+    client, engine = voice_client
+    _seed_voice_booking_schedule(engine, multiple_services=True)
+    _prepare_consented_call(client)
+    first = client.post("/voice/calls/turn", headers=gateway_headers(), json={
+        "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
+        "caller_phone": CALLER, "turn_index": 1,
+        "utterance": "Quiero reservar una cita el martes por la mañana",
+        "language": "es",
+    })
+    assert first.status_code == 200, first.text
+    assert first.json()["workflow_state"] == "voice_booking_select_service"
+    assert first.json()["response_text"].startswith("¿Qué servicio")
+
+    second = client.post("/voice/calls/turn", headers=gateway_headers(), json={
+        "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
+        "caller_phone": CALLER, "turn_index": 2, "utterance": "primero", "language": "es",
+    })
+    assert second.status_code == 200, second.text
+    assert second.json()["workflow_state"] == "appointment_proposed"
+    assert second.json()["response_text"].startswith("Puedo programar su cita")

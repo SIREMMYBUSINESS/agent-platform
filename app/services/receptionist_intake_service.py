@@ -17,10 +17,12 @@ class ReceptionistIntakeResult:
 
 class ReceptionistIntakeService:
     WEEKDAYS = {
-        "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
-        "friday": 4, "saturday": 5, "sunday": 6,
+        "monday": 0, "lunes": 0, "tuesday": 1, "martes": 1,
+        "wednesday": 2, "miércoles": 2, "miercoles": 2,
+        "thursday": 3, "jueves": 3, "friday": 4, "viernes": 4,
+        "saturday": 5, "sábado": 5, "sabado": 5, "sunday": 6, "domingo": 6,
     }
-    REASON_PATTERN = re.compile(r"\b(?:because|reason is)\s+([^.!?]{1,240})", re.I)
+    REASON_PATTERN = re.compile(r"\b(?:because|reason is|porque|la razón es|la razon es)\s+([^.!?]{1,240})", re.I)
     DATE_PATTERN = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 
     def classify(self, text: str, *, service_names: tuple[str, ...] = ()) -> ReceptionistIntakeResult:
@@ -28,16 +30,26 @@ class ReceptionistIntakeService:
         if any(term in normalized for term in (
             "urgent", "emergency", "asap", "immediately", "severe pain", "can't breathe",
             "cannot breathe", "fire", "unsafe", "threat", "bleeding",
+            "urgente", "emergencia", "lo antes posible", "dolor intenso",
+            "no puedo respirar", "no puedo respirar bien", "sangrado", "incendio", "amenaza",
         )):
             intent, priority = "urgent", "urgent"
         elif SchedulingService.is_confirmation(text):
             intent, priority = "appointment_confirmation", "routine"
-        elif any(term in normalized for term in ("appointment", "schedule", "booking", "book", "reschedule")):
+        elif any(term in normalized for term in (
+            "appointment", "schedule", "booking", "book", "reschedule",
+            "cita", "reservar", "reserva", "agendar", "programar", "reprogramar",
+        )):
             intent, priority = "appointment", "routine"
-        elif any(term in normalized for term in ("business hours", "opening hours", "open", "close")):
+        elif any(term in normalized for term in (
+            "business hours", "opening hours", "open", "close",
+            "horario", "horarios", "abre", "abierto", "cierra", "cerrado",
+        )):
             intent, priority = "business_hours", "routine"
         elif "?" in text or normalized.startswith((
             "what ", "when ", "where ", "who ", "how ", "why ", "do you ", "can you ",
+            "qué ", "que ", "cuándo ", "cuando ", "dónde ", "donde ", "quién ", "quien ",
+            "cómo ", "como ", "por qué ", "por que ", "puede ", "tienen ",
         )):
             intent, priority = "question", "routine"
         else:
@@ -59,7 +71,12 @@ class ReceptionistIntakeService:
             ("afternoon", (time(12), time(17))),
             ("evening", (time(17), time(22))),
         ):
-            if label in normalized:
+            spanish_phrases = {
+                "morning": ("por la mañana", "en la mañana", "por la manana", "en la manana"),
+                "afternoon": ("por la tarde", "en la tarde"),
+                "evening": ("por la noche", "en la noche"),
+            }[label]
+            if label in normalized or any(phrase in normalized for phrase in spanish_phrases):
                 entities["time_preference"] = [bound.isoformat() for bound in bounds]
                 break
         matched_service = next((name for name in service_names if name.casefold() in normalized), None)

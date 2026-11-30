@@ -1717,11 +1717,13 @@ class VoiceTranscriptionConsent(SQLModel, table=True):
     provider: str = Field(default="twilio", max_length=16)
     call_sid: str = Field(max_length=64)
     caller_phone: str | None = Field(default=None, max_length=16, repr=False)
-    disclosure_version: str = Field(default="voice-transcription-v2", max_length=64)
+    disclosure_version: str = Field(default="voice-transcription-v3", max_length=64)
     disclosure_text: str = Field(
-        default=("To help the receptionist handle your request, this call may be transcribed live "
-                 "and the transcript stored for up to 30 days, then deleted. Press 1 to agree to "
-                 "live transcription, or press 2 to decline. If you do not choose, transcription stays off."),
+        default=("English: This call may be transcribed live. The transcript is stored up to 30 days, "
+                 "then deleted. Press 1 to agree or 2 to decline. Without a choice, transcription stays off. "
+                 "Español: Esta llamada puede transcribirse en vivo. La transcripción se guarda hasta 30 días "
+                 "y luego se elimina. Presione 1 para aceptar o 2 para rechazar. Sin respuesta, la transcripción "
+                 "permanece desactivada."),
         max_length=500,
     )
     purpose: str = Field(default="live transcription for receptionist intake and follow-up", max_length=160)

@@ -27,3 +27,22 @@ def test_receptionist_urgent_and_confirmation_intents():
 def test_receptionist_ignores_invalid_calendar_date():
     result = ReceptionistIntakeService().classify("Book an appointment on 2026-19-42")
     assert "date_preference" not in result.entities
+
+
+def test_receptionist_classifies_spanish_booking_and_extracts_local_preferences():
+    result = ReceptionistIntakeService().classify(
+        "Quiero reservar una cita para Consultation el martes por la mañana",
+        service_names=("Consultation", "Follow-up"),
+    )
+    assert result.intent == "appointment"
+    assert result.entities["weekday_preference"] == 1
+    assert result.entities["time_preference"] == ["06:00:00", "12:00:00"]
+    assert result.entities["service_type"] == "Consultation"
+
+
+def test_receptionist_prioritizes_spanish_emergencies_and_understands_confirmation():
+    service = ReceptionistIntakeService()
+    urgent = service.classify("No puedo respirar y necesito reservar una cita")
+    confirmation = service.classify("Sí, por favor")
+    assert (urgent.intent, urgent.priority) == ("urgent", "urgent")
+    assert confirmation.intent == "appointment_confirmation"
