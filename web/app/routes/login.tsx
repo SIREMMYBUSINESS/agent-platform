@@ -89,7 +89,7 @@ function loginError(error: unknown) {
 export function meta() {
   return [
     { title: "Staging workspace sign in | Agent Platform" },
-    { name: "description", content: "Sign in securely to your Agent Platform staging workspace with a provisioned API key." },
+    { name: "description", content: "Sign in to your Agent Platform workspace with a verified work email or provisioned API key." },
     { name: "robots", content: "noindex, nofollow" },
   ];
 }
