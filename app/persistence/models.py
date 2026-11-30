@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     JSON,
     String,
+    Text,
     PrimaryKeyConstraint,
     UniqueConstraint,
     func,
@@ -1756,6 +1757,52 @@ class VoiceCallCapture(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
 
 
+class VoiceCallTurn(SQLModel, table=True):
+    """Idempotent voice action result; stores only a digest, never spoken transcript text."""
+    __tablename__ = "voice_call_turns"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_voice_call_turns"),
+        UniqueConstraint("provider", "call_sid", "turn_index", name="uq_voice_call_turn_index"),
+        ForeignKeyConstraint(
+            ["provider", "call_sid"], ["voice_call_captures.provider", "voice_call_captures.call_sid"],
+            name="fk_voice_call_turns_capture",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["tenants.id"], name="fk_voice_call_turns_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "business_id"], ["businesses.tenant_id", "businesses.id"],
+            name="fk_voice_call_turns_business",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id"], ["conversations.tenant_id", "conversations.id"],
+            name="fk_voice_call_turns_conversation",
+        ),
+        ForeignKeyConstraint(
+            ["appointment_id"], ["appointments.id"],
+            name="fk_voice_call_turns_appointment",
+        ),
+        CheckConstraint("provider = 'twilio'", name="ck_voice_call_turns_provider"),
+        CheckConstraint("turn_index >= 1 AND turn_index <= 100", name="ck_voice_call_turns_index"),
+        CheckConstraint("length(input_digest) = 64", name="ck_voice_call_turns_digest"),
+        Index("ix_voice_call_turns_scope", "tenant_id", "business_id", "call_sid"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    business_id: str = Field(max_length=160)
+    provider: str = Field(default="twilio", max_length=16)
+    call_sid: str = Field(max_length=64)
+    turn_index: int
+    input_digest: str = Field(max_length=64, repr=False)
+    intent: str = Field(max_length=40)
+    handled: bool = False
+    response_text: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    workflow_state: str | None = Field(default=None, max_length=80)
+    conversation_id: UUID | None = None
+    appointment_id: UUID | None = None
+    created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+
+
 __all__ = [
     "Appointment",
     "AppointmentSlot",
@@ -1780,6 +1827,7 @@ __all__ = [
     "ConsentRecord",
     "VoiceTranscriptionConsent",
     "VoiceCallCapture",
+    "VoiceCallTurn",
     "CountryPolicy",
     "Conversation",
     "EventLog",

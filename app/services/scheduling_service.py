@@ -146,6 +146,7 @@ class SchedulingService:
         preferred_date: str | None = None,
         preferred_weekday: int | None = None,
         preferred_time: list[str] | tuple[str, str] | None = None,
+        voice_mode: bool = False,
     ) -> SchedulingResult | None:
         services = uow.services.list_active(tenant_id=tenant_id, business_id=business_id)
         staff = uow.staff.list_active(tenant_id=tenant_id, business_id=business_id)
@@ -239,7 +240,9 @@ class SchedulingService:
             return None
 
         choices = choices[:3]
-        action_token, action_token_hash = ContactActionTokens.issue()
+        action_token_hash = None
+        if not voice_mode:
+            _, action_token_hash = ContactActionTokens.issue()
 
         selected_slot = uow.appointment_slots.reserve(
             tenant_id=tenant_id, slot_id=choices[0].id
@@ -302,14 +305,15 @@ class SchedulingService:
             source=source if source in {"inbound", "outreach"} else "other",
             tenant_id=str(tenant_id), business_id=str(business_id),
         )
-        return SchedulingResult(
-            appointment=appointment,
-            response=(
-                f"I can schedule your {service.name} at: {option_text}. "
-                "Reply with the number of your preferred time, or choose online: "
-                f"{self._public_app_url}/appointments/action?token={action_token}"
-            ),
+        response = (
+            f"I can schedule your {service.name} at: {option_text}. "
+            "Please say the number of your preferred time."
+            if voice_mode else
+            f"I can schedule your {service.name} at: {option_text}. "
+            "Reply with the number of your preferred time, or choose online: "
+            f"{self._public_app_url}/appointments/action?token={action_token}"
         )
+        return SchedulingResult(appointment=appointment, response=response)
 
     def confirm(
         self,
@@ -375,6 +379,7 @@ class SchedulingService:
                 contact_timezone=contact_timezone,
                 source=proposed.source, campaign_id=proposed.campaign_id,
                 campaign_enrollment_id=proposed.campaign_enrollment_id,
+                voice_mode=(getattr(proposed, "correlation_id", "") or "").startswith("voice:"),
             )
             if alternative is None:
                 return None

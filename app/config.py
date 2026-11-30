@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     redis_url_file: Path | None = None
     provider_secrets_dir: Path | None = None
     # SHA-256 (hex) of the voice gateway service key. Only the hash is stored here; the
-    # gateway Worker holds the key. Unset disables /voice/resolve-number (503).
+    # gateway Worker holds the key. Unset disables authenticated voice gateway routes (503).
     voice_gateway_key_sha256: str | None = Field(default=None, repr=False)
     worker_bootstrap_module: str | None = None
     cors_allowed_origins: list[str] = Field(default_factory=list)

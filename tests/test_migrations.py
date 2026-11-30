@@ -204,3 +204,23 @@ def test_voice_call_consent_and_capture_migration_adds_and_drops_call_scoped_tab
     assert downgrade_sql.index("drop table voice_call_captures") < downgrade_sql.index(
         "drop table voice_transcription_consents"
     )
+
+
+def test_voice_booking_turn_migration_creates_and_drops_idempotency_table(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0040_voice_call_booking_turns", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "create table voice_call_turns" in upgrade_sql
+    assert "uq_voice_call_turn_index" in upgrade_sql
+    assert "fk_voice_call_turns_capture" in upgrade_sql
+    assert "fk_voice_call_turns_conversation" in upgrade_sql
+    assert "fk_voice_call_turns_appointment" in upgrade_sql
+    assert "ck_voice_call_turns_digest" in upgrade_sql
+
+    command.downgrade(
+        config,
+        "0040_voice_call_booking_turns:0039_voice_transcription_consent_and_call_capture",
+        sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert "drop table voice_call_turns" in downgrade_sql

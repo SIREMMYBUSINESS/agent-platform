@@ -48,6 +48,12 @@ Configure Twilio's incoming-call webhook only after the Worker is deployed and t
 
 Realtime STT connects through the Cloudflare AI Gateway WebSocket endpoint using the Workers outbound `fetch()` Upgrade contract. Configure `CF_ACCOUNT_ID` and `AI_GATEWAY_NAME` as Worker variables, and `AI_GATEWAY_AUTH_TOKEN` as a Worker secret. Do not put the token in `wrangler.jsonc`, source files, or CI logs.
 
-Twilio's 8 kHz G.711 μ-law media frames are decoded and upsampled to 16 kHz linear PCM16 before being sent to Deepgram Nova-3. Interim results and incomplete final segments are ignored; completed utterances are deduplicated and queued serially. Socket generations reject stale events, and call finalization closes the provider socket and preserves the existing transcript-retention schedule.
+Twilio's 8 kHz G.711 Î¼-law media frames are decoded and upsampled to 16 kHz linear PCM16 before being sent to Deepgram Nova-3. Interim results and incomplete final segments are ignored; completed utterances are deduplicated and queued serially. Socket generations reject stale events, and call finalization closes the provider socket and preserves the existing transcript-retention schedule.
 
 If STT cannot open or the provider socket fails, the per-call Durable Object attempts to update the active Twilio Call resource with a fixed fallback TwiML response. This requires the existing `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` runtime configuration. If that REST update fails, the Worker logs a sanitized failure and can only attempt a Media Stream clear; it does not claim that fallback audio played.
+
+## Consent-gated appointment booking
+
+After the caller has affirmatively consented and the platform has persisted that decision, the Durable Object creates the idempotent CRM call-capture record before opening the normal conversation. Each completed caller utterance is first sent to `POST /voice/calls/turn` with the signed stream's tenant, business, Call SID and caller number, plus a monotonically increasing turn index. The endpoint accepts only the existing voice-gateway credential and revalidates the stored consent, call capture, caller and tenant/business scope.
+
+Appointment availability, proposals and confirmations are handled by the platform's existing tenant-scoped scheduler. The Worker speaks a returned booking response; it does not generate availability or create appointments itself. Other questions fall back to the standard receptionist. The backend stores only a keyed input digest and booking outcome for turn idempotency, not the spoken utterance. Spoken transcripts remain in the Durable Object's existing transcript store and its configured 30-day retention/purge flow.

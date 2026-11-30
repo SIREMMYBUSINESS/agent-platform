@@ -42,6 +42,7 @@ from app.persistence.models import (
     WorkflowStateRecord,
     WorkspaceStaffMapping,
     VoiceCallCapture,
+    VoiceCallTurn,
     VoiceTranscriptionConsent,
 )
 from app.persistence.unit_of_work import UnitOfWork
@@ -52,6 +53,7 @@ from app.queue.contracts import QueueDomain
 from app.security import AuthenticatedPrincipal
 from app.services.outbound_delivery_service import OutboundDeliveryService
 from app.services.voice_call_service import VoiceCallScopeError, VoiceCallService
+from app.services.voice_booking_service import VoiceBookingService
 from app.main import app
 
 
@@ -144,7 +146,7 @@ def test_postgres_concurrent_buffered_slot_reservations_allow_only_one(migrated_
         ])
         session.commit()
 
-    # The appointment bodies do not overlap (09:00–09:30 and 09:40–10:10),
+    # The appointment bodies do not overlap (09:00â09:30 and 09:40â10:10),
     # but their occupied ranges do overlap once the 15/10 minute buffers apply.
     barrier = Barrier(2)
 
@@ -547,3 +549,84 @@ def test_postgres_transcription_consent_first_write_wins_for_call_sid(migrated_p
             VoiceTranscriptionConsent.call_sid == call_sid,
         )).all()
     assert len(rows) == 1 and rows[0].outcome == "accepted"
+
+
+@pytest.mark.postgres
+def test_postgres_concurrent_same_voice_turn_creates_one_appointment(migrated_postgres_schema):
+    """Call-capture row locking and turn uniqueness make parallel booking retries idempotent."""
+    engine = migrated_postgres_schema
+    tenant_id = f"voice-booking-tenant-{uuid4()}"
+    business_id = f"voice-booking-business-{uuid4()}"
+    call_sid = "CA" + uuid4().hex
+    caller_phone = "+15551230001"
+    staff_id, service_id = uuid4(), uuid4()
+    now = datetime.now(UTC).replace(microsecond=0)
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Voice booking tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Voice booking business",
+            vertical="general", region="US", timezone="UTC",
+        ))
+        session.flush()
+        session.add_all([
+            Staff(id=staff_id, tenant_id=tenant_id, business_id=business_id,
+                  display_name="Voice booking staff"),
+            Service(id=service_id, tenant_id=tenant_id, business_id=business_id,
+                    name="Consultation", duration_minutes=30),
+            *[
+                RoutingRule(tenant_id=tenant_id, business_id=business_id,
+                            weekday=weekday, opens_at=time(0), closes_at=time(23, 59))
+                for weekday in range(7)
+            ],
+        ])
+        session.flush()
+        session.add_all([
+            AppointmentSlot(
+                tenant_id=tenant_id, business_id=business_id,
+                staff_id=staff_id, service_id=service_id,
+                starts_at=datetime.combine((now + timedelta(days=days)).date(), time(10), tzinfo=UTC),
+                ends_at=datetime.combine((now + timedelta(days=days)).date(), time(10, 30), tzinfo=UTC),
+            ) for days in (3, 4, 5)
+        ])
+        session.commit()
+
+    call_service = VoiceCallService(uow_factory=lambda: UnitOfWork(lambda: Session(engine)))
+    call_service.capture_inbound_call(
+        tenant_id=tenant_id, business_id=business_id,
+        call_sid=call_sid, caller_phone=caller_phone,
+    )
+    call_service.record_transcription_consent(
+        tenant_id=tenant_id, business_id=business_id,
+        call_sid=call_sid, caller_phone=caller_phone, outcome="accepted",
+        disclosure_delivered_at=now,
+    )
+    booking = VoiceBookingService(
+        uow_factory=lambda: UnitOfWork(lambda: Session(engine)),
+        digest_secret=b"test-only-voice-turn-digest-secret-32-bytes",
+    )
+    barrier = Barrier(2)
+
+    def submit():
+        barrier.wait(timeout=15)
+        return booking.handle_turn(
+            tenant_id=tenant_id, business_id=business_id, call_sid=call_sid,
+            caller_phone=caller_phone, turn_index=1,
+            utterance="I need an appointment for Consultation",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: submit(), range(2)))
+    assert sorted(result.duplicate for result in results) == [False, True]
+    assert results[0].appointment_id == results[1].appointment_id
+    with Session(engine) as session:
+        turns = session.exec(select(VoiceCallTurn).where(
+            VoiceCallTurn.provider == "twilio", VoiceCallTurn.call_sid == call_sid,
+        )).all()
+        appointments = session.exec(select(Appointment).where(
+            Appointment.tenant_id == tenant_id, Appointment.business_id == business_id,
+        )).all()
+        assert len(turns) == 1
+        assert len(appointments) == 1
+        assert turns[0].appointment_id == appointments[0].id
+        assert turns[0].input_digest != "I need an appointment for Consultation"
