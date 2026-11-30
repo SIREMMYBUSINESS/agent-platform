@@ -63,6 +63,42 @@ class ApiKeyGrant(SQLModel, table=True):
     expires_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
 
 
+class ControlPlaneApiKey(SQLModel, table=True):
+    """Credential verification metadata stored only in the global control database."""
+
+    __tablename__ = "control_plane_api_keys"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_control_plane_api_keys_tenant_id"),
+        UniqueConstraint("key_hash", name="uq_control_plane_api_keys_hash"),
+    )
+
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    key_hash: str = Field(repr=False, max_length=64)
+    revoked: bool = False
+    issued_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
+    expires_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+
+
+class ControlPlaneApiKeyGrant(SQLModel, table=True):
+    """Tenant-scoped roles for a control-plane API key, without customer-data FKs."""
+
+    __tablename__ = "control_plane_api_key_grants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "principal_id"],
+            ["control_plane_api_keys.tenant_id", "control_plane_api_keys.id"],
+            name="fk_control_plane_api_key_grants_key",
+        ),
+    )
+
+    principal_id: str = Field(primary_key=True, max_length=160)
+    tenant_id: str = Field(primary_key=True, max_length=160)
+    roles: list[str] = Field(default_factory=list, sa_column=Column(json_storage_type(), nullable=False))
+    enabled: bool = True
+    expires_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+
+
 class Tenant(SQLModel, table=True):
     __tablename__ = "tenants"
     __table_args__ = (PrimaryKeyConstraint("id", name="pk_tenants"),)

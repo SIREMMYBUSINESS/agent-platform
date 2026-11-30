@@ -51,6 +51,41 @@ def provision_dashboard_key(*, tenant_id: str, expires_in_days: int = 90, staff_
     issued_at = datetime.now(UTC)
     expires_at = issued_at + timedelta(days=expires_in_days)
 
+    if settings.control_plane_api_keys_enabled:
+        from app.persistence.session import control_session_factory
+        from app.persistence.control_auth_uow import ControlPlaneAuthUnitOfWork
+        from app.regions.catalog import get_region
+
+        if not settings.control_database_url:
+            raise ValueError("control-plane API-key provisioning requires CONTROL_DATABASE_URL")
+        control_host = urlsplit(settings.control_database_url).hostname or ""
+        if not control_host.lower().endswith(".neon.tech"):
+            raise ValueError("control-plane API-key provisioning refused: control DB must be Neon staging")
+        regional_parts, control_parts = urlsplit(settings.database_url), urlsplit(settings.control_database_url)
+        if ((regional_parts.hostname or "").lower(), regional_parts.port, regional_parts.path) == (
+            (control_parts.hostname or "").lower(), control_parts.port, control_parts.path
+        ):
+            raise ValueError("control and regional databases must be separate")
+        with UnitOfWork(session_factory) as regional:
+            if regional.tenants.get(tenant_id=tenant_id) is None:
+                raise ValueError(f"No existing regional tenant has ID {tenant_id!r}; no key was created.")
+        with ControlPlaneAuthUnitOfWork(control_session_factory) as control:
+            assignment = control.tenant_database_assignments.get(tenant_id=tenant_id)
+            if assignment is None or assignment.status != "active":
+                raise ValueError("tenant must have an active control-directory assignment")
+            get_region(assignment.home_region_id)
+            control.api_keys.create(
+                principal_id=principal_id, tenant_id=tenant_id,
+                key_hash=hash_api_key(raw_key), issued_at=issued_at, expires_at=expires_at,
+            )
+            control.api_key_grants.create(
+                principal_id=principal_id, tenant_id=tenant_id,
+                roles=["lead_reader", "conversation_reader",
+                       *(["staff_availability_admin"] if staff_availability_admin else [])],
+                enabled=True, expires_at=expires_at,
+            )
+        return tenant_id, raw_key, expires_at
+
     with UnitOfWork(session_factory) as uow:
         tenant = uow.tenants.get(tenant_id=tenant_id)
         if tenant is None:
@@ -114,7 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    print(f"Provisioned tenant: {tenant_name} ({args.tenant_id})")
+    if tenant_name == args.tenant_id:
+        print(f"Provisioned control-plane tenant ID: {args.tenant_id}")
+    else:
+        print(f"Provisioned tenant: {tenant_name} ({args.tenant_id})")
     print("Grants: lead_reader, conversation_reader" + (", staff_availability_admin" if args.staff_availability_admin else ""))
     print(f"Expires (UTC): {expires_at.isoformat()}")
     print("Copy this key now; it will not be shown again:")

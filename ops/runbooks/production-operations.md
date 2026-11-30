@@ -58,3 +58,13 @@ Invoke-RestMethod http://127.0.0.1:8000/ready
 ```
 
 `/health` is liveness only. `/ready` runs `SELECT 1` and returns a generic 503 while PostgreSQL is unavailable. `/health/components` also requires a recent worker heartbeat. `/metrics` requires an authenticated `metrics_reader` principal. Verify metrics scraping, callback ingress over HTTPS, image health, and alert/dashboard connectivity before directing customer traffic. On rollback, prefer the last known-good image; use `alembic downgrade` only after reviewing the migration and a tested restore plan.
+
+## Control-plane schema and staged API-key copy
+
+The control DB uses a separate migration chain; do not apply the full regional Alembic chain to it. From a staging maintenance environment with `CONTROL_DATABASE_URL` set to its protected secret:
+
+```powershell
+python -m alembic -c alembic-control.ini upgrade head
+```
+
+Credential-copy operations require `ENVIRONMENT=staging`, distinct regional/control Neon URLs, `CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED=true`, and a private interactive TTY. The command copies hashes/grants tenant-by-tenant without deleting regional rows. Validate control assignment and grant rows before enabling `CONTROL_PLANE_API_KEYS_ENABLED`; keep the flag off until staging authentication and PostgreSQL tests are green. Keep `TENANT_REGION_ROUTING_ENABLED=false`; control-plane credential authentication can be tested independently. Never enable this flag in production under this PR's rollout scope.

@@ -306,6 +306,17 @@ def load_settings() -> Settings:
     if (base_settings.database_region_id is not None
             and base_settings.database_region_id != base_settings.deployment_region_id):
         raise RuntimeError("database region must match DEPLOYMENT_REGION_ID")
+    if base_settings.control_plane_api_keys_enabled:
+        if base_settings.environment.lower() != "staging":
+            raise RuntimeError("CONTROL_PLANE_API_KEYS_ENABLED is staging-only in this rollout")
+        if not base_settings.control_database_url:
+            raise RuntimeError("CONTROL_DATABASE_URL is required when control-plane API-key auth is enabled")
+        regional = urlsplit(base_settings.database_url)
+        control = urlsplit(base_settings.control_database_url)
+        if ((regional.hostname or "").lower(), regional.port, regional.path) == (
+            (control.hostname or "").lower(), control.port, control.path
+        ):
+            raise RuntimeError("control and regional databases must be separate")
     if base_settings.tenant_region_routing_enabled:
         if not base_settings.control_database_url:
             raise RuntimeError("CONTROL_DATABASE_URL is required when tenant region routing is enabled")
