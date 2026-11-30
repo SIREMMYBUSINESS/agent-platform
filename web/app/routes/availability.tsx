@@ -95,7 +95,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     if (!businessResult || !Array.isArray(businessResult.items)) throw new Error("The business list response was invalid.");
     const businesses = businessResult.items;
     if (!businesses.length) {
-      return { ...empty, businesses, error: "No businesses are configured for this workspace yet. Complete business onboarding first." };
+      return { ...empty, businesses, error: null as string | null };
     }
     const selectedBusiness = businesses.find((item) => item.id === requestedBusinessId) || businesses[0];
     const businessPath = "/businesses/" + encodeURIComponent(selectedBusiness.id);
