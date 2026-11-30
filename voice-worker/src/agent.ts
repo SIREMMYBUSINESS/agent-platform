@@ -5,6 +5,7 @@ import { parseStreamPath, verifyStreamToken } from "./twilio";
 import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
 import { processVoiceBookingTurn } from "./booking";
+import { TwilioPlaybackAcks } from "./playback";
 import { canAcceptConsentDigit, consentOutcomeForDigit, hasAffirmativeTranscriptionConsent, mayForwardMedia, mayPersistTranscript } from "./consent";
 import {
   closeSocketSafely,
@@ -101,6 +102,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   private disclosureDeliveredAt?: string;
   private activeConnection?: Connection;
   private callCaptureInFlight = false;
+  private readonly playbackAcks = new TwilioPlaybackAcks();
 
   async onStart() {
     this.sql`CREATE TABLE IF NOT EXISTS transcript (
@@ -142,6 +144,11 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         const hangupSchedule = await this.schedule(MAX_CALL_SECONDS, "hangup", {});
         this.setState({ ...this.state, hangupScheduleId: hangupSchedule.id });
         await this.startConsentFlow(conn);
+        break;
+      }
+      case "mark": {
+        const name = msg.mark?.name;
+        if (typeof name === "string") this.playbackAcks.acknowledge(name);
         break;
       }
       case "dtmf": {
@@ -434,6 +441,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       Date.now() - this.speakStartedAt >= BARGE_IN_GUARD_MS
     ) {
       conn.send(JSON.stringify({ event: "clear", streamSid: this.state.streamSid }));
+      this.playbackAcks.cancelAll();
       this.setState({ ...this.state, speaking: false });
     }
 
@@ -516,6 +524,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   private async say(conn: Connection, text: string, language: "en" | "es" = "en"): Promise<boolean> {
     if (this.ending || !this.state.streamSid) return false;
     let sent = false;
+    let pendingPlaybackMark: string | undefined;
     this.speakStartedAt = Date.now();
     this.setState({ ...this.state, speaking: true });
     try {
@@ -541,8 +550,16 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         }
       }
       reader.releaseLock();
-      sent = true;
+      if (!this.state.speaking || this.ending) return false;
+      const playback = this.playbackAcks.register();
+      pendingPlaybackMark = playback.name;
+      conn.send(JSON.stringify({
+        event: "mark", streamSid: this.state.streamSid,
+        mark: { name: playback.name },
+      }));
+      sent = await playback.completion;
     } catch (e) {
+      if (pendingPlaybackMark) this.playbackAcks.cancel(pendingPlaybackMark);
       logStreamFailure("tts", e);
       await this.fallback(conn);
     } finally {
@@ -554,6 +571,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
   private async fallback(conn: Connection) {
     if (this.ending || this.fallbackStarted || !this.state.callSid) return;
     this.fallbackStarted = true;
+    this.playbackAcks.cancelAll();
 
     const accountSid = this.env.TWILIO_ACCOUNT_SID;
     if (accountSid && this.env.TWILIO_AUTH_TOKEN) {
@@ -603,6 +621,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       this.consentPending = false;
     }
     this.ending = true;
+    this.playbackAcks.cancelAll();
     this.finalized = true;
     this.socketGeneration++;
 

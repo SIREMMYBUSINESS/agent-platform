@@ -64,3 +64,8 @@ Appointment availability, proposals and confirmations are handled by the platfor
 Nova-3 runs in multilingual mode with English and Spanish language hints. Each completed utterance carries the detected dominant language, including per-word voting for code-switched speech, into the existing voice-booking endpoint and the language-specific receptionist prompt. Spanish intent, urgency, service and slot selection, staff hand-off, and confirmation responses use the same tenant-scoped scheduler and idempotent call-turn records. Audio replies use the corresponding Aura-2 English or Spanish model.
 
 The call disclosure is spoken in both English and Spanish before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
+
+
+### Outbound playback acknowledgement
+
+The Worker sends a Twilio `mark` after each outbound TTS response and waits for the matching playback acknowledgement before treating the audio as delivered. The bilingual consent gate remains closed until both disclosure messages have reached playback completion. A missing acknowledgement times out closed; barge-in and stream cleanup cancel outstanding playback marks.
