@@ -88,6 +88,9 @@ EXPECTED_TABLES = {
     "magic_link_challenges",
     "auth_login_tickets",
     "workspace_sessions",
+    "control_plane_api_keys",
+    "control_plane_api_key_grants",
+    "control_plane_credential_copy_audits",
 }
 
 
@@ -207,6 +210,9 @@ def test_persistence_timestamps_are_timezone_aware():
         "magic_link_challenges": ("expires_at", "consumed_at", "created_at"),
         "auth_login_tickets": ("expires_at", "consumed_at", "created_at"),
         "workspace_sessions": ("issued_at", "expires_at", "revoked_at"),
+        "control_plane_api_keys": ("issued_at", "expires_at"),
+        "control_plane_api_key_grants": ("expires_at",),
+        "control_plane_credential_copy_audits": ("created_at",),
     }
 
     for table_name, column_names in timestamp_columns.items():
@@ -255,3 +261,14 @@ def test_message_staff_sender_is_nullable_fk_and_outbound_only():
         constraint.name == "ck_messages_sent_by_outbound_only"
         for constraint in table.constraints
     )
+
+
+def test_control_plane_key_models_have_no_regional_tenant_foreign_keys():
+    from app.persistence.models import ControlPlaneApiKey, ControlPlaneApiKeyGrant
+
+    assert not ControlPlaneApiKey.__table__.foreign_key_constraints
+    constraints = ControlPlaneApiKeyGrant.__table__.foreign_key_constraints
+    assert len(constraints) == 1
+    assert {element.target_fullname for constraint in constraints for element in constraint.elements} == {
+        "control_plane_api_keys.tenant_id", "control_plane_api_keys.id",
+    }
