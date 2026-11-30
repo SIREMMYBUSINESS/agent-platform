@@ -93,9 +93,28 @@ export async function createSessionCookie(
   return createEncryptedCookie(SESSION_COOKIE_NAME, credential, secret, ttl);
 }
 
+export async function createWorkspaceSessionCookie(
+  sessionToken: string, secret: string, expiresAt: string,
+): Promise<string> {
+  if (!/^ws_[A-Za-z0-9_-]{43}$/.test(sessionToken)) {
+    throw new Error("Workspace session token format is invalid.");
+  }
+  const expiry = Date.parse(expiresAt);
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+    throw new Error("Workspace session expiry is invalid.");
+  }
+  const ttl = Math.max(1, Math.min(SESSION_TTL_SECONDS, Math.floor((expiry - Date.now()) / 1000)));
+  return createEncryptedCookie(SESSION_COOKIE_NAME, sessionToken, secret, ttl);
+}
+
 export async function readSessionCredential(request: Request, secret: string): Promise<string | null> {
   const value = await readEncryptedCookie(request, SESSION_COOKIE_NAME, secret);
-  return value && /^ap_[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+  return value && /^(?:ap|ws)_[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+}
+
+export async function readWorkspaceSessionToken(request: Request, secret: string): Promise<string | null> {
+  const value = await readSessionCredential(request, secret);
+  return value && /^ws_[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
 }
 
 export async function readSessionApiKey(request: Request, secret: string): Promise<string | null> {

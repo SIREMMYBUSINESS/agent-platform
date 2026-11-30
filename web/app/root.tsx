@@ -11,7 +11,7 @@ export function meta() {
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const isWorkspaceRoute = ["/dashboard", "/leads", "/conversations"].some(
+  const isWorkspaceRoute = ["/dashboard", "/leads", "/conversations", "/availability"].some(
     (path) => location.pathname === path || location.pathname.startsWith(path + "/"),
   );
   return (
@@ -25,6 +25,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <NavLink to="/dashboard" end className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Overview</NavLink>
               <NavLink to="/leads" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Leads</NavLink>
               <NavLink to="/conversations" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Conversations</NavLink>
+              <NavLink to="/availability" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Availability</NavLink>
               <details className="account-menu">
                 <summary>Account</summary>
                 <div className="account-menu-panel">
