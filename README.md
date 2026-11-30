@@ -33,7 +33,7 @@ The health endpoint is `GET http://127.0.0.1:8000/health`.
 
 ## Database schema
 
-**Regional migration head:** `0041_tenant_directory_audit` (41 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Current migration head:** `0041_tenant_directory_audit` (41 revisions). For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
@@ -688,23 +688,3 @@ Agent Platform is proprietary software. Copyright (c) 2026 SIREMMYBUSINESS. All 
 ## Bilingual voice receptionist
 
 Inbound voice supports English and Spanish through the same voice gateway, call capture, and booking workflow. A bilingual 30-day transcription disclosure is delivered before the consent gate opens. Nova-3 language detection carries the dominant language to backend intent and appointment handling, while Worker prompts and Aura-2 speech output follow that language. Booking availability and confirmation still come only from the existing tenant-scoped scheduler.
-
-## Control-plane API-key credential separation (staging, opt-in)
-
-The control DB has its own migration chain. It creates only the tenant home-region directory, append-only assignment audit, API-key hash records, and tenant-scoped grants. It does not create customer tables such as tenants, contacts, messages, appointments, campaigns, or queues.
-
-For a dedicated staging control database, run the independent migration command with `CONTROL_DATABASE_URL` supplied through the secret environment/file mechanism:
-
-```bash
-python -m alembic -c alembic-control.ini upgrade head
-```
-
-To copy one tenant's existing API-key hashes and grants without deleting or altering regional source rows, use a private TTY in staging after the control schema and active tenant assignment exist. Set the explicit staging guard `CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED=true` for this maintenance window, then:
-
-```bash
-python -m app.admin.migrate_api_keys_to_control_plane --tenant-id <tenant-id> --actor-id <operator-id> --change-reference <ticket-id>
-```
-
-The copy is tenant-scoped and idempotent; it copies only hashes, IDs, revocation, expiry and grants. Cross-database transactions are not atomic, so rerun safely after an interruption and inspect conflicts before retrying. It never prints or handles raw API keys and never deletes source rows.
-
-Keep `CONTROL_PLANE_API_KEYS_ENABLED=false` until all existing credentials for the intended tenant set have been copied and validated. To opt-in at staging only, ensure `CONTROL_DATABASE_URL` points to a distinct control database and enable the control-plane API-key flag. This credential-auth switch does not enable regional routing; keep `TENANT_REGION_ROUTING_ENABLED=false` until the separate routing gates are complete. When enabled, `ap_...` credentials are verified against control-plane tables; workspace session credentials continue to use regional identity tables. New dashboard keys are provisioned in the control DB through the same staging TTY key-provisioning command. This is a staging procedure only—not a production rollout, tenant data migration, or residency guarantee.

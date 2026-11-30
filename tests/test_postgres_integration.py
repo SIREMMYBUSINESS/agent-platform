@@ -46,9 +46,6 @@ from app.persistence.models import (
     VoiceTranscriptionConsent,
     TenantDatabaseAssignment,
     TenantDatabaseAssignmentAudit,
-    ControlPlaneApiKey,
-    ControlPlaneApiKeyGrant,
-    ControlPlaneCredentialCopyAudit,
 )
 from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
@@ -99,48 +96,6 @@ def migrated_postgres_schema():
     finally:
         if target_engine is not None:
             target_engine.dispose()
-        admin_connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
-        admin_connection.commit()
-        admin_connection.close()
-        admin_engine.dispose()
-
-
-
-
-@pytest.fixture
-def migrated_control_postgres_schema():
-    database_url = os.environ.get("POSTGRES_TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("POSTGRES_TEST_DATABASE_URL is not configured")
-    parsed = urlsplit(database_url)
-    database_name = parsed.path.rstrip("/").split("/")[-1]
-    if not parsed.scheme.startswith("postgresql") or not database_name.endswith("_test"):
-        pytest.fail("POSTGRES_TEST_DATABASE_URL must target a PostgreSQL database ending in _test")
-
-    schema_name = f"control_auth_{uuid4().hex}"
-    admin_engine = create_engine(database_url, poolclass=NullPool)
-    admin_connection = admin_engine.connect()
-    control_engine = None
-    try:
-        admin_connection.execute(text(f'CREATE SCHEMA "{schema_name}"'))
-        admin_connection.commit()
-        control_engine = create_engine(
-            database_url,
-            connect_args={"options": f"-csearch_path={schema_name},public"},
-            poolclass=NullPool,
-        )
-        config_path = Path(__file__).resolve().parents[1] / "alembic-control.ini"
-        control_config = Config(str(config_path))
-        with control_engine.connect() as connection:
-            control_config.attributes["connection"] = connection
-            command.upgrade(control_config, "head")
-            assert "control_plane_api_keys" in inspect(connection).get_table_names()
-            assert "control_plane_credential_copy_audits" in inspect(connection).get_table_names()
-            assert "tenants" not in inspect(connection).get_table_names()
-        yield control_engine
-    finally:
-        if control_engine is not None:
-            control_engine.dispose()
         admin_connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
         admin_connection.commit()
         admin_connection.close()
@@ -712,56 +667,4 @@ def test_postgres_tenant_directory_assignment_audit_is_append_only(migrated_post
         session.delete(row)
         with pytest.raises(DBAPIError, match="append-only"):
             session.commit()
-        session.rollback()
-
-
-@pytest.mark.postgres
-def test_postgres_control_plane_auth_tables_are_customer_data_independent(migrated_control_postgres_schema):
-    engine = migrated_control_postgres_schema
-    tenant_id = f"control-only-{uuid4()}"
-    principal_id = f"cp-key-{uuid4()}"
-    now = datetime.now(UTC)
-    with Session(engine) as session:
-        session.add(TenantDatabaseAssignment(
-            tenant_id=tenant_id, home_region_id="us-east-1", status="active",
-        ))
-        session.add(ControlPlaneApiKey(
-            id=principal_id, tenant_id=tenant_id, key_hash=uuid4().hex + uuid4().hex,
-            revoked=False, issued_at=now, expires_at=now + timedelta(days=1),
-        ))
-        session.flush()
-        session.add(ControlPlaneApiKeyGrant(
-            principal_id=principal_id, tenant_id=tenant_id, roles=["lead_reader"],
-            enabled=True, expires_at=now + timedelta(days=1),
-        ))
-        session.add(ControlPlaneCredentialCopyAudit(
-            tenant_id=tenant_id, actor_id="postgres-test-operator", operation="api_key_hash_copy",
-            keys_copied=1, grants_copied=1, change_reference="ci-control-auth",
-        ))
-        session.commit()
-    with Session(engine) as session:
-        assert "tenants" not in inspect(engine).get_table_names()
-        assert session.exec(select(ControlPlaneApiKey).where(
-            ControlPlaneApiKey.tenant_id == tenant_id
-        )).one().id == principal_id
-        assert session.exec(select(ControlPlaneApiKeyGrant).where(
-            ControlPlaneApiKeyGrant.tenant_id == tenant_id
-        )).one().roles == ["lead_reader"]
-        audit = session.exec(select(ControlPlaneCredentialCopyAudit).where(
-            ControlPlaneCredentialCopyAudit.tenant_id == tenant_id
-        )).one()
-        with pytest.raises(DBAPIError):
-            session.exec(update(ControlPlaneCredentialCopyAudit).where(
-                ControlPlaneCredentialCopyAudit.id == audit.id
-            ).values(keys_copied=0))
-        session.rollback()
-        with pytest.raises(DBAPIError):
-            session.exec(text("TRUNCATE control_plane_credential_copy_audits"))
-        session.rollback()
-        session.add(ControlPlaneApiKeyGrant(
-            principal_id="nonexistent-key", tenant_id="nonexistent-tenant",
-            roles=["lead_reader"], enabled=True,
-        ))
-        with pytest.raises(IntegrityError):
-            session.flush()
         session.rollback()
