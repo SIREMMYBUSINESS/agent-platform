@@ -442,7 +442,7 @@ def test_voice_booking_returns_spanish_service_proposal_and_confirmation(voice_c
     proposal = client.post("/voice/calls/turn", headers=gateway_headers(), json={
         "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
         "caller_phone": CALLER, "turn_index": 1,
-        "utterance": "Quiero reservar una cita para Consultation el martes por la mañana",
+        "utterance": "Quiero reservar una cita para Consultation el jueves por la mañana",
         "language": "es",
     })
     assert proposal.status_code == 200, proposal.text
@@ -466,7 +466,7 @@ def test_voice_booking_selects_service_from_spanish_spoken_ordinal(voice_client)
     first = client.post("/voice/calls/turn", headers=gateway_headers(), json={
         "tenant_id": "tenant-a", "business_id": "business-a", "call_sid": CALL_SID,
         "caller_phone": CALLER, "turn_index": 1,
-        "utterance": "Quiero reservar una cita el martes por la mañana",
+        "utterance": "Quiero reservar una cita el jueves por la mañana",
         "language": "es",
     })
     assert first.status_code == 200, first.text
