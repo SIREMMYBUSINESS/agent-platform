@@ -19,6 +19,7 @@ from app.routes.optimization import router as optimization_router
 from app.routes.regions import router as region_router
 from app.routes.verticals import router as vertical_router
 from app.routes.workspace_staff_mappings import router as workspace_staff_mapping_router
+from app.routes.staff_availability import router as staff_availability_router
 from app.services.conversation_service import ConversationConflictError
 from app.services.outreach_execution import (
     OutreachConflict, OutreachNotEligible, OutreachNotFound, RateLimitExceeded,
@@ -97,6 +98,7 @@ app.include_router(optimization_router)
 app.include_router(region_router)
 app.include_router(vertical_router)
 app.include_router(workspace_staff_mapping_router)
+app.include_router(staff_availability_router)
 
 
 @app.exception_handler(AuthorizationError)
