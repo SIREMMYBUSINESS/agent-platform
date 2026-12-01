@@ -21,7 +21,7 @@ def get(path: str) -> tuple[int, dict | None, dict[str, str]]:
             status, raw, headers = response.status, response.read(), dict(response.headers.items())
     except HTTPError as exc:
         status, raw, headers = exc.code, exc.read(), dict(exc.headers.items())
-    except URLError:
+    except (URLError, TimeoutError, OSError):
         return 0, None, {}
     try:
         payload = json.loads(raw) if raw else None
