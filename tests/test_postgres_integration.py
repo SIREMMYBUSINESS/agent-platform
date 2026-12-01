@@ -915,6 +915,12 @@ def test_postgres_tenant_scoped_lead_business_resolution_and_isolation(migrated_
                 vertical="general", region="US", timezone="UTC",
             ))
             session.flush()
+            contact_id = f"lead-contact-{label}-{uuid4()}"
+            session.add(Contact(
+                id=contact_id, tenant_id=tenant_id, business_id=business_id,
+                full_name=f"Lead contact {label}",
+            ))
+            session.flush()
             source = LeadSource(
                 tenant_id=tenant_id, business_id=business_id,
                 name=f"source-{label}", source_type="manual",
@@ -923,7 +929,7 @@ def test_postgres_tenant_scoped_lead_business_resolution_and_isolation(migrated_
             session.flush()
             session.add(Lead(
                 id=lead_id, tenant_id=tenant_id, business_id=business_id,
-                contact_id=f"contact-{label}", source_id=source.id,
+                contact_id=contact_id, source_id=source.id,
             ))
         session.commit()
 
