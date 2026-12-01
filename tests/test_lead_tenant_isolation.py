@@ -119,53 +119,13 @@ def test_tenant_b_import_creates_only_tenant_b_lead(two_tenant_store):
         assert len(session.exec(select(Lead).where(Lead.tenant_id == "tenant-b")).all()) == 2
 
 
-def test_misconfigured_business_fails_before_lead_queries_on_list_and_get(two_tenant_store, monkeypatch):
-    from app.persistence.lead_repositories import (
-        SQLLeadEnrichmentRepository, SQLLeadEventRepository, SQLLeadRepository,
-        SQLLeadScoreRepository, SQLLeadSourceRepository, SQLLeadTransitionRepository,
-    )
+def test_foreign_configured_business_resolves_single_tenant_owned_business(two_tenant_store):
+    # Tenant B must not inherit Tenant A's globally configured business ID.
+    service_b = service_for(two_tenant_store, "tenant-b", "business-a")
 
-    def unexpected_read(*args, **kwargs):
-        raise AssertionError("lead query ran before business validation")
-
-    monkeypatch.setattr(SQLLeadRepository, "get", unexpected_read)
-    monkeypatch.setattr(SQLLeadRepository, "list", unexpected_read)
-    monkeypatch.setattr(SQLLeadSourceRepository, "get_or_create", unexpected_read)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "record_imported", unexpected_read)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "transition", unexpected_read)
-    monkeypatch.setattr(SQLLeadEventRepository, "add", unexpected_read)
-    monkeypatch.setattr(SQLLeadEnrichmentRepository, "add", unexpected_read)
-    monkeypatch.setattr(SQLLeadScoreRepository, "add", unexpected_read)
-
-    misconfigured = service_for(two_tenant_store, "tenant-b", "business-a")
-    with pytest.raises(LeadProvisioningError, match="business is not provisioned"):
-        misconfigured.list()
-    with pytest.raises(LeadProvisioningError, match="business is not provisioned"):
-        misconfigured.get(lead_id=uuid4())
-
-
-def test_misconfigured_business_fails_before_import_writes(two_tenant_store, monkeypatch):
-    from app.persistence.lead_repositories import (
-        SQLLeadEnrichmentRepository, SQLLeadEventRepository, SQLLeadRepository,
-        SQLLeadScoreRepository, SQLLeadSourceRepository, SQLLeadTransitionRepository,
-    )
-
-    def unexpected_write(*args, **kwargs):
-        raise AssertionError("lead write ran before business validation")
-
-    monkeypatch.setattr(SQLLeadRepository, "create", unexpected_write)
-    monkeypatch.setattr(SQLLeadSourceRepository, "get_or_create", unexpected_write)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "record_imported", unexpected_write)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "transition", unexpected_write)
-    monkeypatch.setattr(SQLLeadEventRepository, "add", unexpected_write)
-    monkeypatch.setattr(SQLLeadEnrichmentRepository, "add", unexpected_write)
-    monkeypatch.setattr(SQLLeadScoreRepository, "add", unexpected_write)
-    misconfigured = service_for(two_tenant_store, "tenant-b", "business-a")
-    from app.schemas import LeadImportRequest
-
-    request = LeadImportRequest(
-        tenant_id="tenant-b", contact_id="contact-b",
-        source_name="regression", source_type="manual",
-    )
-    with pytest.raises(LeadProvisioningError, match="business is not provisioned"):
-        misconfigured.import_lead(request)
+    assert [item.lead.tenant_id for item in service_b.list()] == ["tenant-b"]
+    assert service_b.get(
+        lead_id=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    ).lead.business_id == "business-b"
+    with pytest.raises(LeadProvisioningError, match="lead not found"):
+        service_b.get(lead_id=TENANT_A_LEAD_ID)
