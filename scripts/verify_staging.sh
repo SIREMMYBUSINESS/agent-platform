@@ -62,8 +62,8 @@ status="$(printf 'header = "Authorization: Bearer %s"\n' "$PLATFORM_API_KEY" \
   | curl -sS --max-time "$TIMEOUT" -K - -o "$body_file" -w '%{http_code}' \
       "$BASE_URL/voice/resolve-number?to=${NUMBER//+/%2B}" || true)"
 if [[ "$status" == "200" ]]; then
-  if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert set(d)=={"tenant_id","business_id"}' "$body_file" 2>/dev/null; then
-    echo "PASS  GET /voice/resolve-number with key -> 200 (body has exactly tenant_id and business_id; values not printed)"
+  if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert set(d)=={"tenant_id","business_id","voice_calls_per_minute"}; assert isinstance(d["tenant_id"],str) and bool(d["tenant_id"]); assert isinstance(d["business_id"],str) and bool(d["business_id"]); assert type(d["voice_calls_per_minute"]) is int and 1 <= d["voice_calls_per_minute"] <= 60' "$body_file" 2>/dev/null; then
+    echo "PASS  GET /voice/resolve-number with key -> 200 (tenant/business IDs and rate limit schema valid; values not printed)"
   else
     echo "FAIL  GET /voice/resolve-number with key -> 200 but body shape is unexpected (values not printed)"
     failures=$((failures + 1))
