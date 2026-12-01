@@ -58,10 +58,30 @@ class LeadImportService:
         self._feedback = FeedbackEventCapture()
         self._optimization_tracker = OptimizationTracker(self._feedback)
 
-    def _scope(self) -> tuple[str, str]:
-        if not self._business_id:
-            raise LeadConfigurationError("LEAD_BUSINESS_ID must be configured for lead APIs")
-        return self._tenant_id, self._business_id
+    def _resolve_business(self, uow: UnitOfWork) -> Business:
+        """Resolve business scope from trusted tenant-owned rows, never request input.
+
+        The legacy configured business remains preferred when it belongs to this
+        tenant. Otherwise, a tenant with exactly one business is unambiguous.
+        Multiple businesses without a valid configured selection fail closed.
+        """
+        if self._business_id:
+            configured = uow.businesses.get(
+                tenant_id=self._tenant_id, business_id=self._business_id
+            )
+            if configured is not None:
+                return configured
+
+        businesses = uow.businesses.list_for_tenant(tenant_id=self._tenant_id)
+        if len(businesses) == 1:
+            return businesses[0]
+        if not businesses:
+            raise LeadProvisioningError(
+                "business is not provisioned for the authenticated tenant"
+            )
+        raise LeadConfigurationError(
+            "a tenant-scoped lead business must be selected when multiple businesses exist"
+        )
 
     @staticmethod
     def _require_business(uow: UnitOfWork, *, tenant_id: str, business_id: str) -> Business:
@@ -88,12 +108,13 @@ class LeadImportService:
         )
 
     def import_lead(self, request: LeadImportRequest) -> LeadDetails:
-        tenant_id, business_id = self._scope()
+        tenant_id = self._tenant_id
         if request.tenant_id != tenant_id:
             raise LeadTenantMismatchError("request tenant does not match trusted tenant")
 
         with self._uow_factory() as uow:
-            business = self._require_business(uow, tenant_id=tenant_id, business_id=business_id)
+            business = self._resolve_business(uow)
+            business_id = business.id
             tenant: Tenant | None = uow.tenants.get(tenant_id=tenant_id)
             if tenant is None:
                 raise LeadProvisioningError("tenant is not provisioned")
@@ -223,9 +244,9 @@ class LeadImportService:
             )
 
     def get(self, *, lead_id: UUID) -> LeadDetails:
-        tenant_id, business_id = self._scope()
+        tenant_id = self._tenant_id
         with self._uow_factory() as uow:
-            self._require_business(uow, tenant_id=tenant_id, business_id=business_id)
+            business_id = self._resolve_business(uow).id
             lead = uow.leads.get(tenant_id=tenant_id, business_id=business_id, lead_id=lead_id)
             if lead is None:
                 raise LeadProvisioningError("lead not found")
@@ -238,9 +259,9 @@ class LeadImportService:
             )
 
     def list(self, *, offset: int = 0, limit: int = 50) -> list[LeadDetails]:
-        tenant_id, business_id = self._scope()
+        tenant_id = self._tenant_id
         with self._uow_factory() as uow:
-            self._require_business(uow, tenant_id=tenant_id, business_id=business_id)
+            business_id = self._resolve_business(uow).id
             leads = uow.leads.list(tenant_id=tenant_id, business_id=business_id, offset=offset, limit=limit)
             return [LeadDetails(
                 lead=self._snapshot(lead),

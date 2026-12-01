@@ -37,6 +37,7 @@ from app.persistence.models import (
     ConversationAssignment,
     EventLog,
     Lead,
+    LeadSource,
     Message,
     QueueTaskRecord,
     RoutingRule,
@@ -888,3 +889,64 @@ def test_postgres_control_api_keys_and_workspace_sessions_use_separate_identity_
     assert "tenant_memberships" in workspace_regional_sql
     assert "api_keys" not in workspace_regional_sql
     assert "api_key_grants" not in workspace_regional_sql
+
+
+@pytest.mark.postgres
+def test_postgres_tenant_scoped_lead_business_resolution_and_isolation(migrated_postgres_schema):
+    """Each tenant resolves its own business even when the legacy global ID points elsewhere."""
+    from app.services.lead_import_service import LeadImportService, LeadProvisioningError
+
+    engine = migrated_postgres_schema
+    tenant_a = f"lead-tenant-a-{uuid4()}"
+    tenant_b = f"lead-tenant-b-{uuid4()}"
+    business_a = f"lead-business-a-{uuid4()}"
+    business_b = f"lead-business-b-{uuid4()}"
+    lead_a_id, lead_b_id = uuid4(), uuid4()
+
+    with Session(engine) as session:
+        for tenant_id, business_id, label, lead_id in (
+            (tenant_a, business_a, "A", lead_a_id),
+            (tenant_b, business_b, "B", lead_b_id),
+        ):
+            session.add(Tenant(id=tenant_id, name=f"Lead isolation {label}"))
+            session.flush()
+            session.add(Business(
+                id=business_id, tenant_id=tenant_id, name=f"Lead business {label}",
+                vertical="general", region="US", timezone="UTC",
+            ))
+            session.flush()
+            source = LeadSource(
+                tenant_id=tenant_id, business_id=business_id,
+                name=f"source-{label}", source_type="manual",
+            )
+            session.add(source)
+            session.flush()
+            session.add(Lead(
+                id=lead_id, tenant_id=tenant_id, business_id=business_id,
+                contact_id=f"contact-{label}", source_id=source.id,
+            ))
+        session.commit()
+
+    def service(tenant_id):
+        # Deliberately give both tenants Tenant A's legacy configured business.
+        return LeadImportService(
+            trusted_tenant_id=tenant_id,
+            trusted_business_id=business_a,
+            uow_factory=lambda: UnitOfWork(lambda: Session(engine)),
+        )
+
+    service_a, service_b = service(tenant_a), service(tenant_b)
+    assert [item.lead.id for item in service_a.list()] == [lead_a_id]
+    assert [item.lead.id for item in service_b.list()] == [lead_b_id]
+    assert service_a.get(lead_id=lead_a_id).lead.business_id == business_a
+    assert service_b.get(lead_id=lead_b_id).lead.business_id == business_b
+
+    with pytest.raises(LeadProvisioningError, match="lead not found"):
+        service_a.get(lead_id=lead_b_id)
+    with pytest.raises(LeadProvisioningError, match="lead not found"):
+        service_b.get(lead_id=lead_a_id)
+
+    with Session(engine) as session:
+        assert session.exec(select(Lead).where(
+            Lead.tenant_id.in_([tenant_a, tenant_b])
+        )).count() == 2
