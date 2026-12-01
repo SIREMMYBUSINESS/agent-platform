@@ -20,7 +20,7 @@ check() {
   # check <label> <expected-status> <curl-args...>
   local label="$1" expected="$2"; shift 2
   local status
-  status="$(curl -sS --max-time "$TIMEOUT" -o "$body_file" -w '%{http_code}' "$@" || echo "000")"
+  status="$(curl -sS --max-time "$TIMEOUT" -o "$body_file" -w '%{http_code}' "$@" || true)"
   if [[ "$status" == "$expected" ]]; then
     echo "PASS  $label -> $status"
   else
@@ -40,7 +40,7 @@ check "GET /voice/resolve-number without key" 401 \
 #    appears in the process list or in this script's output.
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$PLATFORM_API_KEY" \
   | curl -sS --max-time "$TIMEOUT" -K - -o "$body_file" -w '%{http_code}' \
-      "$BASE_URL/voice/resolve-number?to=${NUMBER//+/%2B}" || echo "000")"
+      "$BASE_URL/voice/resolve-number?to=${NUMBER//+/%2B}" || true)"
 if [[ "$status" == "200" ]]; then
   if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert set(d)=={"tenant_id","business_id"}' "$body_file" 2>/dev/null; then
     echo "PASS  GET /voice/resolve-number with key -> 200 (body has exactly tenant_id and business_id; values not printed)"
