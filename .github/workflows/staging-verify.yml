@@ -65,8 +65,12 @@ jobs:
     env:
       PLATFORM_API_KEY: ${{ secrets.PLATFORM_API_KEY }}
       VOICE_GATEWAY_KEY_SHA256: ${{ secrets.VOICE_GATEWAY_KEY_SHA256 }}
+      TENANT_A_API_KEY: ${{ secrets.TENANT_A_API_KEY }}
+      TENANT_B_API_KEY: ${{ secrets.TENANT_B_API_KEY }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
       - name: Verify staging readiness and credential alignment
         run: bash scripts/verify_staging.sh
+      - name: Verify authenticated tenant isolation (read-only)
+        run: python3 scripts/verify_tenant_isolation_staging.py
