@@ -136,28 +136,21 @@ def test_tenant_b_get_of_tenant_a_lead_id_returns_404_without_reading_tenant_a(s
     assert scopes == [("tenant-b", "business-b", TENANT_A_LEAD_ID)]
 
 
-def test_wrong_configured_business_returns_404_before_lead_queries_or_writes(scoped_api, monkeypatch):
+def test_foreign_configured_business_resolves_tenant_b_for_list_get_and_import(scoped_api):
     _, client_for = scoped_api
-    calls = []
-
-    def forbidden(*args, **kwargs):
-        calls.append((args, kwargs))
-        raise AssertionError("lead repository accessed before business validation")
-
-    monkeypatch.setattr(SQLLeadRepository, "get", forbidden)
-    monkeypatch.setattr(SQLLeadRepository, "list", forbidden)
-    monkeypatch.setattr(SQLLeadRepository, "create", forbidden)
-    monkeypatch.setattr(SQLLeadSourceRepository, "get_or_create", forbidden)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "record_imported", forbidden)
-    monkeypatch.setattr(SQLLeadTransitionRepository, "transition", forbidden)
-    monkeypatch.setattr(SQLLeadEventRepository, "add", forbidden)
-    monkeypatch.setattr(SQLLeadEnrichmentRepository, "add", forbidden)
-    monkeypatch.setattr(SQLLeadScoreRepository, "add", forbidden)
 
     with client_for("tenant-b", "business-a") as client:
         listed = client.get("/leads")
-        fetched = client.get(f"/leads/{TENANT_A_LEAD_ID}")
+        fetched = client.get(f"/leads/{TENANT_B_LEAD_ID}")
+        cross_tenant = client.get(f"/leads/{TENANT_A_LEAD_ID}")
         imported = client.post("/leads/import", json=import_payload())
 
-    assert [listed.status_code, fetched.status_code, imported.status_code] == [404, 404, 404]
-    assert calls == []
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["items"]] == [str(TENANT_B_LEAD_ID)]
+    assert fetched.status_code == 200
+    assert fetched.json()["tenant_id"] == "tenant-b"
+    assert fetched.json()["business_id"] == "business-b"
+    assert cross_tenant.status_code == 404
+    assert imported.status_code == 201
+    assert imported.json()["tenant_id"] == "tenant-b"
+    assert imported.json()["business_id"] == "business-b"
