@@ -947,6 +947,6 @@ def test_postgres_tenant_scoped_lead_business_resolution_and_isolation(migrated_
         service_b.get(lead_id=lead_a_id)
 
     with Session(engine) as session:
-        assert session.exec(select(Lead).where(
+        assert len(session.exec(select(Lead).where(
             Lead.tenant_id.in_([tenant_a, tenant_b])
         )).all()) == 2
