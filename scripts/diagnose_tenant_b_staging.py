@@ -50,9 +50,14 @@ def main() -> int:
         print("CHECK: roles payload valid -> " + ("PASS" if roles_valid else "FAIL"))
         print("CHECK: lead_reader role present -> " + ("PASS" if has_lead_reader else "FAIL"))
         if not tenant_match:
-            print("DIAG: credential authenticates, but tenant mapping is unexpected (API key mapping/grant configuration)")
+            print("DIAG: credential authenticates, but maps to an unexpected tenant (key/grant mapping issue)")
+            return 1
+        if not roles_valid:
+            print("DIAG: roles claim is missing or malformed (grant metadata issue)")
+            return 1
         if not has_lead_reader:
-            print("DIAG: authenticated principal lacks lead_reader (role/grant configuration)")
+            print("DIAG: authenticated principal lacks lead_reader (role/grant issue)")
+            return 1
     elif status == 401:
         print("DIAG: authentication failed (/auth/me -> 401); key invalid, revoked, or not recognized")
         return 1
