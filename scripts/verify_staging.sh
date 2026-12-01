@@ -54,7 +54,7 @@ request_status() {
 ready_elapsed=0
 ready_status="000"
 while (( ready_elapsed <= READY_TIMEOUT )); do
-  ready_status="$(curl -sS --max-time "$REQUEST_TIMEOUT" -o "$body_file" -w '%{http_code}' "$BASE_URL/ready" || true)"
+  ready_status="$(curl -sS --max-time 5 -o "$body_file" -w '%{http_code}' "$BASE_URL/ready" || true)"
   if [[ "$ready_status" == "200" ]]; then
     echo "PASS: GET /ready -> 200 (service ready)"
     break
