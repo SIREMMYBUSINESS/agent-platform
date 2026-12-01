@@ -8,7 +8,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE_URL = os.environ.get("STAGING_BASE_URL", "https://agent-platform-staging.onrender.com").rstrip("/")
+BASE_URL = (os.environ.get("STAGING_BASE_URL") or "https://agent-platform-staging.onrender.com").rstrip("/")
 EXPECTED_TENANT = "tenant-isolation-qa-b-20261128"
 TOKEN = os.environ.get("TENANT_B_API_KEY", "")
 TIMEOUT = 15
