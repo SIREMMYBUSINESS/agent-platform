@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt pytest httpx
-      # tests/test_redis_tls.py needs celery, which is not a runtime dependency; excluded as before.
+        run: python -m pip install -e ".[test]"
+      # Install declared test extras for test clients. Redis health-probe tests mock the client; no local Redis setup is needed.
       - name: Run platform suite
         run: python -m pytest -q -p no:cacheprovider --ignore=tests/test_redis_tls.py
 
