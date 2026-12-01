@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Read-only staging verification. Never prints the platform key, never enables command tracing.
-# Requires PLATFORM_API_KEY in the environment. Optional: STAGING_BASE_URL, VERIFY_NUMBER.
+# Read-only staging verification. Never prints platform key or hash, never enables command tracing.
+# Requires PLATFORM_API_KEY and VOICE_GATEWAY_KEY_SHA256 in the staging environment.
+# Optional: STAGING_BASE_URL, VERIFY_NUMBER.
 set -euo pipefail
 
 BASE_URL="${STAGING_BASE_URL:-https://agent-platform-staging.onrender.com}"
@@ -11,6 +12,25 @@ if [[ -z "${PLATFORM_API_KEY:-}" ]]; then
   echo "FAIL: PLATFORM_API_KEY is not set in the environment" >&2
   exit 2
 fi
+if [[ -z "${VOICE_GATEWAY_KEY_SHA256:-}" ]]; then
+  echo "FAIL: VOICE_GATEWAY_KEY_SHA256 is not set in the staging environment" >&2
+  exit 2
+fi
+if [[ ! "${VOICE_GATEWAY_KEY_SHA256}" =~ ^[[:xdigit:]]{64}$ ]]; then
+  echo "FAIL: VOICE_GATEWAY_KEY_SHA256 must be a 64-character SHA-256 hex digest (value not printed)" >&2
+  exit 2
+fi
+
+# Hash the supplied raw key in-memory and compare it to the separately configured digest.
+# Do not print either value. This confirms the GitHub staging secrets are aligned;
+# the authenticated endpoint check below independently confirms Render accepts the key.
+computed_hash="$(printf '%s' "$PLATFORM_API_KEY" | sha256sum | awk '{print $1}')"
+if [[ "${computed_hash,,}" != "${VOICE_GATEWAY_KEY_SHA256,,}" ]]; then
+  echo "FAIL: staging raw gateway key does not match configured SHA-256 digest (values withheld)"
+  exit 1
+fi
+unset computed_hash
+echo "PASS: staging gateway key and SHA-256 digest align (values withheld)"
 
 failures=0
 body_file="$(mktemp)"
@@ -36,7 +56,7 @@ check "GET /ready" 200 "$BASE_URL/ready"
 check "GET /voice/resolve-number without key" 401 \
   "$BASE_URL/voice/resolve-number?to=${NUMBER//+/%2B}"
 
-# 3. Authenticated lookup. The key goes through a curl config read from stdin, so it never
+# 3. Authenticated lookup. The key goes through curl config read from stdin, so it never
 #    appears in the process list or in this script's output.
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$PLATFORM_API_KEY" \
   | curl -sS --max-time "$TIMEOUT" -K - -o "$body_file" -w '%{http_code}' \
