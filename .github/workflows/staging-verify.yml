@@ -1,0 +1,71 @@
+name: staging verification
+
+# Manual only. Nothing here deploys, migrates, or changes Cloudflare or Twilio.
+# The staging job needs approval from the `staging` environment before it can read PLATFORM_API_KEY.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform-tests:
+    name: Platform tests (with Redis)
+    runs-on: ubuntu-24.04
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest httpx
+      # tests/test_redis_tls.py needs celery, which is not a runtime dependency; excluded as before.
+      - name: Run platform suite
+        run: python -m pytest -q -p no:cacheprovider --ignore=tests/test_redis_tls.py
+
+  worker-tests:
+    name: Worker tests and dry-run
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: voice-worker
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+      - name: Dry-run bundle and bindings
+        run: npx wrangler deploy --dry-run --outdir dist
+
+  staging-checks:
+    name: Authenticated staging checks (read-only)
+    needs: [platform-tests, worker-tests]
+    runs-on: ubuntu-24.04
+    environment: staging
+    env:
+      PLATFORM_API_KEY: ${{ secrets.PLATFORM_API_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Verify staging readiness and authenticated lookup
+        run: bash scripts/verify_staging.sh
