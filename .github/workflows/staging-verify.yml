@@ -1,7 +1,7 @@
 name: staging verification
 
 # Manual only. Nothing here deploys, migrates, or changes Cloudflare or Twilio.
-# The staging job needs approval from the `staging` environment before it can read PLATFORM_API_KEY.
+# The staging job needs approval from the `staging` environment before it can read its secrets.
 on:
   workflow_dispatch:
 
@@ -64,8 +64,9 @@ jobs:
     environment: staging
     env:
       PLATFORM_API_KEY: ${{ secrets.PLATFORM_API_KEY }}
+      VOICE_GATEWAY_KEY_SHA256: ${{ secrets.VOICE_GATEWAY_KEY_SHA256 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
-      - name: Verify staging readiness and authenticated lookup
+      - name: Verify staging readiness and credential alignment
         run: bash scripts/verify_staging.sh
