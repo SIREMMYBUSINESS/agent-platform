@@ -146,7 +146,7 @@ class ContactTimelineService:
     def _business_scope(self, uow, tenant_id: str) -> str:
         try:
             return resolve_tenant_business(
-                uow, tenant_id=tenant_id, legacy_business_id=self._business_id,
+                uow, tenant_id=tenant_id, operation="contact_timeline", legacy_business_id=self._business_id,
             ).id
         except BusinessScopeNotFoundError as exc:
             raise ContactTimelineNotFoundError(str(exc)) from exc
