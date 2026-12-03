@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     optimization_dry_run: bool = False
     public_app_url: str = "http://localhost:3000"
 
+    # Required server-side HMAC key for workspace-session digests; no default.
+    workspace_session_digest_key: str = Field(min_length=64, max_length=128, repr=False)
     # Platform-owned magic-link delivery; never use tenant outreach credentials.
     auth_email_api_key: str | None = Field(default=None, repr=False)
     auth_email_from_email: str | None = None
@@ -65,6 +67,14 @@ class Settings(BaseSettings):
     auth_session_ttl_seconds: int = Field(default=43200, ge=3600, le=604800)
     # Deprecated local compatibility setting. The production worker no longer uses Redis.
     redis_url: str = "redis://localhost:6379/0"
+
+    @field_validator("workspace_session_digest_key")
+    @classmethod
+    def validate_workspace_session_digest_key(cls, value: str) -> str:
+        value = value.strip()
+        if re.fullmatch(r"(?:[0-9a-fA-F]{2}){32,64}", value) is None:
+            raise ValueError("must be hexadecimal encoding of at least 32 random bytes")
+        return value.lower()
 
     @field_validator("app_name", "environment", "default_region", "inbound_tenant_id")
     @classmethod
