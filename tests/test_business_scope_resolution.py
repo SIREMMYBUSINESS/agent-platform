@@ -201,13 +201,15 @@ def test_campaign_endpoint_uses_tenant_default_and_rejects_ambiguous_scope(busin
     ambiguous_tenant, default_tenant = f"tenant-{uuid4()}", f"tenant-{uuid4()}"
     ambiguous_businesses = (f"business-{uuid4()}", f"business-{uuid4()}")
     default_business = f"business-{uuid4()}"
+    other_default_tenant_business = f"business-{uuid4()}"
     _add_tenant(engine, tenant_id=ambiguous_tenant, business_ids=ambiguous_businesses)
     _add_tenant(engine, tenant_id=default_tenant,
-                business_ids=(default_business,), default=default_business)
+                business_ids=(default_business, other_default_tenant_business),
+                default=default_business)
 
     tenant_holder = {"id": ambiguous_tenant}
     app.dependency_overrides[get_authenticated_principal] = lambda: _principal(
-        tenant_holder["id"], "campaign_reader", "campaign_writer",
+        tenant_holder["id"], "campaign_reader", "campaign_writer", "workflow_executor",
     )
     app.dependency_overrides[get_campaign_service] = lambda: CampaignService(
         trusted_tenant_id=tenant_holder["id"], trusted_business_id=None,
@@ -235,5 +237,13 @@ def test_campaign_endpoint_uses_tenant_default_and_rejects_ambiguous_scope(busin
             loaded = client.get(f"/campaigns/{created.json()['id']}")
             assert loaded.status_code == 200
             assert loaded.json()["business_id"] == default_business
+
+            # The funnel endpoint has a business_id path segment, but it may
+            # not override the authenticated tenant's configured default.
+            assert client.get(f"/businesses/{other_default_tenant_business}/funnel").status_code == 404
+            funnel = client.get(f"/businesses/{default_business}/funnel")
+            assert funnel.status_code == 200
+            assert funnel.json()["business_id"] == default_business
+            assert client.get(f"/businesses/{ambiguous_businesses[0]}/funnel").status_code == 503
     finally:
         app.dependency_overrides.clear()
