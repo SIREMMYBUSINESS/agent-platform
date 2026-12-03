@@ -1,0 +1,92 @@
+name: Staging Tenant B control-plane provisioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: "Type exactly: PROVISION tenant-isolation-qa-b-20261128"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-tenant-b-control-plane-provisioning
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    name: Assign Tenant B and copy its credentials (staging only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+    env:
+      ENVIRONMENT: staging
+      GITHUB_ENVIRONMENT: staging
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      CONTROL_DATABASE_URL: ${{ secrets.STAGING_CONTROL_DATABASE_URL }}
+      TENANT_DIRECTORY_PROVISIONING_ENABLED: "true"
+      CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED: "true"
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate approval and staging database pair
+        shell: bash
+        env:
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          set -euo pipefail
+          if [[ "${APPROVAL}" != "PROVISION tenant-isolation-qa-b-20261128" ]]; then
+            echo "::error::The exact operation approval phrase is required."
+            exit 1
+          fi
+          if [[ -z "${DATABASE_URL}" || -z "${CONTROL_DATABASE_URL}" ]]; then
+            echo "::error::Configure STAGING_DATABASE_URL and STAGING_CONTROL_DATABASE_URL as secrets in the protected staging environment."
+            exit 1
+          fi
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          regional = urlsplit(os.environ["DATABASE_URL"])
+          control = urlsplit(os.environ["CONTROL_DATABASE_URL"])
+          regional_host = (regional.hostname or "").lower()
+          control_host = (control.hostname or "").lower()
+          if not regional_host.endswith(".neon.tech") or not control_host.endswith(".neon.tech"):
+              raise SystemExit("Both database endpoints must be Neon.")
+          if regional_host != control_host:
+              raise SystemExit("Database endpoints must belong to the same staging Neon project.")
+          if regional.path.strip("/") != "neondb":
+              raise SystemExit("Regional database name is not the approved staging database.")
+          if control.path.strip("/") != "agent_platform_control_staging":
+              raise SystemExit("Control database name is not the approved staging database.")
+          print("Staging database identity checks passed; credentials were not printed.")
+          PY
+
+      - name: Install repository-pinned application dependencies
+        run: python -m pip install --disable-pip-version-check .
+
+      - name: Create ephemeral configuration-only HMAC key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c "import secrets; print('WORKSPACE_SESSION_DIGEST_KEY=' + secrets.token_hex(32))" >> "$GITHUB_ENV"
+
+      - name: Apply control-plane migrations to staging only
+        run: |
+          python -m alembic -c alembic-control.ini upgrade head
+          python -m alembic -c alembic-control.ini current
+
+      - name: Provision the fixed Tenant B assignment and copy credentials
+        env:
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          python -m scripts.staging_tenant_control_provision --approval "$APPROVAL"
