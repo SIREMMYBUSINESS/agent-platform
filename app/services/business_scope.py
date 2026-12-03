@@ -20,6 +20,7 @@ def resolve_tenant_business(
     uow: Any,
     *,
     tenant_id: str,
+    operation: str,
     legacy_business_id: str | None = None,
 ):
     """Resolve a tenant's default business without accepting request-supplied scope.
@@ -61,9 +62,8 @@ def resolve_tenant_business(
     business = businesses[0]
     if legacy_business_id and legacy_business_id.strip() == business.id:
         logger.warning(
-            "tenant_business_scope_legacy_fallback_used tenant_id=%s business_id=%s",
-            tenant_id,
-            business.id,
+            "tenant_business_scope_legacy_fallback_used operation=%s",
+            operation,
         )
     return business
 
