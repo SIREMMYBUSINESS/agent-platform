@@ -24,6 +24,7 @@ from app.services.appointment_workflow_service import (
 from app.services.escalation_workflow_service import EscalationWorkflowService
 from app.services.campaign_analytics_service import CampaignAnalyticsService
 from app.schemas import BusinessFunnelResponse
+from app.services.campaign_service import CampaignConfigurationError
 from app.services.reply_service import CampaignReplyNotFoundError
 
 router = APIRouter(tags=["workflows"])
@@ -47,6 +48,8 @@ def business_funnel(
     )
     try:
         return service.business_funnel(business_id=business_id, roles=principal.roles)
+    except CampaignConfigurationError as exc:
+        raise HTTPException(503, "Business selection is not configured") from exc
     except CampaignReplyNotFoundError as exc:
         raise HTTPException(404, "Business not found") from exc
 
