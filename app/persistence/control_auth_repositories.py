@@ -28,10 +28,11 @@ class SQLControlPlaneApiKeyRepository:
         )
 
     def create(self, *, principal_id: str, tenant_id: str, key_hash: str,
-                issued_at: datetime, expires_at: datetime) -> ControlPlaneApiKey:
+                issued_at: datetime, expires_at: datetime,
+                revoked: bool = False) -> ControlPlaneApiKey:
         row = ControlPlaneApiKey(
             id=principal_id, tenant_id=tenant_id, key_hash=key_hash,
-            revoked=False, issued_at=issued_at, expires_at=expires_at,
+            revoked=revoked, issued_at=issued_at, expires_at=expires_at,
         )
         self._session.add(row)
         self._session.flush()
