@@ -40,8 +40,10 @@ def probe(account_sid: str, auth_token: str) -> tuple[str, str]:
             return "failed", "http_error"
     except HTTPError:
         return "failed", "http_error"
-    except (TimeoutError, URLError):
+    except TimeoutError:
         return "failed", "timeout"
+    except URLError:
+        return "failed", "network_error"
     except Exception:
         return "failed", "request_error"
 
