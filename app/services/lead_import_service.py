@@ -65,7 +65,7 @@ class LeadImportService:
         """Resolve only the authenticated tenant's explicit or unambiguous business."""
         try:
             return resolve_tenant_business(
-                uow, tenant_id=self._tenant_id, legacy_business_id=self._business_id,
+                uow, tenant_id=self._tenant_id, operation="lead", legacy_business_id=self._business_id,
             )
         except BusinessScopeNotFoundError as exc:
             raise LeadProvisioningError(str(exc)) from exc
