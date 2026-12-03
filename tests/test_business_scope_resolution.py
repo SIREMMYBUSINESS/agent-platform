@@ -247,6 +247,8 @@ def test_campaign_endpoint_uses_tenant_default_and_rejects_ambiguous_scope(
             funnel = client.get(f"/businesses/{default_business}/funnel")
             assert funnel.status_code == 200
             assert funnel.json()["business_id"] == default_business
+
+            tenant_holder["id"] = ambiguous_tenant
             assert client.get(f"/businesses/{ambiguous_businesses[0]}/funnel").status_code == 503
     finally:
         app.dependency_overrides.clear()
