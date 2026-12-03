@@ -196,8 +196,11 @@ def test_contact_timeline_endpoint_uses_default_and_fails_closed(business_scope_
         app.dependency_overrides.clear()
 
 
-def test_campaign_endpoint_uses_tenant_default_and_rejects_ambiguous_scope(business_scope_db):
+def test_campaign_endpoint_uses_tenant_default_and_rejects_ambiguous_scope(
+    business_scope_db, monkeypatch,
+):
     engine = business_scope_db
+    monkeypatch.setattr("app.routes.workflows.session_factory", lambda: Session(engine))
     ambiguous_tenant, default_tenant = f"tenant-{uuid4()}", f"tenant-{uuid4()}"
     ambiguous_businesses = (f"business-{uuid4()}", f"business-{uuid4()}")
     default_business = f"business-{uuid4()}"
