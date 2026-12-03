@@ -20,6 +20,7 @@ from app.config import settings
 from app.integrations.provider_support import DirectoryTenantConfigResolver, ProviderConfigurationError
 from app.integrations.sms.twilio_webhooks import validate_twilio_signature
 from app.persistence.session import session_factory
+from app.persistence.repositories import DuplicateEntityError
 from app.persistence.unit_of_work import UnitOfWork
 from app.services.policy_service import PolicyService
 from app.services.opt_out_service import OptOutService
@@ -130,37 +131,67 @@ async def inbound_sms(request: Request):
     if not sender or not recipient or not external_id or len(body) > 20_000:
         raise HTTPException(400, "Provider callback is missing required fields")
     if recipient not in {config.get("from_sms", ""), config.get("messaging_service_number", "")}:
+        with UnitOfWork(session_factory) as uow:
+            event, created = uow.provider_webhooks.record(
+                tenant_id=tenant_id, business_id=business_id, provider="twilio",
+                event_key=external_id, event_type="sms.destination_mismatch",
+                payload={"MessageSid": external_id, "body_length": len(body)},
+                status="ignored", result={"reason_code": "destination_not_configured"},
+            )
+            event_id = str(event.id)
+        logger.warning("Twilio inbound SMS destination mismatch", extra={
+            "component": "provider_webhook", "operation": "sms_inbound_destination",
+            "outcome": "rejected", "reason": "destination_not_configured",
+            "event_id": event_id, "duplicate": not created,
+        })
         raise HTTPException(403, "Provider destination is not configured for this business")
     with UnitOfWork(session_factory) as uow:
         contact = uow.contacts.get_by_destination(
             tenant_id=tenant_id, business_id=business_id, channel="sms", address=sender,
         )
         if contact is None:
-            raise HTTPException(404, "Inbound contact is not provisioned")
+            event, created = uow.provider_webhooks.record(
+                tenant_id=tenant_id, business_id=business_id, provider="twilio",
+                event_key=external_id, event_type="sms.unmatched_sender",
+                payload={"MessageSid": external_id, "From": sender, "body_length": len(body)},
+                status="ignored", result={"reason_code": "contact_not_provisioned"},
+            )
+            logger.info("Twilio inbound SMS sender requires operator review", extra={
+                "component": "provider_webhook", "operation": "sms_inbound_unmatched_sender",
+                "outcome": "recorded", "reason": "contact_not_provisioned",
+                "event_id": str(event.id), "duplicate": not created,
+            })
+            return {"accepted": True, "duplicate": not created, "event_id": str(event.id),
+                    "status": "unmatched_sender"}
         contact_id = contact.id
         contact_name = contact.full_name
     if ReplyParserService().classify(body) == ReplyClassification.OPT_OUT:
-        with UnitOfWork(session_factory) as uow:
-            existing = uow.provider_webhooks.get_by_key(
-                tenant_id=tenant_id, business_id=business_id,
-                provider="twilio", event_key=external_id,
-            )
-            if existing is not None:
-                event_id, created = existing.id, False
-            else:
-                canceled_enrollments = OptOutService().apply_contact(
-                    uow, tenant_id=tenant_id, business_id=business_id,
-                    contact_id=contact_id, channel="sms", source="twilio_inbound_opt_out",
-                )
+        try:
+            with UnitOfWork(session_factory) as uow:
+                # Claim the provider MessageSid before any consent mutation. The
+                # unique database key elects one winner across concurrent retries.
                 event, created = uow.provider_webhooks.record(
                     tenant_id=tenant_id, business_id=business_id, provider="twilio",
                     event_key=external_id, event_type="sms.opt_out",
-                    payload={"MessageSid": external_id, "From": sender, "To": recipient,
-                             "Body": body}, status="processed",
-                    result={"consent_status": "revoked",
-                            "canceled_enrollments": canceled_enrollments},
+                    payload={"MessageSid": external_id, "From": sender},
+                    status="received", result={},
                 )
                 event_id = event.id
+                if created:
+                    canceled_enrollments = OptOutService().apply_contact(
+                        uow, tenant_id=tenant_id, business_id=business_id,
+                        contact_id=contact_id, channel="sms", source="twilio_inbound_opt_out",
+                    )
+                    event = uow.provider_webhooks.complete(
+                        tenant_id=tenant_id, event_id=event.id, status="processed",
+                        result={"consent_status": "revoked",
+                                "canceled_enrollments": canceled_enrollments},
+                    )
+                    event_id = event.id
+        except DuplicateEntityError:
+            # The competing transaction owns the claim and will commit consent
+            # revocation with it. A retry lets Twilio re-read the durable event.
+            raise HTTPException(503, "STOP event is already being processed; retry") from None
         return {"accepted": True, "duplicate": not created, "event_id": str(event_id),
                 "consent_status": "revoked"}
     principal = AuthenticatedPrincipal(
