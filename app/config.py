@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     public_app_url: str = "http://localhost:3000"
 
     # Required server-side HMAC key for workspace-session digests; no default.
-    workspace_session_digest_key: str = Field(min_length=64, max_length=128, repr=False)
+    workspace_session_digest_key: str = Field(repr=False)
     # Platform-owned magic-link delivery; never use tenant outreach credentials.
     auth_email_api_key: str | None = Field(default=None, repr=False)
     auth_email_from_email: str | None = None
