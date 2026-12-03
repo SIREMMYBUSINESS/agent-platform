@@ -1,3 +1,5 @@
+import io
+import sys
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -17,7 +19,7 @@ from app.persistence.models import (
     ControlPlaneCredentialCopyAudit, Tenant, TenantDatabaseAssignment,
 )
 from app.persistence.control_auth_uow import ControlPlaneAuthUnitOfWork
-from app.admin.migrate_api_keys_to_control_plane import copy_tenant_api_keys
+from app.admin.migrate_api_keys_to_control_plane import CopySummary, copy_tenant_api_keys, main
 
 
 def _engine():
@@ -165,8 +167,8 @@ def test_control_plane_credential_copy_is_idempotent_and_non_destructive():
                                  control_uow_factory=control_factory)
     second = copy_tenant_api_keys(tenant_id="copy-tenant", actor_id="operator-test", regional_session_factory=lambda: Session(regional_engine),
                                   control_uow_factory=control_factory)
-    assert first == {"keys_copied": 1, "grants_copied": 1, "keys_total": 1, "grants_total": 1}
-    assert second == {"keys_copied": 0, "grants_copied": 0, "keys_total": 1, "grants_total": 1}
+    assert first == CopySummary(keys_copied=1, grants_copied=1, keys_total=1, grants_total=1)
+    assert second == CopySummary(keys_copied=0, grants_copied=0, keys_total=1, grants_total=1)
     with Session(control_engine) as control:
         audits = control.exec(select(ControlPlaneCredentialCopyAudit).order_by(ControlPlaneCredentialCopyAudit.created_at)).all()
         assert len(audits) == 2
@@ -256,3 +258,76 @@ def test_control_plane_copy_conflict_rolls_back_new_rows_and_audit():
         assert control.exec(select(ControlPlaneCredentialCopyAudit)).all() == []
     regional_engine.dispose()
     control_engine.dispose()
+
+def test_control_plane_credential_copy_cli_prints_only_non_sensitive_counts(monkeypatch):
+    regional_engine, control_engine = _engine(), _engine()
+    raw = generate_api_key()
+    key_hash = hash_api_key(raw)
+    tenant_id = "cli-copy-tenant"
+    now = datetime.now(UTC)
+    with Session(regional_engine) as source:
+        source.add(Tenant(id=tenant_id, name="CLI copy tenant"))
+        source.flush()
+        source.add(ApiKey(
+            id="cli-copy-key", tenant_id=tenant_id, key_hash=key_hash,
+            revoked=False, issued_at=now, expires_at=now + timedelta(days=2),
+        ))
+        source.flush()
+        source.add(ApiKeyGrant(
+            principal_id="cli-copy-key", tenant_id=tenant_id, roles=["lead_reader"],
+            enabled=True, expires_at=now + timedelta(days=2),
+        ))
+        source.commit()
+    with Session(control_engine) as control:
+        control.add(TenantDatabaseAssignment(
+            tenant_id=tenant_id, home_region_id="us-east-1", status="active",
+        ))
+        control.commit()
+
+    from app.config import settings
+    monkeypatch.setattr(settings, "environment", "staging")
+    monkeypatch.setattr(
+        settings, "database_url",
+        "postgresql://regional-user:REGIONAL_PASSWORD_SENTINEL@regional-db.neon.tech/regional",
+    )
+    monkeypatch.setattr(
+        settings, "control_database_url",
+        "postgresql://control-user:CONTROL_PASSWORD_SENTINEL@control-db.neon.tech/control",
+    )
+    monkeypatch.setenv("CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED", "true")
+    monkeypatch.setattr(
+        "app.persistence.session.session_factory", lambda: Session(regional_engine),
+    )
+    monkeypatch.setattr(
+        "app.persistence.session.control_session_factory", lambda: Session(control_engine),
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt: "yes")
+
+    class _TTYStream(io.StringIO):
+        def isatty(self):
+            return True
+
+    stdout = _TTYStream()
+    monkeypatch.setattr(sys, "stdin", _TTYStream())
+    monkeypatch.setattr(sys, "stdout", stdout)
+    try:
+        assert main([
+            "--tenant-id", tenant_id,
+            "--actor-id", "operator-cli-test",
+        ]) == 0
+        output = stdout.getvalue()
+    finally:
+        regional_engine.dispose()
+        control_engine.dispose()
+
+    assert output == (
+        "Credential hashes/grants copied and audit appended; regional source rows remain unchanged.\n"
+        "New keys: 1; new grants: 1\n"
+        "Tenant totals: 1 keys; 1 grants.\n"
+    )
+    assert "://" not in output
+    assert "REGIONAL_PASSWORD_SENTINEL" not in output
+    assert "CONTROL_PASSWORD_SENTINEL" not in output
+    assert key_hash not in output
+    assert raw not in output
+

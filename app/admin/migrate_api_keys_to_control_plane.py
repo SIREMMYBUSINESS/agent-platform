@@ -8,6 +8,7 @@ assignment. Cross-database writes are not atomic; reruns reconcile a partial cop
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import os
 import re
@@ -26,8 +27,18 @@ def _utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
+@dataclass(frozen=True)
+class CopySummary:
+    """Non-sensitive counts only. Never add credential or URL fields here."""
+
+    keys_copied: int
+    grants_copied: int
+    keys_total: int
+    grants_total: int
+
+
 def copy_tenant_api_keys(*, tenant_id: str, actor_id: str, change_reference: str | None = None,
-                         regional_session_factory, control_uow_factory) -> dict[str, int]:
+                         regional_session_factory, control_uow_factory) -> CopySummary:
     """Copy key hashes/grants to control DB and append an audit row; source rows stay intact."""
     tenant_id = tenant_id.strip() if isinstance(tenant_id, str) else ""
     if not tenant_id or any(ch.isspace() for ch in tenant_id) or len(tenant_id) > 160:
@@ -100,8 +111,12 @@ def copy_tenant_api_keys(*, tenant_id: str, actor_id: str, change_reference: str
             tenant_id=tenant_id, actor_id=actor_id, operation="api_key_hash_copy",
             keys_copied=copied_keys, grants_copied=copied_grants, change_reference=change_reference,
         ))
-        return {"keys_copied": copied_keys, "grants_copied": copied_grants,
-                "keys_total": len(key_snapshot), "grants_total": len(grant_snapshot)}
+        return CopySummary(
+            keys_copied=int(copied_keys),
+            grants_copied=int(copied_grants),
+            keys_total=int(len(key_snapshot)),
+            grants_total=int(len(grant_snapshot)),
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         print("No credentials copied.")
         return 1
     try:
-        result = copy_tenant_api_keys(
+        summary = copy_tenant_api_keys(
             tenant_id=args.tenant_id, actor_id=args.actor_id, change_reference=args.change_reference,
             regional_session_factory=session_factory,
             control_uow_factory=lambda: ControlPlaneAuthUnitOfWork(control_session_factory),
@@ -148,8 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
     print("Credential hashes/grants copied and audit appended; regional source rows remain unchanged.")
-    print(f"New keys: {result['keys_copied']}; new grants: {result['grants_copied']}")
-    print(f"Tenant totals: {result['keys_total']} keys; {result['grants_total']} grants.")
+    print(f"New keys: {summary.keys_copied}; new grants: {summary.grants_copied}")
+    print(f"Tenant totals: {summary.keys_total} keys; {summary.grants_total} grants.")
     return 0
 
 
