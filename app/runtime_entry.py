@@ -1,4 +1,4 @@
-"""Start production processes after moving injected database secrets to files."""
+"""Start application processes after moving injected database secrets to files."""
 
 from __future__ import annotations
 
@@ -122,6 +122,12 @@ def main() -> None:
 
         command.upgrade(Config("alembic.ini"), "head")
         return
+    if process_type == "migrate-control":
+        from alembic import command
+        from alembic.config import Config
+
+        command.upgrade(Config("alembic-control.ini"), "head")
+        return
     if process_type == "staging-queue-smoke":
         from app.staging_queue_smoke import run
 
@@ -136,7 +142,7 @@ def main() -> None:
 
         raise SystemExit(provision_api_key(sys.argv[2:]))
     raise SystemExit(
-        "usage: python -m app.runtime_entry [api|worker|migrate|staging-queue-smoke|provision-api-key|provision-workspace-user]"
+        "usage: python -m app.runtime_entry [api|worker|migrate|migrate-control|staging-queue-smoke|provision-api-key|provision-workspace-user]"
     )
 
 
