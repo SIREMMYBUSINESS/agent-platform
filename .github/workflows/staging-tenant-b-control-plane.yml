@@ -78,7 +78,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -c "import secrets; print('WORKSPACE_SESSION_DIGEST_KEY=' + secrets.token_hex(32))" >> "$GITHUB_ENV"
+          digest="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::${digest}"
+          printf 'WORKSPACE_SESSION_DIGEST_KEY=%s\n' "$digest" >> "$GITHUB_ENV"
+          unset digest
 
       - name: Apply control-plane migrations to staging only
         run: |
