@@ -23,7 +23,6 @@ from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 from fastapi.security import HTTPAuthorizationCredentials
 from starlette.requests import Request
-import hashlib
 import secrets
 from sqlmodel import Session, select
 
@@ -62,6 +61,7 @@ from app.persistence.unit_of_work import UnitOfWork
 from app.schemas import InboundRequest
 from app.services.inbound import InboundService
 from app.auth.dependencies import get_authenticated_principal
+from app.auth.workspace_roles import workspace_session_digest
 from app.queue.contracts import QueueDomain
 from app.security import AuthenticatedPrincipal
 from app.services.outbound_delivery_service import OutboundDeliveryService
@@ -785,6 +785,10 @@ def test_postgres_control_api_keys_and_workspace_sessions_use_separate_identity_
 
     regional_engine = migrated_postgres_schema
     control_engine = migrated_control_postgres_schema
+    workspace_digest_key = bytes.fromhex("11" * 32)
+    monkeypatch.setattr(
+        dependencies.settings, "workspace_session_digest_key", workspace_digest_key.hex(),
+    )
     tenant_id = "auth-separation-postgres-tenant"
     now = datetime.now(UTC)
     api_key = generate_api_key()
@@ -824,7 +828,7 @@ def test_postgres_control_api_keys_and_workspace_sessions_use_separate_identity_
         regional.flush()
         regional.add(WorkspaceSession(
             user_id=user_id, tenant_id=tenant_id, membership_id=membership_id,
-            token_hash=hashlib.sha256(workspace_token.encode("utf-8")).hexdigest(),
+            token_hash=workspace_session_digest(workspace_token, workspace_digest_key),
             issued_at=now - timedelta(minutes=1),
             expires_at=now + timedelta(hours=1),
         ))
