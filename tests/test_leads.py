@@ -49,7 +49,9 @@ def lead_client():
     event.listen(engine, "connect", lambda conn, record: conn.execute("PRAGMA foreign_keys=ON"))
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
-        session.add(Tenant(id="trusted-tenant", name="Tenant"))
+        session.add(Tenant(
+            id="trusted-tenant", name="Tenant", default_business_id="business-1",
+        ))
         session.flush()
         session.add(Business(
             id="business-1", tenant_id="trusted-tenant", name="Business",
