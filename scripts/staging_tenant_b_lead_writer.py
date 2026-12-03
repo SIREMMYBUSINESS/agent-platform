@@ -18,6 +18,11 @@ CHANGE_REFERENCE = "staging-tenant-b-lead-writer-20261203"
 APPROVAL = "ADD lead_writer tenant-isolation-qa-b-20261128"
 
 
+def _utc_aware(value: datetime) -> datetime:
+    """Normalize database timestamps; SQLite may drop timezone info on round-trip."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def add_tenant_b_lead_writer(*, control_session_factory) -> dict[str, int]:
     """Atomically append role to eligible control grants and audit each changed principal."""
     from app.persistence.models import (
@@ -39,18 +44,18 @@ def add_tenant_b_lead_writer(*, control_session_factory) -> dict[str, int]:
 
             grants = session.exec(
                 select(ControlPlaneApiKeyGrant)
-                .where(
-                    ControlPlaneApiKeyGrant.tenant_id == TENANT_ID,
-                    ControlPlaneApiKeyGrant.enabled.is_(True),
-                )
+                .where(ControlPlaneApiKeyGrant.tenant_id == TENANT_ID)
                 .order_by(ControlPlaneApiKeyGrant.principal_id)
                 .with_for_update()
             ).all()
             if not grants:
-                raise RuntimeError("No enabled Tenant B control-plane grants exist; credential copy must run first.")
+                raise RuntimeError("No Tenant B control-plane grants exist; credential copy must run first.")
 
             now = datetime.now(UTC)
             for grant in grants:
+                if not grant.enabled:
+                    unchanged += 1
+                    continue
                 key = session.exec(
                     select(ControlPlaneApiKey)
                     .where(
@@ -59,10 +64,10 @@ def add_tenant_b_lead_writer(*, control_session_factory) -> dict[str, int]:
                     )
                     .with_for_update()
                 ).first()
-                if key is None or key.revoked or (key.expires_at is not None and key.expires_at <= now):
+                if key is None or key.revoked or (key.expires_at is not None and _utc_aware(key.expires_at) <= now):
                     unchanged += 1
                     continue
-                if grant.expires_at is not None and grant.expires_at <= now:
+                if grant.expires_at is not None and _utc_aware(grant.expires_at) <= now:
                     unchanged += 1
                     continue
                 previous = list(grant.roles or [])
