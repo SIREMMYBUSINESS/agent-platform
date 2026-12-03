@@ -154,7 +154,7 @@ def test_control_plane_credential_copy_is_idempotent_and_non_destructive():
         source.add(Tenant(id="copy-tenant", name="Source tenant"))
         source.flush()
         source.add(ApiKey(id="copy-key", tenant_id="copy-tenant", key_hash=hash_api_key(raw),
-                         revoked=False, issued_at=now, expires_at=now + timedelta(days=5)))
+                         revoked=True, issued_at=now, expires_at=now + timedelta(days=5)))
         source.flush()
         source.add(ApiKeyGrant(principal_id="copy-key", tenant_id="copy-tenant",
                               roles=["lead_reader"], enabled=True, expires_at=now + timedelta(days=5)))
@@ -177,6 +177,7 @@ def test_control_plane_credential_copy_is_idempotent_and_non_destructive():
         cpkey = control.exec(select(ControlPlaneApiKey)).one()
         cpgrant = control.exec(select(ControlPlaneApiKeyGrant)).one()
         assert cpkey.key_hash == hash_api_key(raw)
+        assert cpkey.revoked is True
         assert raw not in str(cpkey.model_dump())
         assert cpgrant.roles == ["lead_reader"]
     with Session(regional_engine) as source:
