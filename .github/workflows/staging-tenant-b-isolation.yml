@@ -1,0 +1,31 @@
+name: staging tenant B isolation provisioning
+
+# Manual and staging-only. Requires approval for the existing GitHub staging environment.
+# Provisions one synthetic Tenant B lead through the authenticated staging API, then
+# runs the unchanged read-only tenant-isolation verifier.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provision-and-verify:
+    name: Provision one Tenant B test lead and verify isolation
+    runs-on: ubuntu-24.04
+    environment: staging
+    env:
+      STAGING_BASE_URL: https://agent-platform-staging.onrender.com
+      TENANT_A_API_KEY: ${{ secrets.TENANT_A_API_KEY }}
+      TENANT_B_API_KEY: ${{ secrets.TENANT_B_API_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Provision Tenant B isolation lead (idempotent)
+        run: python3 scripts/provision_tenant_b_isolation_lead.py
+      - name: Verify authenticated tenant isolation (read-only)
+        run: python3 scripts/verify_tenant_isolation_staging.py
