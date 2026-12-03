@@ -8,6 +8,9 @@ from typing import Any
 from uuid import UUID
 
 from app.persistence.unit_of_work import UnitOfWork
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
 from app.schemas import CampaignCreateRequest
 from app.services.campaign_sequence_service import CampaignSequenceService
 from datetime import UTC, datetime
@@ -64,23 +67,32 @@ class CampaignService:
         self._uow_factory = uow_factory
         self.sequences = sequence_service or CampaignSequenceService()
 
-    def _principal_scope(self, principal: AuthenticatedPrincipal, *, role: str) -> tuple[str, str]:
+    def _principal_scope(self, principal: AuthenticatedPrincipal, *, role: str) -> str:
         now = datetime.now(UTC)
         if (not isinstance(principal, AuthenticatedPrincipal)
                 or principal.issued_at > now
                 or principal.expires_at is not None and principal.expires_at <= now
                 or role not in principal.roles):
             raise CampaignTenantMismatchError(f"campaign {role.removeprefix('campaign_')} principal required")
-        if not self.business_id:
-            raise CampaignConfigurationError("LEAD_BUSINESS_ID must be configured for campaign APIs")
-        return principal.tenant_id, self.business_id
+        return principal.tenant_id
+
+    def _resolve_business(self, uow: UnitOfWork, tenant_id: str) -> str:
+        try:
+            return resolve_tenant_business(
+                uow, tenant_id=tenant_id, operation="campaign", legacy_business_id=self.business_id,
+            ).id
+        except BusinessScopeNotFoundError as exc:
+            raise CampaignProvisioningError(str(exc)) from exc
+        except BusinessScopeConfigurationError as exc:
+            raise CampaignConfigurationError(str(exc)) from exc
 
     def create(self, request: CampaignCreateRequest,
                principal: AuthenticatedPrincipal) -> CampaignDetails:
-        tenant_id, business_id = self._principal_scope(principal, role="campaign_writer")
+        tenant_id = self._principal_scope(principal, role="campaign_writer")
         if request.tenant_id != tenant_id:
             raise CampaignTenantMismatchError("request tenant does not match trusted tenant")
         with self._uow_factory() as uow:
+            business_id = self._resolve_business(uow, tenant_id)
             tenant = uow.tenants.get(tenant_id=tenant_id)
             business = uow.businesses.get(tenant_id=tenant_id, business_id=business_id)
             if tenant is None or business is None:
@@ -127,8 +139,9 @@ class CampaignService:
             )
 
     def get(self, principal: AuthenticatedPrincipal, *, campaign_id: UUID) -> CampaignDetails:
-        tenant_id, business_id = self._principal_scope(principal, role="campaign_reader")
+        tenant_id = self._principal_scope(principal, role="campaign_reader")
         with self._uow_factory() as uow:
+            business_id = self._resolve_business(uow, tenant_id)
             campaign = uow.campaigns.get(tenant_id=tenant_id, business_id=business_id, campaign_id=campaign_id)
             if campaign is None:
                 raise CampaignNotFoundError("campaign not found")
@@ -189,8 +202,9 @@ class CampaignService:
 
     def _change_status(self, principal: AuthenticatedPrincipal, campaign_id: UUID,
                        new_status: str) -> Any:
-        tenant_id, business_id = self._principal_scope(principal, role="campaign_writer")
+        tenant_id = self._principal_scope(principal, role="campaign_writer")
         with self._uow_factory() as uow:
+            business_id = self._resolve_business(uow, tenant_id)
             campaign = uow.campaigns.get(tenant_id=tenant_id, business_id=business_id,
                                          campaign_id=campaign_id)
             if campaign is None:

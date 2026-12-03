@@ -19,6 +19,9 @@ from app.contact_timeline_schemas import (
     ContactTimelineResponse,
 )
 from app.persistence.models import EventLog, Message
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
 from app.security import AuthenticatedPrincipal
 
 
@@ -140,15 +143,18 @@ class ContactTimelineService:
             raise AuthorizationError("Contact timeline access denied")
         return principal.tenant_id
 
-    def _business_scope(self) -> str:
-        if not self._business_id:
-            raise ContactTimelineConfigurationError(
-                "LEAD_BUSINESS_ID must be configured for contact conversation reads"
-            )
-        return self._business_id
+    def _business_scope(self, uow, tenant_id: str) -> str:
+        try:
+            return resolve_tenant_business(
+                uow, tenant_id=tenant_id, operation="contact_timeline", legacy_business_id=self._business_id,
+            ).id
+        except BusinessScopeNotFoundError as exc:
+            raise ContactTimelineNotFoundError(str(exc)) from exc
+        except BusinessScopeConfigurationError as exc:
+            raise ContactTimelineConfigurationError(str(exc)) from exc
 
     def _load_contact_conversations(self, uow, *, tenant_id: str, contact_id: str):
-        business_id = self._business_scope()
+        business_id = self._business_scope(uow, tenant_id)
         contact = uow.contacts.get(tenant_id=tenant_id, contact_id=contact_id)
         if contact is None or contact.business_id != business_id:
             raise ContactTimelineNotFoundError("Contact not found")

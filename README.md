@@ -33,7 +33,7 @@ The health endpoint is `GET http://127.0.0.1:8000/health`.
 
 ## Database schema
 
-**Regional migration head:** `0041_tenant_directory_audit` (41 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Regional migration head:** `0042_tenant_default_business` (42 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
@@ -138,14 +138,22 @@ appointment, escalation, and event writes share the Unit of Work transaction.
 
 ## Phase 2A lead import
 
-Set `LEAD_BUSINESS_ID` to the provisioned business assigned to this deployment;
-the lead API uses it together with `principal.tenant_id` as trusted ownership
-scope. If it is unset, lead endpoints return `503` while the rest of the API
-continues to start normally. Import requests contain a provisioned `contact_id`
-and a tenant assertion; the assertion must match the authenticated principal. The request
-does not accept a business ID, and the contact must belong to the configured
-business. Lead ownership is always derived from these trusted settings and
-database records.
+The regional `tenants.default_business_id` column is the authoritative
+business selection for lead, campaign, and contact-timeline operations. Revision
+`0042_tenant_default_business` backfills it only when a tenant has exactly one
+business. Tenants with no businesses remain unset and receive `404`; tenants
+with multiple businesses and no default remain unset and receive `503` until an
+operator selects a default. The migration logs one outcome record per tenant
+so operators can review the selected defaults and unresolved tenants.
+
+`LEAD_BUSINESS_ID` remains a one-release compatibility fallback only when the
+default is unset and the authenticated tenant has exactly one business matching
+the configured ID. Every request resolved through this fallback emits a
+`tenant_business_scope_legacy_fallback_used` warning. It cannot choose among
+multiple businesses and never overrides a persisted tenant default. Import
+requests contain a provisioned `contact_id` and a tenant assertion; the
+assertion must match the authenticated principal. Requests do not accept a
+business ID, and the contact must belong to the resolved default business.
 
 `POST /leads/import` creates a lead source when needed and persists lead,
 optional enrichment, score, lifecycle transitions, and events in one Unit of
@@ -161,8 +169,10 @@ same migration command above before using lead endpoints.
 
 ## Phase 2B campaign orchestration
 
-Campaign endpoints use the authenticated principal tenant and configured
-`LEAD_BUSINESS_ID`; campaign requests cannot choose a business. `POST
+Campaign endpoints use the authenticated principal tenant and its persisted
+`default_business_id`, applying the documented one-release fallback only for
+an unambiguous single-business tenant. Campaign requests cannot choose a
+business. `POST
 /campaigns` creates a draft campaign with an audience filter and an ordered,
 data-driven sequence. Templates accept `subject` and `body` strings and the
 supported placeholders `{{contact_name}}`, `{{business_name}}`, and
@@ -270,10 +280,11 @@ inheritance):
 | Campaign creation, enrollment, triggering, replies | `campaign_writer` |
 | Campaign details and analytics | `campaign_reader` |
 
-Lead/campaign operations retain the configured `LEAD_BUSINESS_ID` restriction,
-scoped to the principal tenant. Per-business grants and service methods taking
-a principal directly remain future authorization work; do not issue a
-tenant-wide role to an identity intended to access only one business.
+Lead/campaign operations resolve the tenant's persisted default business;
+`LEAD_BUSINESS_ID` is only a temporary, tenant-validated fallback for a single
+business. Per-business grants and service methods taking a principal directly
+remain future authorization work; do not issue a tenant-wide role to an
+identity intended to access only one business.
 
 Credential provisioning is a trusted administrative operation:
 

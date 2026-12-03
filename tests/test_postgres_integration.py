@@ -956,3 +956,78 @@ def test_postgres_tenant_scoped_lead_business_resolution_and_isolation(migrated_
         assert len(session.exec(select(Lead).where(
             Lead.tenant_id.in_([tenant_a, tenant_b])
         )).all()) == 2
+
+
+@pytest.mark.postgres
+def test_postgres_tenant_default_business_composite_fk_and_scope_isolation(migrated_postgres_schema):
+    """Each tenant reads its own default; a cross-tenant default is FK-rejected."""
+    from app.services.lead_import_service import LeadImportService, LeadProvisioningError
+
+    engine = migrated_postgres_schema
+    tenant_a, tenant_b = f"default-tenant-a-{uuid4()}", f"default-tenant-b-{uuid4()}"
+    a_default, a_other = f"default-business-a-{uuid4()}", f"default-business-a2-{uuid4()}"
+    b_default, b_other = f"default-business-b-{uuid4()}", f"default-business-b2-{uuid4()}"
+    lead_a_id, lead_b_id = uuid4(), uuid4()
+
+    with Session(engine) as session:
+        session.add_all([
+            Tenant(id=tenant_a, name="Default business tenant A"),
+            Tenant(id=tenant_b, name="Default business tenant B"),
+        ])
+        session.flush()
+        session.add_all([
+            Business(id=a_default, tenant_id=tenant_a, name="A default", vertical="general"),
+            Business(id=a_other, tenant_id=tenant_a, name="A other", vertical="general"),
+            Business(id=b_default, tenant_id=tenant_b, name="B default", vertical="general"),
+            Business(id=b_other, tenant_id=tenant_b, name="B other", vertical="general"),
+        ])
+        session.flush()
+        for tenant_id, business_id, label, lead_id in (
+            (tenant_a, a_default, "A", lead_a_id),
+            (tenant_b, b_default, "B", lead_b_id),
+        ):
+            contact_id = f"default-contact-{label}-{uuid4()}"
+            session.add(Contact(
+                id=contact_id, tenant_id=tenant_id, business_id=business_id,
+                full_name=f"Default scope contact {label}",
+            ))
+            session.flush()
+            source = LeadSource(
+                tenant_id=tenant_id, business_id=business_id,
+                name=f"default-source-{label}", source_type="manual",
+            )
+            session.add(source)
+            session.flush()
+            session.add(Lead(
+                id=lead_id, tenant_id=tenant_id, business_id=business_id,
+                contact_id=contact_id, source_id=source.id,
+            ))
+        session.commit()
+
+    with Session(engine) as session:
+        tenant = session.get(Tenant, tenant_a)
+        tenant.default_business_id = b_default
+        with pytest.raises(IntegrityError):
+            session.commit()
+        session.rollback()
+
+    with Session(engine) as session:
+        session.get(Tenant, tenant_a).default_business_id = a_default
+        session.get(Tenant, tenant_b).default_business_id = b_default
+        session.commit()
+
+    # Tenant A's legacy value points at another A business; Tenant B's points
+    # across tenants. Persisted defaults win in both cases.
+    def service(tenant_id: str, legacy_business_id: str) -> LeadImportService:
+        return LeadImportService(
+            trusted_tenant_id=tenant_id,
+            trusted_business_id=legacy_business_id,
+            uow_factory=lambda: UnitOfWork(lambda: Session(engine)),
+        )
+
+    assert [item.lead.id for item in service(tenant_a, a_other).list()] == [lead_a_id]
+    assert [item.lead.id for item in service(tenant_b, a_default).list()] == [lead_b_id]
+    with pytest.raises(LeadProvisioningError, match="lead not found"):
+        service(tenant_a, a_other).get(lead_id=lead_b_id)
+    with pytest.raises(LeadProvisioningError, match="lead not found"):
+        service(tenant_b, a_default).get(lead_id=lead_a_id)

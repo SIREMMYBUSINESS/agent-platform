@@ -5,6 +5,10 @@ from collections.abc import Callable
 from uuid import UUID
 
 from app.services.opt_out_service import OptOutService
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
+from app.services.campaign_service import CampaignConfigurationError
 from app.services.reply_parser_service import ReplyClassification, ReplyParserService
 from app.services.receptionist_intake_service import ReceptionistIntakeService
 from app.queue.contracts import QueueDomain
@@ -35,10 +39,16 @@ class ReplyService:
     def process(self, campaign_id: UUID, request, *, correlation_id: str | None = None) -> dict:
         if request.tenant_id != self._tenant_id:
             raise CampaignReplyTenantMismatchError("request tenant does not match trusted tenant")
-        if not self._business_id:
-            raise CampaignReplyNotFoundError("campaign is not available in trusted business scope")
-        tenant_id, business_id = self._tenant_id, self._business_id
+        tenant_id = self._tenant_id
         with self._uow_factory() as uow:
+            try:
+                business_id = resolve_tenant_business(
+                    uow, tenant_id=tenant_id, operation="campaign_reply", legacy_business_id=self._business_id,
+                ).id
+            except BusinessScopeNotFoundError as exc:
+                raise CampaignReplyNotFoundError(str(exc)) from exc
+            except BusinessScopeConfigurationError as exc:
+                raise CampaignConfigurationError(str(exc)) from exc
             campaign = uow.campaigns.get(tenant_id=tenant_id, business_id=business_id,
                                          campaign_id=campaign_id)
             if campaign is None:

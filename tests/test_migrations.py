@@ -243,3 +243,23 @@ def test_tenant_directory_audit_migration_is_append_only_and_reversible(capsys):
     assert "drop trigger if exists trg_tenant_database_assignment_audit_append_only" in downgrade_sql
     assert "drop function if exists reject_tenant_database_assignment_audit_mutation" in downgrade_sql
     assert "drop table tenant_database_assignment_audits" in downgrade_sql
+
+
+
+def test_tenant_default_business_migration_adds_composite_fk_and_safe_backfill(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0042_tenant_default_business", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "add column default_business_id" in upgrade_sql
+    assert "fk_tenants_default_business" in upgrade_sql
+    assert "references businesses (tenant_id, id)" in upgrade_sql
+    assert "count(*)" in upgrade_sql
+    assert "1 = (" in upgrade_sql
+    assert "min(business.id)" in upgrade_sql
+
+    command.downgrade(
+        config, "0042_tenant_default_business:0041_tenant_directory_audit", sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert "drop constraint fk_tenants_default_business" in downgrade_sql
+    assert "drop column default_business_id" in downgrade_sql

@@ -9,6 +9,9 @@ from uuid import UUID
 
 from app.persistence.models import Business, Contact, Lead, LeadEnrichment, LeadEventLog, LeadScore, LeadStateTransition, Tenant
 from app.persistence.unit_of_work import UnitOfWork
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
 from app.schemas import LeadImportRequest
 from app.services.enrichment_service import EnrichmentAdapter, EnrichmentService
 from app.services.lead_scoring_service import LeadScoringService
@@ -59,29 +62,15 @@ class LeadImportService:
         self._optimization_tracker = OptimizationTracker(self._feedback)
 
     def _resolve_business(self, uow: UnitOfWork) -> Business:
-        """Resolve business scope from trusted tenant-owned rows, never request input.
-
-        The legacy configured business remains preferred when it belongs to this
-        tenant. Otherwise, a tenant with exactly one business is unambiguous.
-        Multiple businesses without a valid configured selection fail closed.
-        """
-        if self._business_id:
-            configured = uow.businesses.get(
-                tenant_id=self._tenant_id, business_id=self._business_id
+        """Resolve only the authenticated tenant's explicit or unambiguous business."""
+        try:
+            return resolve_tenant_business(
+                uow, tenant_id=self._tenant_id, operation="lead", legacy_business_id=self._business_id,
             )
-            if configured is not None:
-                return configured
-
-        businesses = uow.businesses.list_for_tenant(tenant_id=self._tenant_id)
-        if len(businesses) == 1:
-            return businesses[0]
-        if not businesses:
-            raise LeadProvisioningError(
-                "business is not provisioned for the authenticated tenant"
-            )
-        raise LeadConfigurationError(
-            "a tenant-scoped lead business must be selected when multiple businesses exist"
-        )
+        except BusinessScopeNotFoundError as exc:
+            raise LeadProvisioningError(str(exc)) from exc
+        except BusinessScopeConfigurationError as exc:
+            raise LeadConfigurationError(str(exc)) from exc
 
     @staticmethod
     def _require_business(uow: UnitOfWork, *, tenant_id: str, business_id: str) -> Business:
