@@ -1,0 +1,26 @@
+name: staging platform Twilio probe
+
+# Manual, read-only probe. The staging environment must require reviewer approval.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform-twilio-probe:
+    name: Platform Twilio account probe (read-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: staging
+    env:
+      TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+      TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Mask staging Twilio token
+        shell: bash
+        run: printf '::add-mask::%s\n' "$TWILIO_AUTH_TOKEN"
+      - name: Compare configured staging account SID and probe account resource
+        run: python3 scripts/probe_platform_twilio.py
