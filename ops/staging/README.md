@@ -4,28 +4,37 @@ This staging path keeps the Cloudflare frontend, FastAPI service, and test
 database separate from the live Railway deployment. It is for short smoke
 checks only. It is not an always-on or customer-data environment.
 
-## Create the isolated API and database
+## Create the isolated API and databases
 
-1. Create a Neon Free project in Frankfurt. Do not copy production records.
-   Use the Neon connection string with TLS enabled and the `psycopg` SQLAlchemy
-   driver, for example `postgresql+psycopg://...?...sslmode=require`.
-2. In Render, create a Blueprint from this repository and select
+1. Create a Neon Free project in Frankfurt for the regional application
+   database. Do not copy production records. Use the Neon connection string
+   with TLS enabled and the `psycopg` SQLAlchemy driver, for example
+   `postgresql+psycopg://...?...sslmode=require`.
+2. Create a **second, separate Neon database/project** for control-plane data.
+   Do not reuse the regional database, its database name, or its credentials.
+   The control database contains the tenant directory and control-plane API-key
+   hashes/grants; it must not contain regional application tables.
+3. In Render, create a Blueprint from this repository and select
    `render.yaml`. It creates one free web service in Frankfurt using the
-   `feat/agent-workspace-dashboard` branch and `Dockerfile`. If Render asks
-   for a region, use Frankfurt to keep the API close to the Neon database.
-3. Enter the staging Neon connection string when Render prompts for
-   `DATABASE_URL`. Keep it in Render's secret environment settings; do not add
-   it to GitHub or a local checked-in file.
-4. Set `WORKSPACE_SESSION_DIGEST_KEY` in the Render service's Environment
+   `main` branch and `Dockerfile`. If Render asks for a region, use Frankfurt
+   to keep the API close to the Neon databases.
+4. Enter the regional Neon connection string when Render prompts for
+   `DATABASE_URL`, and the separate control Neon connection string for
+   `CONTROL_DATABASE_URL`. Keep both in Render's secret environment settings;
+   do not add either URL to GitHub or a checked-in file. The Blueprint enables
+   `CONTROL_PLANE_API_KEYS_ENABLED` for this staging service. Startup applies
+   regional Alembic migrations to the regional database and control migrations
+   (tracked in `control_plane_alembic_version`) to the control database.
+5. Set `WORKSPACE_SESSION_DIGEST_KEY` in the Render service's Environment
    settings as a secret before deploying code that uses keyed workspace-session
    digests. Generate a value with
    `python -c "import secrets; print(secrets.token_hex(32))"`. Use a separate
    value for staging and keep it stable across releases and all processes
    sharing this database. Do not commit it or put it in a Blueprint literal.
-5. Wait for `/ready` to pass, then check `/health/components`. The service runs
-   the Alembic upgrade at startup and starts one queue poller alongside the
-   API. No provider secrets are configured, so provider health remains
-   unprobed. Use only synthetic tenants and data.
+6. Wait for `/ready` to pass, then check `/health/components`. The service
+   starts one queue poller alongside the API. No provider secrets are
+   configured, so provider health remains unprobed. Use only synthetic tenants
+   and data.
 
 The Render Free web instance sleeps after 15 minutes without inbound traffic.
 Because the queue poller shares that process, it stops while the service sleeps.
@@ -52,7 +61,7 @@ Existing unprefixed filenames remain supported and take precedence. Generate the
 filename locally (the IDs are not secrets):
 
 ```powershell
-python -c "import hashlib,sys; print('scope-'+hashlib.sha256((sys.argv[1]+'\0'+sys.argv[2]).encode()).hexdigest()+'.json')" "<tenant-id>" "<business-id>"
+python -c "import hashlib,sys; print('scope-'+hashlib.sha256((sys.argv[1]+'\\0'+sys.argv[2]).encode()).hexdigest()+'.json')" "<tenant-id>" "<business-id>"
 ```
 
 In Render, open the staging service's **Environment → Secret Files** and add
@@ -130,10 +139,10 @@ Render Free does not provide service shell access or one-off jobs, so run the
 queue smoke from GitHub Actions:
 
 1. In GitHub, open **Settings → Environments → staging** and add the
-   environment secret `STAGING_DATABASE_URL` using the isolated Neon staging
-   connection string. Do not use the Railway production URL.
-2. Open **Actions → Staging queue smoke → Run workflow** and select
-   `feat/agent-workspace-dashboard` (or the branch containing this workflow).
+   environment secret `STAGING_DATABASE_URL` using the isolated Neon regional
+   staging connection string. Do not use the Railway production URL.
+2. Open **Actions → Staging queue smoke → Run workflow** and select `main`
+   (or the branch containing this workflow).
 3. The workflow wakes the Render service, verifies `/ready` and
    `/health/components`, then creates one synthetic tenant, business, and
    contact, enqueues an inbound `chat` task, and polls its durable queue record
