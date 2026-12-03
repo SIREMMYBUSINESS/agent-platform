@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -12,10 +14,15 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.auth.dependencies import get_auth_uow_factory
-from app.persistence.models import Tenant, TenantMembership, WorkspaceUser
+from app.auth.workspace_roles import WorkspaceSessionCredentialVerifier, workspace_session_digest
+from app.config import settings
+from app.persistence.models import Tenant, TenantMembership, WorkspaceSession, WorkspaceUser
 from app.persistence.unit_of_work import UnitOfWork
 from app.routes.auth import get_magic_link_mailer
 from app.main import app
+
+
+WORKSPACE_SESSION_TEST_KEY = bytes.fromhex("11" * 32)
 
 
 class RecordingMagicLinkMailer:
@@ -64,6 +71,7 @@ def passwordless_client(monkeypatch):
         lambda: UnitOfWork(session_factory)
     )
     app.dependency_overrides[get_magic_link_mailer] = lambda: mailer
+    monkeypatch.setattr(settings, "workspace_session_digest_key", WORKSPACE_SESSION_TEST_KEY.hex())
     monkeypatch.setattr("app.routes.auth.settings.auth_public_origin", "https://workspace.example.test")
     monkeypatch.setattr("app.routes.auth.settings.auth_magic_link_ttl_seconds", 600)
     monkeypatch.setattr("app.routes.auth.settings.auth_login_ticket_ttl_seconds", 300)
@@ -112,6 +120,14 @@ def test_passwordless_login_verifies_email_selects_workspace_and_revokes_session
     token = request_link(client, mailer)
 
     session_token = complete_login(client, token, str(membership_id))
+    with Session(engine) as database:
+        stored_session = database.exec(select(WorkspaceSession)).one()
+        assert stored_session.token_hash == workspace_session_digest(
+            session_token, WORKSPACE_SESSION_TEST_KEY,
+        )
+        assert stored_session.token_hash != hashlib.sha256(
+            session_token.encode("utf-8"),
+        ).hexdigest()
     me = client.get("/auth/me", headers={"Authorization": f"Bearer {session_token}"})
     assert me.status_code == 200
     assert me.json()["tenant_id"] == tenant_id
@@ -134,6 +150,45 @@ def test_passwordless_login_verifies_email_selects_workspace_and_revokes_session
     assert logout.status_code == 204
     denied = client.get("/auth/me", headers={"Authorization": f"Bearer {session_token}"})
     assert denied.status_code == 401
+
+
+def test_workspace_session_verifier_is_keyed_and_rejects_legacy_sha256_digests():
+    token = "ws_" + "A" * 43
+    issued_at = datetime.now(UTC)
+    session = SimpleNamespace(
+        tenant_id="workspace-digest-tenant",
+        issued_at=issued_at,
+        expires_at=issued_at + timedelta(hours=1),
+    )
+    user = SimpleNamespace(id=uuid4())
+    key = WORKSPACE_SESSION_TEST_KEY
+    correct_digest = workspace_session_digest(token, key)
+
+    class DigestRepository:
+        def __init__(self, stored_digest):
+            self.stored_digest = stored_digest
+
+        def find_valid_session(self, candidate_digest):
+            if candidate_digest != self.stored_digest:
+                return None
+            return session, user, None
+
+    valid = WorkspaceSessionCredentialVerifier(
+        DigestRepository(correct_digest), digest_key=key,
+    ).lookup_verified(token)
+    assert valid is not None
+    assert valid.tenant_id == "workspace-digest-tenant"
+
+    legacy_sha256 = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    other_key_digest = workspace_session_digest(token, bytes.fromhex("22" * 32))
+    for stale_digest in (legacy_sha256, other_key_digest):
+        rejected = WorkspaceSessionCredentialVerifier(
+            DigestRepository(stale_digest), digest_key=key,
+        ).lookup_verified(token)
+        assert rejected is None
+
+    with pytest.raises(ValueError, match="at least 32 bytes"):
+        WorkspaceSessionCredentialVerifier(DigestRepository(correct_digest), digest_key=b"short")
 
 
 def test_magic_link_request_does_not_disclose_unknown_accounts(passwordless_client):
@@ -233,7 +288,13 @@ def test_staging_owner_bypass_requires_secret_and_creates_scoped_session(passwor
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["tenant_id"] == tenant_id
-    assert response.json()["session_token"].startswith("ws_")
+    session_token = response.json()["session_token"]
+    assert session_token.startswith("ws_")
+    with Session(_engine) as database:
+        stored_session = database.exec(select(WorkspaceSession)).one()
+        assert stored_session.token_hash == workspace_session_digest(
+            session_token, WORKSPACE_SESSION_TEST_KEY,
+        )
     assert mailer.deliveries == []
 
     me = client.get(

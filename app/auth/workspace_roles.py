@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import re
+
 from app.auth.api_keys import ApiKeyVerifier
 from app.auth.principal_resolver import PrincipalGrant, VerifiedCredential
 
@@ -35,6 +39,16 @@ ROLE_PERMISSIONS = {
 }
 
 
+_WORKSPACE_TOKEN_RE = re.compile(r"ws_[A-Za-z0-9_-]{43}")
+
+
+def workspace_session_digest(token: str, key: bytes) -> str:
+    """Return an HMAC-SHA256 digest for an opaque workspace session token."""
+    if not isinstance(key, bytes) or len(key) < 32:
+        raise ValueError("workspace session digest key must be at least 32 bytes")
+    return hmac.new(key, token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def permissions_for_workspace_role(role: str) -> tuple[str, ...]:
     try:
         return ROLE_PERMISSIONS[role]
@@ -43,18 +57,18 @@ def permissions_for_workspace_role(role: str) -> tuple[str, ...]:
 
 
 class WorkspaceSessionCredentialVerifier:
-    """Verify random opaque workspace sessions by their SHA-256 digest."""
+    """Verify workspace sessions using a server-keyed HMAC digest."""
 
-    def __init__(self, repository) -> None:
+    def __init__(self, repository, *, digest_key: bytes) -> None:
+        if not isinstance(digest_key, bytes) or len(digest_key) < 32:
+            raise ValueError("workspace session digest key must be at least 32 bytes")
         self._repository = repository
+        self._digest_key = digest_key
 
     def lookup_verified(self, credential: str) -> VerifiedCredential | None:
-        import hashlib
-        import re
-
-        if not isinstance(credential, str) or re.fullmatch(r"ws_[A-Za-z0-9_-]{43}", credential) is None:
+        if not isinstance(credential, str) or _WORKSPACE_TOKEN_RE.fullmatch(credential) is None:
             return None
-        digest = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+        digest = workspace_session_digest(credential, self._digest_key)
         result = self._repository.find_valid_session(digest)
         if result is None:
             return None
