@@ -36,12 +36,21 @@ def campaign_client():
     lead_id = uuid4()
     now = datetime(2026, 9, 24, 12, tzinfo=UTC)
     with Session(engine) as session:
-        session.add(Tenant(id="tenant-a", name="Tenant"))
+        session.add_all([
+            Tenant(id="tenant-a", name="Tenant", default_business_id="business-a"),
+            Tenant(id="tenant-b", name="Other tenant", default_business_id="business-tenant-b"),
+        ])
         session.flush()
-        session.add(Business(
-            id="business-a", tenant_id="tenant-a", name="Example business",
-            vertical="general", region="US",
-        ))
+        session.add_all([
+            Business(
+                id="business-a", tenant_id="tenant-a", name="Example business",
+                vertical="general", region="US",
+            ),
+            Business(
+                id="business-tenant-b", tenant_id="tenant-b", name="Other tenant business",
+                vertical="general", region="US",
+            ),
+        ])
         session.flush()
         session.add(Contact(
             id="contact-a", tenant_id="tenant-a", business_id="business-a",
