@@ -1035,3 +1035,123 @@ def test_postgres_tenant_default_business_composite_fk_and_scope_isolation(migra
         service(tenant_a, a_other).get(lead_id=lead_b_id)
     with pytest.raises(LeadProvisioningError, match="lead not found"):
         service(tenant_b, a_default).get(lead_id=lead_a_id)
+
+
+@pytest.mark.postgres
+def test_postgres_concurrent_twilio_stop_claims_message_before_revocation(
+    migrated_postgres_schema, monkeypatch,
+):
+    """A unique MessageSid claim permits exactly one STOP consent mutation."""
+    import threading
+    from pathlib import Path
+
+    import app.routes.provider_ingress as ingress
+    from app.persistence.models import ProviderWebhookEvent
+    from app.persistence.provider_repositories import SQLProviderWebhookRepository
+
+    engine = migrated_postgres_schema
+    tenant_id = f"sms-stop-tenant-{uuid4()}"
+    business_id = f"sms-stop-business-{uuid4()}"
+    contact_id = f"sms-stop-contact-{uuid4()}"
+    message_sid = "SM" + uuid4().hex[:32].upper()
+
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Concurrent SMS STOP tenant", region="US"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Concurrent SMS STOP business",
+            vertical="general", region="US",
+        ))
+        session.flush()
+        session.add(Contact(
+            id=contact_id, tenant_id=tenant_id, business_id=business_id,
+            phone="+15559990001", full_name="Concurrent STOP contact",
+        ))
+        session.commit()
+
+    class Resolver:
+        def __init__(self, _):
+            pass
+
+        def resolve(self, *, tenant_id: str, business_id: str):
+            assert tenant_id == self_tenant_id
+            assert business_id == self_business_id
+            return {
+                "account_sid": "AC123", "auth_token": "postgres-test-token",
+                "from_sms": "+15550000001",
+                "sms_inbound_webhook_url": (
+                    "https://example.test/webhooks/sms?"
+                    f"tenant_id={self_tenant_id}&business_id={self_business_id}"
+                ),
+            }
+
+    self_tenant_id, self_business_id = tenant_id, business_id
+    monkeypatch.setattr(ingress.settings, "provider_secrets_dir", Path("secrets"))
+    monkeypatch.setattr(ingress, "DirectoryTenantConfigResolver", Resolver)
+    monkeypatch.setattr(ingress, "validate_twilio_signature", lambda **kwargs: True)
+    monkeypatch.setattr(ingress, "require_tenant_home_region", lambda _tenant_id: None)
+    monkeypatch.setattr(ingress, "session_factory", lambda: Session(engine))
+
+    # Force both transactions to observe the absent claim before either INSERT.
+    barrier = Barrier(2)
+    count_lock = threading.Lock()
+    observed = {"count": 0}
+    original_get = SQLProviderWebhookRepository.get_by_key
+
+    def synchronized_get(self, **kwargs):
+        row = original_get(self, **kwargs)
+        if kwargs.get("event_key") == message_sid:
+            with count_lock:
+                wait_for_peer = observed["count"] < 2
+                observed["count"] += 1
+            if wait_for_peer:
+                barrier.wait(timeout=20)
+        return row
+
+    monkeypatch.setattr(SQLProviderWebhookRepository, "get_by_key", synchronized_get)
+    url = f"/webhooks/sms?tenant_id={tenant_id}&business_id={business_id}"
+    payload = {
+        "AccountSid": "AC123", "From": "+15559990001", "To": "+15550000001",
+        "MessageSid": message_sid, "Body": "STOP",
+    }
+    headers = {"X-Twilio-Signature": "verified"}
+
+    def post_stop():
+        with TestClient(app, raise_server_exceptions=False) as client:
+            return client.post(url, data=payload, headers=headers)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(lambda _index: post_stop(), range(2)))
+
+    assert sorted(response.status_code for response in responses) == [202, 503]
+
+    # The losing request is retried after the winner commits; it now observes
+    # the durable claim and returns an idempotent 202 without a second revoke.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        retry = client.post(url, data=payload, headers=headers)
+    assert retry.status_code == 202
+    assert retry.json()["duplicate"] is True
+
+    with Session(engine) as session:
+        events = session.exec(
+            select(ProviderWebhookEvent).where(
+                ProviderWebhookEvent.tenant_id == tenant_id,
+                ProviderWebhookEvent.business_id == business_id,
+                ProviderWebhookEvent.provider == "twilio",
+                ProviderWebhookEvent.event_key == message_sid,
+            )
+        ).all()
+        revocations = session.exec(
+            select(ConsentRecord).where(
+                ConsentRecord.tenant_id == tenant_id,
+                ConsentRecord.business_id == business_id,
+                ConsentRecord.contact_id == contact_id,
+                ConsentRecord.channel == "sms",
+                ConsentRecord.status == "revoked",
+            )
+        ).all()
+    assert len(events) == 1
+    assert events[0].event_type == "sms.opt_out"
+    assert events[0].status == "processed"
+    assert "Body" not in events[0].payload
+    assert len(revocations) == 1
