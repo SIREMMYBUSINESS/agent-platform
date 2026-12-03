@@ -138,10 +138,11 @@ async def inbound_sms(request: Request):
                 payload={"MessageSid": external_id, "body_length": len(body)},
                 status="ignored", result={"reason_code": "destination_not_configured"},
             )
+            event_id = str(event.id)
         logger.warning("Twilio inbound SMS destination mismatch", extra={
             "component": "provider_webhook", "operation": "sms_inbound_destination",
             "outcome": "rejected", "reason": "destination_not_configured",
-            "event_id": str(event.id), "duplicate": not created,
+            "event_id": event_id, "duplicate": not created,
         })
         raise HTTPException(403, "Provider destination is not configured for this business")
     with UnitOfWork(session_factory) as uow:
