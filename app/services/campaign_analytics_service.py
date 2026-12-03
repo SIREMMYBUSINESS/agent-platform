@@ -22,7 +22,7 @@ class CampaignAnalyticsService:
         with self._uow_factory() as uow:
             try:
                 business_id = resolve_tenant_business(
-                    uow, tenant_id=self._tenant_id, legacy_business_id=self._business_id,
+                    uow, tenant_id=self._tenant_id, operation="campaign_analytics", legacy_business_id=self._business_id,
                 ).id
             except BusinessScopeNotFoundError as exc:
                 raise CampaignReplyNotFoundError(str(exc)) from exc
@@ -42,7 +42,7 @@ class CampaignAnalyticsService:
         with self._uow_factory() as uow:
             try:
                 default_business_id = resolve_tenant_business(
-                    uow, tenant_id=self._tenant_id, legacy_business_id=self._business_id,
+                    uow, tenant_id=self._tenant_id, operation="business_funnel", legacy_business_id=self._business_id,
                 ).id
             except BusinessScopeNotFoundError as exc:
                 raise CampaignReplyNotFoundError(str(exc)) from exc
