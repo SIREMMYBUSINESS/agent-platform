@@ -131,7 +131,10 @@ def get_authenticated_principal(
             principal = PrincipalResolver(
                 credentials=CompositeCredentialVerifier(
                     api_keys=ApiKeyVerifier(uow.api_keys),
-                    workspace_sessions=WorkspaceSessionCredentialVerifier(uow.workspace_identity),
+                    workspace_sessions=WorkspaceSessionCredentialVerifier(
+                        uow.workspace_identity,
+                        digest_key=bytes.fromhex(settings.workspace_session_digest_key),
+                    ),
                 ),
                 tenants=tenant_lookup,
                 grants=CompositeGrantLookup(
