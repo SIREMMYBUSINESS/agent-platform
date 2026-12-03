@@ -159,6 +159,13 @@ def test_stop_event_is_claimed_before_consent_revocation(monkeypatch):
 def test_start_does_not_restore_sms_consent(monkeypatch):
     client, engine = _sms_client(monkeypatch, contact_phone="+15559990001")
     try:
+        with Session(engine) as session:
+            session.add(ConsentRecord(
+                tenant_id="sms-edge-tenant", business_id="sms-edge-business",
+                contact_id="sms-edge-contact", channel="sms",
+                status="revoked", source="prior_stop",
+            ))
+            session.commit()
         url = "/webhooks/sms?tenant_id=sms-edge-tenant&business_id=sms-edge-business"
         response = client.post(
             url, data=_payload(body="START"),
@@ -166,10 +173,15 @@ def test_start_does_not_restore_sms_consent(monkeypatch):
         )
         assert response.status_code == 202
         with Session(engine) as session:
-            granted = session.exec(
-                select(ConsentRecord).where(ConsentRecord.status == "granted")
+            records = session.exec(
+                select(ConsentRecord).where(
+                    ConsentRecord.tenant_id == "sms-edge-tenant",
+                    ConsentRecord.business_id == "sms-edge-business",
+                    ConsentRecord.contact_id == "sms-edge-contact",
+                    ConsentRecord.channel == "sms",
+                )
             ).all()
-            assert granted == []
+            assert [record.status for record in records] == ["revoked"]
     finally:
         client.close()
         engine.dispose()
