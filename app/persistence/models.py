@@ -122,6 +122,31 @@ class ControlPlaneCredentialCopyAudit(SQLModel, table=True):
     )
 
 
+class ControlPlaneGrantChangeAudit(SQLModel, table=True):
+    """Append-only audit of additive control-plane API-key role grants."""
+
+    __tablename__ = "control_plane_grant_change_audits"
+    __table_args__ = (
+        CheckConstraint("action IN ('role_added')", name="ck_control_plane_grant_change_audits_action"),
+        CheckConstraint("role = 'lead_writer'", name="ck_control_plane_grant_change_audits_role"),
+        Index("ix_control_plane_grant_change_audits_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str = Field(max_length=160)
+    principal_id: str = Field(max_length=160)
+    actor_id: str = Field(max_length=128)
+    action: str = Field(default="role_added", max_length=32)
+    role: str = Field(max_length=64)
+    previous_roles: list[str] = Field(sa_column=Column(json_storage_type(), nullable=False))
+    resulting_roles: list[str] = Field(sa_column=Column(json_storage_type(), nullable=False))
+    change_reference: str = Field(max_length=80)
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
 class Tenant(SQLModel, table=True):
     __tablename__ = "tenants"
     # The composite default-business FK is installed by regional migration
