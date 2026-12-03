@@ -16,7 +16,13 @@ checks only. It is not an always-on or customer-data environment.
 3. Enter the staging Neon connection string when Render prompts for
    `DATABASE_URL`. Keep it in Render's secret environment settings; do not add
    it to GitHub or a local checked-in file.
-4. Wait for `/ready` to pass, then check `/health/components`. The service runs
+4. Set `WORKSPACE_SESSION_DIGEST_KEY` in the Render service's Environment
+   settings as a secret before deploying code that uses keyed workspace-session
+   digests. Generate a value with
+   `python -c "import secrets; print(secrets.token_hex(32))"`. Use a separate
+   value for staging and keep it stable across releases and all processes
+   sharing this database. Do not commit it or put it in a Blueprint literal.
+5. Wait for `/ready` to pass, then check `/health/components`. The service runs
    the Alembic upgrade at startup and starts one queue poller alongside the
    API. No provider secrets are configured, so provider health remains
    unprobed. Use only synthetic tenants and data.
@@ -25,6 +31,11 @@ The Render Free web instance sleeps after 15 minutes without inbound traffic.
 Because the queue poller shares that process, it stops while the service sleeps.
 Use this deployment only for a short enqueue-to-completion smoke check while
 the API is awake. Do not rely on it for continuous queue processing.
+
+Workspace-session rows created before the HMAC change contain unkeyed SHA-256
+digests and will no longer verify after the new code is deployed. Users must
+sign in again. Keep the HMAC key unchanged during normal deployments; rotating
+it intentionally invalidates sessions created with the previous key.
 
 ## Configure isolated provider smoke tests
 
