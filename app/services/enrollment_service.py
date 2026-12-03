@@ -10,6 +10,9 @@ from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.persistence.unit_of_work import UnitOfWork
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
 from app.services.policy_service import PolicyService
 from app.schemas import CampaignEnrollRequest, CampaignTriggerRequest
 from app.services.campaign_service import (
@@ -48,13 +51,21 @@ class EnrollmentService:
         self._now = now_provider or (lambda: datetime.now(UTC))
         self._feedback = FeedbackEventCapture()
 
-    def _scope(self) -> tuple[str, str]:
-        if not self.business_id:
-            raise CampaignConfigurationError("LEAD_BUSINESS_ID must be configured for campaign APIs")
-        return self.tenant_id, self.business_id
+    def _scope(self) -> str:
+        return self.tenant_id
+
+    def _resolve_business(self, uow: UnitOfWork, tenant_id: str) -> str:
+        try:
+            return resolve_tenant_business(
+                uow, tenant_id=tenant_id, legacy_business_id=self.business_id,
+            ).id
+        except BusinessScopeNotFoundError as exc:
+            raise CampaignProvisioningError(str(exc)) from exc
+        except BusinessScopeConfigurationError as exc:
+            raise CampaignConfigurationError(str(exc)) from exc
 
     def enroll(self, campaign_id: UUID, request: CampaignEnrollRequest) -> list[Any]:
-        tenant_id, business_id = self._scope()
+        tenant_id = self._scope()
         if request.tenant_id != tenant_id:
             raise CampaignTenantMismatchError("request tenant does not match trusted tenant")
         now = self._now()
@@ -62,6 +73,7 @@ class EnrollmentService:
             now = now.replace(tzinfo=UTC)
         now = now.astimezone(UTC)
         with self._uow_factory() as uow:
+            business_id = self._resolve_business(uow, tenant_id)
             campaign = uow.campaigns.get(tenant_id=tenant_id, business_id=business_id, campaign_id=campaign_id)
             if campaign is None:
                 raise CampaignNotFoundError("campaign not found")
@@ -182,7 +194,7 @@ class EnrollmentService:
             return result
 
     def trigger(self, campaign_id: UUID, request: CampaignTriggerRequest) -> dict[str, Any]:
-        tenant_id, business_id = self._scope()
+        tenant_id = self._scope()
         if request.tenant_id != tenant_id:
             raise CampaignTenantMismatchError("request tenant does not match trusted tenant")
         now = self._now()
@@ -190,6 +202,7 @@ class EnrollmentService:
             now = now.replace(tzinfo=UTC)
         now = now.astimezone(UTC)
         with self._uow_factory() as uow:
+            business_id = self._resolve_business(uow, tenant_id)
             campaign = uow.campaigns.get(tenant_id=tenant_id, business_id=business_id, campaign_id=campaign_id)
             if campaign is None:
                 raise CampaignNotFoundError("campaign not found")

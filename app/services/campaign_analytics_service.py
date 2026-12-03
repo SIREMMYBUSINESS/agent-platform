@@ -5,6 +5,10 @@ from collections.abc import Callable
 from uuid import UUID
 
 from app.services.reply_service import CampaignReplyNotFoundError
+from app.services.campaign_service import CampaignConfigurationError
+from app.services.business_scope import (
+    BusinessScopeConfigurationError, BusinessScopeNotFoundError, resolve_tenant_business,
+)
 
 
 class CampaignAnalyticsService:
@@ -15,11 +19,17 @@ class CampaignAnalyticsService:
         self._uow_factory = uow_factory
 
     def get(self, campaign_id: UUID) -> dict:
-        if not self._business_id:
-            raise CampaignReplyNotFoundError("campaign is not available in trusted business scope")
         with self._uow_factory() as uow:
+            try:
+                business_id = resolve_tenant_business(
+                    uow, tenant_id=self._tenant_id, legacy_business_id=self._business_id,
+                ).id
+            except BusinessScopeNotFoundError as exc:
+                raise CampaignReplyNotFoundError(str(exc)) from exc
+            except BusinessScopeConfigurationError as exc:
+                raise CampaignConfigurationError(str(exc)) from exc
             result = uow.campaign_analytics.aggregate(
-                tenant_id=self._tenant_id, business_id=self._business_id,
+                tenant_id=self._tenant_id, business_id=business_id,
                 campaign_id=campaign_id,
             )
             if result is None:

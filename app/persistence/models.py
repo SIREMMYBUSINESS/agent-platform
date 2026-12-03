@@ -124,6 +124,10 @@ class ControlPlaneCredentialCopyAudit(SQLModel, table=True):
 
 class Tenant(SQLModel, table=True):
     __tablename__ = "tenants"
+    # The composite default-business FK is installed by regional migration
+    # 0042. It is intentionally not duplicated in SQLModel metadata because
+    # tenants and businesses already have a reverse ownership FK; doing so
+    # creates an ORM metadata cycle that SQLite test schemas cannot ALTER.
     __table_args__ = (PrimaryKeyConstraint("id", name="pk_tenants"),)
 
     id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
@@ -131,6 +135,7 @@ class Tenant(SQLModel, table=True):
     region: str = "US"
     default_timezone: str = "UTC"
     default_region_id: str = "us-east-1"
+    default_business_id: str | None = None
     supported_region_ids: list[str] = Field(default_factory=list, sa_column=Column(json_storage_type(), nullable=False, default=list))
     created_at: datetime = Field(
         default_factory=utc_now,
