@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import bearer, get_auth_uow_factory, get_authenticated_principal
 from app.auth.magic_link_mailer import SendGridMagicLinkMailer
+from app.auth.workspace_roles import workspace_session_digest
 from app.config import settings
 from app.security import AuthenticatedPrincipal
 
@@ -66,7 +67,14 @@ def _token(prefix: str) -> str:
 
 
 def _digest(token: str) -> str:
+    """Digest magic-link and login-ticket tokens; workspace sessions use HMAC."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _workspace_digest(token: str) -> str:
+    return workspace_session_digest(
+        token, bytes.fromhex(settings.workspace_session_digest_key),
+    )
 
 
 def _now() -> datetime:
@@ -204,7 +212,7 @@ def create_staging_owner_session(
             user_id=user.id,
             tenant_id=membership.tenant_id,
             membership_id=membership.id,
-            token_hash=_digest(raw_session_token),
+            token_hash=_workspace_digest(raw_session_token),
             issued_at=now,
             expires_at=session_expires_at,
         )
@@ -310,7 +318,7 @@ def create_workspace_session(
                 user_id=ticket.user_id,
                 tenant_id=membership.tenant_id,
                 membership_id=membership.id,
-                token_hash=_digest(raw_session_token),
+                token_hash=_workspace_digest(raw_session_token),
                 issued_at=now,
                 expires_at=session_expires_at,
             )
@@ -351,6 +359,6 @@ def logout_workspace_session(
     if principal.auth_source == "email_magic_link" and credential is not None:
         with uow_factory() as uow:
             uow.workspace_identity.revoke_workspace_session(
-                _digest(credential.credentials), revoked_at=_now(),
+                _workspace_digest(credential.credentials), revoked_at=_now(),
             )
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
