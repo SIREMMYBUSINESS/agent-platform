@@ -17,6 +17,7 @@ SETTING_ENV_VARS = (
     "DATABASE_URL_FILE",
     "CONTROL_DATABASE_URL",
     "CONTROL_DATABASE_URL_FILE",
+    "WORKSPACE_SESSION_DIGEST_KEY",
     "TENANT_REGION_ROUTING_ENABLED",
     "REDIS_URL_FILE",
     "PROVIDER_SECRETS_DIR",
@@ -29,6 +30,7 @@ SETTING_ENV_VARS = (
 def clear_settings_environment(monkeypatch):
     for name in SETTING_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("WORKSPACE_SESSION_DIGEST_KEY", "11" * 32)
 
 
 def test_settings_have_safe_local_defaults(monkeypatch):
@@ -218,6 +220,27 @@ def test_invalid_environment_settings_raise_clear_errors(monkeypatch, name, valu
         Settings(_env_file=None)
 
     assert message in str(error.value)
+
+
+def test_workspace_session_digest_key_is_required_and_validated(monkeypatch):
+    clear_settings_environment(monkeypatch)
+    assert Settings.model_fields["workspace_session_digest_key"].is_required()
+
+    monkeypatch.delenv("WORKSPACE_SESSION_DIGEST_KEY")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("WORKSPACE_SESSION_DIGEST_KEY", "not-a-hex-key")
+    with pytest.raises(ValidationError, match="hexadecimal encoding"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("WORKSPACE_SESSION_DIGEST_KEY", "ab" * 31)
+    with pytest.raises(ValidationError, match="at least 32 random bytes"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("WORKSPACE_SESSION_DIGEST_KEY", "AB" * 32)
+    settings = Settings(_env_file=None)
+    assert settings.workspace_session_digest_key == "ab" * 32
 
 
 def test_control_plane_api_keys_flag_default_is_off():
