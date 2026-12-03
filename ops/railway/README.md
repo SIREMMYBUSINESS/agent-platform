@@ -125,8 +125,15 @@ and [migration/recovery runbook](../runbooks/regional-tenant-migration-recovery.
      application region ID, matching the physical Railway region
    - `DATABASE_SSL_ROOT_CERT_B64` to the base64-encoded PEM root CA from the
      PostgreSQL service's `/var/lib/postgresql/data/certs/root.crt`
+   - `WORKSPACE_SESSION_DIGEST_KEY` as a secret variable containing at least
+     32 random bytes encoded as hexadecimal. Generate it with
+     `python -c "import secrets; print(secrets.token_hex(32))"`.
 
-   Keep `DATABASE_URL` in Railway variables. The API and worker entry points
+   Keep `DATABASE_URL` and `WORKSPACE_SESSION_DIGEST_KEY` in Railway's secret
+   variables. Use a separate key for production and staging, and the same
+   stable value across all processes or replicas that share the workspace
+   session database. Startup fails when the required key is missing. Do not
+   print the URL, CA value, or HMAC key, or commit any of them to the repository. The API and worker entry points
    move an injected URL into a private, read-only temporary file before loading
    production settings. They also materialize the CA into a private file and
    set `PGSSLROOTCERT` for libpq certificate verification. Do not print the URL
@@ -141,6 +148,11 @@ and [migration/recovery runbook](../runbooks/regional-tenant-migration-recovery.
 6. Configure `PROVIDER_SECRETS_DIR` and protected secret files only for
    services that need provider credentials. Keep those files out of Git and
    logs.
+
+Existing workspace-session rows containing plain SHA-256 digests will not
+verify after the HMAC implementation is deployed. Users must sign in again.
+Keep the key stable across routine deployments; intentionally rotating it
+invalidates all sessions created with the previous key.
 
 ## Verify
 
