@@ -181,12 +181,17 @@ def test_contact_timeline_endpoint_uses_default_and_fails_closed(business_scope_
         with TestClient(app) as client:
             tenant_holder["id"] = empty_tenant
             assert client.get(f"/contacts/{contact_id}/conversations").status_code == 404
+            assert client.get(f"/contacts/{contact_id}/timeline").status_code == 404
             tenant_holder["id"] = multi_tenant
             assert client.get(f"/contacts/{contact_id}/conversations").status_code == 503
+            assert client.get(f"/contacts/{contact_id}/timeline").status_code == 503
             tenant_holder["id"] = default_tenant
             response = client.get(f"/contacts/{contact_id}/conversations")
             assert response.status_code == 200
             assert response.json()["items"] == []
+            timeline = client.get(f"/contacts/{contact_id}/timeline")
+            assert timeline.status_code == 200
+            assert timeline.json()["items"] == []
     finally:
         app.dependency_overrides.clear()
 
