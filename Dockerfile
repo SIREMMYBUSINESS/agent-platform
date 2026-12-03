@@ -10,9 +10,10 @@ RUN if ! getent group 1000 >/dev/null; then groupadd --gid 1000 render-secrets; 
     useradd --system --uid 10001 --gid app --home-dir /app app && \
     usermod --append --groups 1000 app
 
-COPY pyproject.toml requirements.txt alembic.ini ./
+COPY pyproject.toml requirements.txt alembic.ini alembic-control.ini ./
 COPY app ./app
 COPY migrations ./migrations
+COPY control_migrations ./control_migrations
 COPY ops/staging/start.sh ./ops/staging/start.sh
 RUN python -m pip install --no-cache-dir -r requirements.txt .
 
