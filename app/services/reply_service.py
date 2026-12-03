@@ -43,7 +43,7 @@ class ReplyService:
         with self._uow_factory() as uow:
             try:
                 business_id = resolve_tenant_business(
-                    uow, tenant_id=tenant_id, legacy_business_id=self._business_id,
+                    uow, tenant_id=tenant_id, operation="campaign_reply", legacy_business_id=self._business_id,
                 ).id
             except BusinessScopeNotFoundError as exc:
                 raise CampaignReplyNotFoundError(str(exc)) from exc
