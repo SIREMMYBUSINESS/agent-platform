@@ -73,12 +73,17 @@ def test_unknown_sms_sender_is_recorded_without_message_body(monkeypatch):
     client, engine = _sms_client(monkeypatch)
     try:
         url = "/webhooks/sms?tenant_id=sms-edge-tenant&business_id=sms-edge-business"
+        payload = _payload(body="Please call me about my account")
         response = client.post(
-            url, data=_payload(body="Please call me about my account"),
-            headers={"X-Twilio-Signature": "verified"},
+            url, data=payload, headers={"X-Twilio-Signature": "verified"},
         )
-        assert response.status_code == 202
+        repeated = client.post(
+            url, data=payload, headers={"X-Twilio-Signature": "verified"},
+        )
+        assert response.status_code == repeated.status_code == 202
         assert response.json()["status"] == "unmatched_sender"
+        assert response.json()["duplicate"] is False
+        assert repeated.json()["duplicate"] is True
         with Session(engine) as session:
             row = session.exec(select(ProviderWebhookEvent)).one()
             assert row.event_type == "sms.unmatched_sender"
