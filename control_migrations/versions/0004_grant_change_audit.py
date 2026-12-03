@@ -2,6 +2,7 @@
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 revision = "ctrl_0004_grant_change_audit"
 down_revision = "ctrl_0003_copy_audit"
@@ -18,8 +19,8 @@ def upgrade() -> None:
         sa.Column("actor_id", sa.String(length=128), nullable=False),
         sa.Column("action", sa.String(length=32), nullable=False),
         sa.Column("role", sa.String(length=64), nullable=False),
-        sa.Column("previous_roles", sa.JSON(), nullable=False),
-        sa.Column("resulting_roles", sa.JSON(), nullable=False),
+        sa.Column("previous_roles", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False),
+        sa.Column("resulting_roles", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False),
         sa.Column("change_reference", sa.String(length=80), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.PrimaryKeyConstraint("id", name="pk_control_plane_grant_change_audits"),
