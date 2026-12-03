@@ -59,6 +59,14 @@ jobs:
           PY
       - name: Install repository dependencies
         run: python -m pip install --disable-pip-version-check .
+      - name: Create masked ephemeral configuration-only HMAC key
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::${digest}"
+          printf 'WORKSPACE_SESSION_DIGEST_KEY=%s\n' "$digest" >> "$GITHUB_ENV"
+          unset digest
       - name: Apply control-plane audit migration
         run: |
           python -m alembic -c alembic-control.ini upgrade head
