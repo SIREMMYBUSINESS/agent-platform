@@ -77,7 +77,7 @@ def test_business_resolver_prefers_tenant_default_over_legacy_and_isolates_tenan
     def resolve(tenant_id: str, legacy_id: str):
         with UnitOfWork(lambda: Session(engine)) as uow:
             return resolve_tenant_business(
-                uow, tenant_id=tenant_id, legacy_business_id=legacy_id,
+                uow, tenant_id=tenant_id, operation="test_scope", legacy_business_id=legacy_id,
             ).id
 
     assert resolve(tenant_one, one_other) == one_default
@@ -95,11 +95,11 @@ def test_business_resolver_fails_closed_for_zero_and_multiple_businesses(busines
 
     with UnitOfWork(lambda: Session(engine)) as uow:
         with pytest.raises(BusinessScopeNotFoundError):
-            resolve_tenant_business(uow, tenant_id=empty_tenant)
+            resolve_tenant_business(uow, tenant_id=empty_tenant, operation="test_scope")
     with UnitOfWork(lambda: Session(engine)) as uow:
         with pytest.raises(BusinessScopeConfigurationError, match="multiple businesses"):
             resolve_tenant_business(
-                uow, tenant_id=ambiguous_tenant, legacy_business_id=business_one,
+                uow, tenant_id=ambiguous_tenant, operation="test_scope", legacy_business_id=business_one,
             )
 
 
@@ -111,12 +111,13 @@ def test_legacy_fallback_is_logged_for_each_single_business_resolution(business_
     for _ in range(2):
         with UnitOfWork(lambda: Session(engine)) as uow:
             assert resolve_tenant_business(
-                uow, tenant_id=tenant_id, legacy_business_id=business_id,
+                uow, tenant_id=tenant_id, operation="legacy_fallback_test", legacy_business_id=business_id,
             ).id == business_id
 
     warnings = [record for record in caplog.records if "legacy_fallback_used" in record.message]
     assert len(warnings) == 2
-    assert all(tenant_id in record.message and business_id in record.message for record in warnings)
+    assert all("operation=legacy_fallback_test" in record.message for record in warnings)
+    assert all(tenant_id not in record.message and business_id not in record.message for record in warnings)
 
 
 def test_leads_endpoint_returns_404_503_and_200_from_tenant_business_state(business_scope_db):
