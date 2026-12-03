@@ -90,6 +90,7 @@ def copy_tenant_api_keys(*, tenant_id: str, actor_id: str, change_reference: str
                 control.api_keys.create(
                     principal_id=key["id"], tenant_id=key["tenant_id"], key_hash=key["key_hash"],
                     issued_at=key["issued_at"], expires_at=key["expires_at"],
+                    revoked=key["revoked"],
                 )
                 copied_keys += 1
             elif (existing.tenant_id != tenant_id or existing.key_hash != key["key_hash"]
