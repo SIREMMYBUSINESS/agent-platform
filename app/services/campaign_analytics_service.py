@@ -40,8 +40,18 @@ class CampaignAnalyticsService:
         if "workflow_executor" not in roles and "campaign_reader" not in roles:
             raise PermissionError("business funnel access denied")
         with self._uow_factory() as uow:
+            try:
+                default_business_id = resolve_tenant_business(
+                    uow, tenant_id=self._tenant_id, legacy_business_id=self._business_id,
+                ).id
+            except BusinessScopeNotFoundError as exc:
+                raise CampaignReplyNotFoundError(str(exc)) from exc
+            except BusinessScopeConfigurationError as exc:
+                raise CampaignConfigurationError(str(exc)) from exc
+            if business_id != default_business_id:
+                raise CampaignReplyNotFoundError("business not found")
             result = uow.campaign_analytics.aggregate_business_funnel(
-                tenant_id=self._tenant_id, business_id=business_id,
+                tenant_id=self._tenant_id, business_id=default_business_id,
             )
             if result is None:
                 raise CampaignReplyNotFoundError("business not found")
