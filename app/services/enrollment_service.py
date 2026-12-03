@@ -57,7 +57,7 @@ class EnrollmentService:
     def _resolve_business(self, uow: UnitOfWork, tenant_id: str) -> str:
         try:
             return resolve_tenant_business(
-                uow, tenant_id=tenant_id, legacy_business_id=self.business_id,
+                uow, tenant_id=tenant_id, operation="campaign_enrollment", legacy_business_id=self.business_id,
             ).id
         except BusinessScopeNotFoundError as exc:
             raise CampaignProvisioningError(str(exc)) from exc
