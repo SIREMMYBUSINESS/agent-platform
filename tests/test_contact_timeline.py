@@ -31,7 +31,10 @@ def contact_environment(monkeypatch):
     SQLModel.metadata.create_all(engine)
     keys = {tenant_id: generate_api_key() for tenant_id in ("tenant-a", "tenant-b")}
     with Session(engine) as session:
-        session.add_all([Tenant(id=tenant_id, name=tenant_id) for tenant_id in keys])
+        session.add_all([
+            Tenant(id="tenant-a", name="tenant-a", default_business_id="business-a"),
+            Tenant(id="tenant-b", name="tenant-b", default_business_id="business-b"),
+        ])
         session.flush()
         session.add_all([
             Business(id="business-a", tenant_id="tenant-a", name="Business A", vertical="general"),
