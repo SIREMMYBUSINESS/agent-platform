@@ -1,0 +1,75 @@
+name: Staging Tenant A control-plane credential provisioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: "Type exactly: PROVISION tenant-a-control-auth staging-queue-smoke-45c0655207074c0296ca853a4f32fbe3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-tenant-a-control-plane-provisioning
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    name: Assign Tenant A and copy its existing credentials (staging only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+    env:
+      ENVIRONMENT: staging
+      GITHUB_ENVIRONMENT: staging
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      CONTROL_DATABASE_URL: ${{ secrets.STAGING_CONTROL_DATABASE_URL }}
+      TENANT_DIRECTORY_PROVISIONING_ENABLED: "true"
+      CONTROL_PLANE_CREDENTIAL_MIGRATION_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate approval and staging database identity
+        env:
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          set -euo pipefail
+          test "$APPROVAL" = "PROVISION tenant-a-control-auth staging-queue-smoke-45c0655207074c0296ca853a4f32fbe3"
+          test -n "$DATABASE_URL"
+          test -n "$CONTROL_DATABASE_URL"
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          regional, control = urlsplit(os.environ["DATABASE_URL"]), urlsplit(os.environ["CONTROL_DATABASE_URL"])
+          rh, ch = (regional.hostname or "").lower(), (control.hostname or "").lower()
+          if not rh.endswith(".neon.tech") or rh != ch:
+              raise SystemExit("Both endpoints must belong to the same staging Neon project.")
+          if regional.path.strip("/") != "neondb":
+              raise SystemExit("Unexpected regional staging database.")
+          if control.path.strip("/") != "agent_platform_control_staging":
+              raise SystemExit("Unexpected control staging database.")
+          print("Staging database identity validated; secrets were not printed.")
+          PY
+      - name: Install repository-pinned application dependencies
+        run: python -m pip install --disable-pip-version-check .
+      - name: Create masked ephemeral configuration-only HMAC key
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::${digest}"
+          printf 'WORKSPACE_SESSION_DIGEST_KEY=%s\n' "$digest" >> "$GITHUB_ENV"
+          unset digest
+      - name: Apply control-plane migrations to staging only
+        run: |
+          python -m alembic -c alembic-control.ini upgrade head
+          python -m alembic -c alembic-control.ini current
+      - name: Provision fixed Tenant A assignment and copy credentials
+        env:
+          APPROVAL: ${{ inputs.approval }}
+        run: python -m scripts.staging_tenant_a_control_provision --approval "$APPROVAL"
