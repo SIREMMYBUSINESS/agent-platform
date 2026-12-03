@@ -12,6 +12,7 @@ os.environ.update(
         "INBOUND_TENANT_ID": "tenant-1",
         "LEAD_BUSINESS_ID": "business-1",
         "DATABASE_URL": "postgresql://localhost:5432/agent_platform",
+        "WORKSPACE_SESSION_DIGEST_KEY": "11" * 32,
         "REDIS_URL": "redis://localhost:6379/0",
     }
 )
