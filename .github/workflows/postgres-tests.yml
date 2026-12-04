@@ -44,6 +44,7 @@ jobs:
         run: >-
           python -m pytest -v -p no:cacheprovider
           tests/test_business_scope_resolution.py
+          tests/test_otel_dependency_compatibility.py
           tests/test_tenant_default_business_migration.py
           tests/test_migrations.py
       - name: Run opt-in PostgreSQL tests
