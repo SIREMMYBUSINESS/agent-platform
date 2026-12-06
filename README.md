@@ -515,7 +515,7 @@ Supported adapters include Twilio SMS and voice, SMTP email, Google Calendar, an
 
 #### Unmatched-sender SMS retention
 
-Unmatched-sender event data has a maximum retention period of 30 days from `created_at`. The operator CLI is tenant- and business-scoped, uses the same cutoff for legacy raw sender numbers and newer HMAC pseudonyms, and keeps only non-identifying event metadata after redaction. Its default is a dry run; review the aggregate count before using `--execute`. Execution appends one count-only `sms.unmatched_sender.redaction` event when rows are changed. A repeat execution is a no-op. No message body is stored and there is no automatic replay path; investigate a message through the Twilio Message Logs procedure instead.
+Unmatched-sender event data has a maximum retention period of 30 days from `created_at`. The operator CLI is tenant- and business-scoped, uses the same cutoff for legacy raw sender numbers, newer HMAC pseudonyms, and provider MessageSids. It replaces the old MessageSid idempotency key with an opaque row-derived key and keeps only non-identifying event metadata after redaction. Its default is a dry run; review the aggregate count before using `--execute`. Execution appends one count-only `sms.unmatched_sender.redaction` event when rows are changed. A repeat execution is a no-op. No message body is stored and there is no automatic replay path; investigate a message through the Twilio Message Logs procedure instead.
 
 Run this command as a protected deployment one-off or scheduled data-lifecycle job, with the application database credentials and both scope identifiers supplied through the deployment's protected execution context:
 
