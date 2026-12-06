@@ -89,10 +89,10 @@ def test_sms_retention_dry_run_changes_nothing():
         }
         with Session(engine) as session:
             old = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.id == old_id
+                ProviderWebhookEvent.event_key == "old-a"
             )).one()
             old_hmac = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.id == old_hmac_id
+                ProviderWebhookEvent.event_key == "old-hmac"
             )).one()
             assert old.payload["From"] == "+15550000001"
             assert old_hmac.payload["from_hmac_sha256"] == "a" * 64
@@ -126,10 +126,10 @@ def test_sms_retention_redacts_only_old_rows_in_exact_tenant_business_scope():
         }
         with Session(engine) as session:
             old = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.event_key == "old-a"
+                ProviderWebhookEvent.id == old_id
             )).one()
             old_hmac = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.event_key == "old-hmac"
+                ProviderWebhookEvent.id == old_hmac_id
             )).one()
             recent = session.exec(select(ProviderWebhookEvent).where(
                 ProviderWebhookEvent.event_key == "recent-a"
