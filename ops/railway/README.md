@@ -154,6 +154,56 @@ verify after the HMAC implementation is deployed. Users must sign in again.
 Keep the key stable across routine deployments; intentionally rotating it
 invalidates all sessions created with the previous key.
 
+## OpenTelemetry tracing
+
+The combined Railway `agent-platform` service runs the API and PostgreSQL queue
+worker in separate Python processes under one Railway service. Both processes
+must be launched through the OpenTelemetry Python agent so their spans inherit
+the W3C trace context started by Railway's edge.
+
+Install the distro and explicit instrumentors through the project dependencies.
+The worker image runs `opentelemetry-bootstrap -a install` after installing
+the application so instrumentations for any additional installed drivers are
+also discovered. The environment-scoped Railway service start command is:
+
+```sh
+sh -c 'opentelemetry-instrument python -m app.runtime_entry worker & exec opentelemetry-instrument python -m app.runtime_entry api'
+```
+
+Do not set `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, exporter protocol, exporter headers, or
+`OTEL_SERVICE_NAME` in application configuration. Railway supplies the OTLP
+endpoint, protocol, headers, service name, and service version when tracing is
+enabled. Keep the SDK's W3C `tracecontext` propagation defaults so incoming
+`traceparent` values continue the edge trace. The Railway receiver accepts
+traces only, so set `OTEL_METRICS_EXPORTER=none` and
+`OTEL_LOGS_EXPORTER=none` as service variables.
+
+### Tracing coverage
+
+| Runtime operation | Client / framework | Instrumentation |
+| --- | --- | --- |
+| Incoming API requests | FastAPI / Starlette | `opentelemetry-instrumentation-fastapi` |
+| SQLModel persistence | SQLAlchemy engine | `opentelemetry-instrumentation-sqlalchemy` |
+| PostgreSQL driver calls | psycopg 3 | `opentelemetry-instrumentation-psycopg` |
+| CRM/provider HTTP | Python `urllib.request` transport | `opentelemetry-instrumentation-urllib` |
+| Twilio REST HTTP | Requests transport used by the Twilio SDK | `opentelemetry-instrumentation-requests` |
+| Durable queue polling and task persistence | PostgreSQL through SQLModel / SQLAlchemy / psycopg 3 | SQLAlchemy and psycopg instrumentations above |
+
+The deployed queue is PostgreSQL-backed (`DatabaseQueuePoller`); APScheduler
+triggers polling and is not a separate remote queue. Redis and Celery are
+retained only in the deprecated compatibility module / optional test
+dependencies, and are not loaded by the current Railway start command. They
+therefore are not active production clients and are not instrumented by this
+change. HTTPX is also only an optional test dependency, not a production
+transport.
+
+Verify after a deployment by requesting an API route that reads PostgreSQL,
+then inspect Railway's tracing coverage. A server span alone is insufficient:
+the API trace should include PostgreSQL client spans; provider operations should
+produce HTTP client spans for the corresponding transport. Do not count Railway
+edge/proxy spans as application instrumentation.
+
 ## Verify
 
 - `/health` confirms the API process is running.
