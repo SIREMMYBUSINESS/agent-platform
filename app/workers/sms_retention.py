@@ -19,7 +19,7 @@ from app.persistence.unit_of_work import UnitOfWork
 RETENTION_DAYS = 30
 EVENT_TYPE = "sms.unmatched_sender"
 REDACTION_EVENT_TYPE = "sms.unmatched_sender.redaction"
-SENDER_FIELDS = ("From", "from_hmac_sha256")
+SENDER_FIELDS = ("From", "from_hmac_sha256", "MessageSid")
 
 
 def _scope_value(name: str, value: str) -> str:
@@ -41,9 +41,10 @@ def redact_unmatched_sender_events(
 ) -> dict[str, int | str]:
     """Redact sender identifiers from in-scope events older than 30 days.
 
-    Both the legacy raw From number and the newer HMAC pseudonym are removed
-    after the retention cutoff. Event metadata (MessageSid and body_length) is
-    retained. The only audit payload written is an aggregate count.
+    Raw From, the HMAC pseudonym, and the provider MessageSid are removed after
+    the retention cutoff. The old MessageSid idempotency key is replaced with
+    an opaque row-derived key; body_length and event status are retained. The
+    only audit payload written is an aggregate count.
     """
     tenant_id = _scope_value("tenant_id", tenant_id)
     business_id = _scope_value("business_id", business_id)
@@ -69,7 +70,8 @@ def redact_unmatched_sender_events(
         rows = list(uow.session.exec(statement).all())
         eligible = [
             row for row in rows
-            if any(field in (row.payload or {}) for field in SENDER_FIELDS)
+            if (any(field in (row.payload or {}) for field in SENDER_FIELDS)
+                or not row.event_key.startswith("redacted:"))
         ]
 
         if not dry_run and eligible:
@@ -78,6 +80,7 @@ def redact_unmatched_sender_events(
                 for field in SENDER_FIELDS:
                     payload.pop(field, None)
                 row.payload = payload
+                row.event_key = f"redacted:{row.id}"
                 uow.session.add(row)
 
             # This event intentionally contains only an aggregate count. It
