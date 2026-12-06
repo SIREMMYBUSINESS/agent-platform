@@ -130,8 +130,10 @@ def test_sms_retention_redacts_only_old_rows_in_exact_tenant_business_scope():
             other_tenant = session.exec(select(ProviderWebhookEvent).where(
                 ProviderWebhookEvent.event_key == "old-b"
             )).one()
-            assert old.payload == {"MessageSid": "SM-OLD-A", "body_length": 4}
-            assert old_hmac.payload == {"MessageSid": "SM-HMAC", "body_length": 7}
+            assert old.payload == {"body_length": 4}
+            assert old_hmac.payload == {"body_length": 7}
+            assert old.event_key == f"redacted:{old.id}"
+            assert old_hmac.event_key == f"redacted:{old_hmac.id}"
             assert recent.payload["From"] == "+15550000002"
             assert other_tenant.payload["From"] == "+15550000003"
 
@@ -141,6 +143,7 @@ def test_sms_retention_redacts_only_old_rows_in_exact_tenant_business_scope():
             assert audit.payload == {"redacted_event_count": 2}
             assert "+15550000001" not in repr(audit.payload)
             assert "SM-OLD-A" not in repr(audit.payload)
+            assert old.event_key != "old-a"
     finally:
         engine.dispose()
 
