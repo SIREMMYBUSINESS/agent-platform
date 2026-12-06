@@ -64,6 +64,7 @@ def redact_unmatched_sender_events(
                 ProviderWebhookEvent.created_at < cutoff,
             )
             .order_by(ProviderWebhookEvent.created_at, ProviderWebhookEvent.id)
+            .with_for_update(skip_locked=True)
         )
         rows = list(uow.session.exec(statement).all())
         eligible = [
