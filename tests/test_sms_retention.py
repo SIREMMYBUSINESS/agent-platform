@@ -89,10 +89,10 @@ def test_sms_retention_dry_run_changes_nothing():
         }
         with Session(engine) as session:
             old = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.event_key == "old-a"
+                ProviderWebhookEvent.id == old_id
             )).one()
             old_hmac = session.exec(select(ProviderWebhookEvent).where(
-                ProviderWebhookEvent.event_key == "old-hmac"
+                ProviderWebhookEvent.id == old_hmac_id
             )).one()
             assert old.payload["From"] == "+15550000001"
             assert old_hmac.payload["from_hmac_sha256"] == "a" * 64
@@ -106,6 +106,13 @@ def test_sms_retention_redacts_only_old_rows_in_exact_tenant_business_scope():
     now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
     _seed(engine, now=now)
     try:
+        with Session(engine) as session:
+            old_id = session.exec(select(ProviderWebhookEvent).where(
+                ProviderWebhookEvent.event_key == "old-a"
+            )).one().id
+            old_hmac_id = session.exec(select(ProviderWebhookEvent).where(
+                ProviderWebhookEvent.event_key == "old-hmac"
+            )).one().id
         result = redact_unmatched_sender_events(
             tenant_id="retention-tenant-a",
             business_id="retention-business-a",
