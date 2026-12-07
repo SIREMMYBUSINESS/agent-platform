@@ -418,6 +418,8 @@ class VoiceBookingService:
                                 response_text = (
                                     "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
                                     if language == "es" else
+                                    "Je ne peux pas confirmer un créneau disponible et sûr pour le moment. Je demanderai à l'équipe de vous recontacter."
+                                    if language == "fr" else
                                     "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
                                 )
                             else:
