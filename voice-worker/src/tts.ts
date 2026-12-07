@@ -62,5 +62,9 @@ export async function fetchGeneratedTtsAudio(
   if (!response.ok || !response.body) {
     throw new Error(`French TTS audio fetch failed (HTTP ${response.status})`);
   }
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.startsWith("audio/")) {
+    throw new Error("French TTS returned a non-audio response");
+  }
   return response;
 }
