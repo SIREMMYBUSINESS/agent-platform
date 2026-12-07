@@ -1,6 +1,8 @@
 """Inbound Twilio SMS edge-case coverage with durable event assertions."""
 
 from pathlib import Path
+import hashlib
+import hmac
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
@@ -69,8 +71,13 @@ def _payload(*, message_sid="SM" + "c" * 32, sender="+15559990001",
     }
 
 
-def test_unknown_sms_sender_is_recorded_without_message_body(monkeypatch):
+def test_unknown_sms_sender_is_recorded_without_raw_number_or_message_body(monkeypatch):
+    import app.routes.provider_ingress as ingress
+
     client, engine = _sms_client(monkeypatch)
+    test_hmac_key = "test-only-sms-hmac-key-material-with-at-least-32-bytes"
+    monkeypatch.setattr(ingress.settings, "sms_unmatched_sender_persistence_enabled", True)
+    monkeypatch.setattr(ingress.settings, "sms_unmatched_sender_hmac_key", test_hmac_key)
     try:
         url = "/webhooks/sms?tenant_id=sms-edge-tenant&business_id=sms-edge-business"
         payload = _payload(body="Please call me about my account")
@@ -87,17 +94,65 @@ def test_unknown_sms_sender_is_recorded_without_message_body(monkeypatch):
         with Session(engine) as session:
             row = session.exec(select(ProviderWebhookEvent)).one()
             assert row.event_type == "sms.unmatched_sender"
+            expected_digest = hmac.new(
+                test_hmac_key.encode("utf-8"), b"+15559990001", hashlib.sha256,
+            ).hexdigest()
             assert row.payload == {
                 "MessageSid": "SM" + "c" * 32,
-                "From": "+15559990001",
+                "from_hmac_sha256": expected_digest,
                 "body_length": len("Please call me about my account"),
             }
+            assert "From" not in row.payload
             assert "Body" not in row.payload
+            assert "+15559990001" not in repr(row.payload)
             assert row.status == "ignored"
     finally:
         client.close()
         engine.dispose()
 
+
+
+def test_unknown_sms_sender_persistence_is_disabled_by_default(monkeypatch):
+    import app.routes.provider_ingress as ingress
+
+    client, engine = _sms_client(monkeypatch)
+    monkeypatch.setattr(ingress.settings, "sms_unmatched_sender_persistence_enabled", False)
+    try:
+        url = "/webhooks/sms?tenant_id=sms-edge-tenant&business_id=sms-edge-business"
+        response = client.post(
+            url, data=_payload(sender="+15559990001"),
+            headers={"X-Twilio-Signature": "verified"},
+        )
+        assert response.status_code == 202
+        assert response.json() == {
+            "accepted": True, "duplicate": False, "persisted": False,
+            "status": "unmatched_sender",
+        }
+        with Session(engine) as session:
+            assert session.exec(select(ProviderWebhookEvent)).all() == []
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_unknown_sms_sender_persistence_fails_closed_without_hmac_key(monkeypatch):
+    import app.routes.provider_ingress as ingress
+
+    client, engine = _sms_client(monkeypatch)
+    monkeypatch.setattr(ingress.settings, "sms_unmatched_sender_persistence_enabled", True)
+    monkeypatch.setattr(ingress.settings, "sms_unmatched_sender_hmac_key", None)
+    try:
+        url = "/webhooks/sms?tenant_id=sms-edge-tenant&business_id=sms-edge-business"
+        response = client.post(
+            url, data=_payload(sender="+15559990001"),
+            headers={"X-Twilio-Signature": "verified"},
+        )
+        assert response.status_code == 503
+        with Session(engine) as session:
+            assert session.exec(select(ProviderWebhookEvent)).all() == []
+    finally:
+        client.close()
+        engine.dispose()
 
 def test_wrong_sms_destination_creates_sanitized_operator_event(monkeypatch):
     client, engine = _sms_client(monkeypatch)

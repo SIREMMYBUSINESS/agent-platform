@@ -150,10 +150,30 @@ async def inbound_sms(request: Request):
             tenant_id=tenant_id, business_id=business_id, channel="sms", address=sender,
         )
         if contact is None:
+            if not settings.sms_unmatched_sender_persistence_enabled:
+                logger.info("Twilio inbound SMS sender requires operator review", extra={
+                    "component": "provider_webhook", "operation": "sms_inbound_unmatched_sender",
+                    "outcome": "not_persisted", "reason": "persistence_disabled",
+                })
+                return {"accepted": True, "duplicate": False, "persisted": False,
+                        "status": "unmatched_sender"}
+
+            hmac_key = settings.sms_unmatched_sender_hmac_key
+            if not hmac_key:
+                logger.error("Twilio unmatched-sender persistence is enabled without its HMAC key", extra={
+                    "component": "provider_webhook", "operation": "sms_inbound_unmatched_sender",
+                    "outcome": "rejected", "reason": "hmac_key_missing",
+                })
+                raise HTTPException(503, "Unmatched-sender persistence is not configured")
+
+            sender_digest = hmac.new(
+                hmac_key.encode("utf-8"), sender.strip().encode("utf-8"), hashlib.sha256,
+            ).hexdigest()
             event, created = uow.provider_webhooks.record(
                 tenant_id=tenant_id, business_id=business_id, provider="twilio",
                 event_key=external_id, event_type="sms.unmatched_sender",
-                payload={"MessageSid": external_id, "From": sender, "body_length": len(body)},
+                payload={"MessageSid": external_id, "from_hmac_sha256": sender_digest,
+                         "body_length": len(body)},
                 status="ignored", result={"reason_code": "contact_not_provisioned"},
             )
             logger.info("Twilio inbound SMS sender requires operator review", extra={
@@ -162,7 +182,7 @@ async def inbound_sms(request: Request):
                 "event_id": str(event.id), "duplicate": not created,
             })
             return {"accepted": True, "duplicate": not created, "event_id": str(event.id),
-                    "status": "unmatched_sender"}
+                    "persisted": True, "status": "unmatched_sender"}
         contact_id = contact.id
         contact_name = contact.full_name
     if ReplyParserService().classify(body) == ReplyClassification.OPT_OUT:

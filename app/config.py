@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     optimization_min_sample_size: int = Field(default=30, ge=2, le=100000)
     optimization_confidence_threshold: float = Field(default=0.75, ge=0.5, le=1.0)
     optimization_dry_run: bool = False
+    # Unmatched-sender persistence is opt-in; never store raw sender numbers.
+    sms_unmatched_sender_persistence_enabled: bool = False
+    sms_unmatched_sender_hmac_key: str | None = Field(default=None, repr=False)
     public_app_url: str = "http://localhost:3000"
 
     # Required server-side HMAC key for workspace-session digests; no default.
@@ -75,6 +78,16 @@ class Settings(BaseSettings):
         if re.fullmatch(r"(?:[0-9a-fA-F]{2}){32,64}", value) is None:
             raise ValueError("must be hexadecimal encoding of at least 32 random bytes")
         return value.lower()
+
+    @field_validator("sms_unmatched_sender_hmac_key")
+    @classmethod
+    def validate_sms_unmatched_sender_hmac_key(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if len(value.encode("utf-8")) < 32:
+            raise ValueError("must contain at least 32 bytes of high-entropy key material")
+        return value
 
     @field_validator("app_name", "environment", "default_region", "inbound_tenant_id")
     @classmethod
