@@ -17,7 +17,8 @@ export async function fetchGeneratedTtsAudio(audioUrl:unknown,fetcher:typeof fet
   let url:URL;
   try{url=new URL(audioUrl);}catch{throw new Error("French TTS returned an invalid audio URL");}
   const host=url.hostname.toLowerCase();
-  const ipLiteral=host.includes(":")||/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host);
+  const ipv4Parts=host.split(".");
+  const ipLiteral=host.includes(":")||(ipv4Parts.length===4&&ipv4Parts.every(part=>/^\d{1,3}$/.test(part)));
   if(url.protocol!=="https:"||url.username||url.password||url.port||!host||ipLiteral||host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||!host.includes(".")) throw new Error("French TTS returned an unsafe audio URL");
   // Provider-supplied URLs must not redirect to an unvalidated destination.
   const response=await fetcher(url.toString(),{redirect:"error"});
