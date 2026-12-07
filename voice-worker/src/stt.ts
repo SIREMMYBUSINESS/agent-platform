@@ -108,15 +108,11 @@ export function detectTranscriptLanguage(alternative: Nova3Alternative): VoiceLa
     const language = baseLanguage(word.language);
     if (language) counts[language] += 1;
   }
-  if (counts.en || counts.es || counts.fr) {
-    const highestCount = Math.max(counts.en, counts.es, counts.fr);
-    const tiedLanguages = (Object.entries(counts) as Array<[VoiceLanguage, number]>)
-      .filter(([, count]) => count === highestCount)
-      .map(([language]) => language);
-    const rankedLanguage = (alternative.languages ?? [])
-      .map(baseLanguage)
-      .find((language): language is VoiceLanguage => Boolean(language) && tiedLanguages.includes(language));
-    return rankedLanguage ?? tiedLanguages[0] ?? "en";
+  if (counts.en || counts.es) {
+    if (counts.en === counts.es) {
+      return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0] as VoiceLanguage;
   }
   return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
 }

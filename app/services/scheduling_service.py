@@ -63,7 +63,6 @@ class SchedulingService:
             for phrase in (
                 "confirm", "yes", "that works", "book it", "accept the time",
                 "sí", "si", "claro", "de acuerdo", "está bien", "esta bien",
-                "oui", "d'accord", "je confirme", "ça marche", "ca marche", "parfait", "j'accepte",
                 "perfecto", "confirmar", "confirmo", "resérvelo", "reservelo", "acepto",
             )
         )
@@ -154,8 +153,8 @@ class SchedulingService:
         voice_mode: bool = False,
         language: str = "en",
     ) -> SchedulingResult | None:
-        if language not in {"en", "es", "fr"}:
-            raise ValueError("language must be 'en', 'es', or 'fr'")
+        if language not in {"en", "es"}:
+            raise ValueError("language must be 'en' or 'es'")
         services = uow.services.list_active(tenant_id=tenant_id, business_id=business_id)
         staff = uow.staff.list_active(tenant_id=tenant_id, business_id=business_id)
         if not services or not staff:
@@ -319,9 +318,6 @@ class SchedulingService:
                 f"Puedo programar su cita de {service.name} en estos horarios: {option_text}. "
                 "Diga el número del horario que prefiere."
                 if language == "es" else
-                f"Je peux vous proposer un rendez-vous pour {service.name} aux horaires suivants : {option_text}. "
-                "Dites le numéro de l'horaire qui vous convient."
-                if language == "fr" else
                 f"I can schedule your {service.name} at: {option_text}. "
                 "Please say the number of your preferred time."
             ) if voice_mode else
@@ -344,8 +340,8 @@ class SchedulingService:
         selection_text: str | None = None,
         language: str = "en",
     ) -> SchedulingResult | None:
-        if language not in {"en", "es", "fr"}:
-            raise ValueError("language must be 'en', 'es', or 'fr'")
+        if language not in {"en", "es"}:
+            raise ValueError("language must be 'en' or 'es'")
         proposed = (uow.appointments.get_for_tenant(
             tenant_id=tenant_id, business_id=business_id, appointment_id=appointment_id,
         ) if appointment_id is not None else uow.appointments.latest_proposed(
@@ -403,9 +399,7 @@ class SchedulingService:
             )
             if alternative is None:
                 return None
-            prefix = ("Ese horario ya no está disponible. " if language == "es" else
-                      "Cet horaire n'est plus disponible. " if language == "fr" else
-                      "That time is no longer available. ")
+            prefix = "Ese horario ya no está disponible. " if language == "es" else "That time is no longer available. "
             return SchedulingResult(appointment=alternative.appointment, response=prefix + alternative.response, reproposed=True)
         confirmed = uow.appointments.confirm(
             tenant_id=tenant_id, appointment_id=proposed.id
@@ -503,8 +497,6 @@ class SchedulingService:
             response=(
                 f"Su cita está confirmada para {local_time}."
                 if language == "es" else
-                f"Votre rendez-vous est confirmé pour {local_time}."
-                if language == "fr" else
                 f"Your appointment is confirmed for {local_time}."
             ),
         )
