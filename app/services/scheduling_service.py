@@ -344,8 +344,8 @@ class SchedulingService:
         selection_text: str | None = None,
         language: str = "en",
     ) -> SchedulingResult | None:
-        if language not in {"en", "es"}:
-            raise ValueError("language must be 'en' or 'es'")
+        if language not in {"en", "es", "fr"}:
+            raise ValueError("language must be 'en', 'es', or 'fr')
         proposed = (uow.appointments.get_for_tenant(
             tenant_id=tenant_id, business_id=business_id, appointment_id=appointment_id,
         ) if appointment_id is not None else uow.appointments.latest_proposed(
