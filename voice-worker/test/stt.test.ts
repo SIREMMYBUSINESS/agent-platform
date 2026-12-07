@@ -196,3 +196,18 @@ test("supported language detection falls back to English when tags are absent", 
   });
   assert.equal(completed?.language, "en");
 });
+
+
+test("completed Nova-3 transcripts preserve French as the response language",()=>{
+ const completed=getCompletedTranscript({is_final:true,speech_final:true,channel:{alternatives:[{transcript:"Je voudrais prendre un rendez-vous",languages:["fr"]}]}});
+ assert.equal(completed?.language,"fr");
+});
+test("French wins code-switching when its per-word count is highest",()=>{
+ const completed=getCompletedTranscript({is_final:true,speech_final:true,channel:{alternatives:[{transcript:"I would like un rendez-vous demain",languages:["en","fr"],words:[{language:"en"},{language:"fr"},{language:"fr"},{language:"fr-FR"},{language:"fr"}]}]}});
+ assert.equal(completed?.language,"fr");
+});
+test("language is recalculated for each completed utterance as callers switch",()=>{
+ const utterances=[["I need an appointment","en"],["Quiero una cita","es"],["Je voudrais un rendez-vous","fr"],["Can you help me?","en"]];
+ const observed=utterances.map(([transcript,language])=>getCompletedTranscript({is_final:true,speech_final:true,channel:{alternatives:[{transcript,languages:[language]}]}})?.language);
+ assert.deepEqual(observed,["en","es","fr","en"]);
+});
