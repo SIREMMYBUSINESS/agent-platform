@@ -623,3 +623,34 @@ td strong, td small { display: block; } td strong { color: #29443e; font-size: 1
   .availability-form-footer { align-items: stretch; flex-direction: column; }
   .availability-form-footer .primary-button { width: 100%; }
 }
+
+
+/* Public landing-page accessibility polish */
+.marketing-button,
+.marketing-text-link,
+.solution-card,
+.solution-links a,
+.marketing-footer a {
+  -webkit-tap-highlight-color: transparent;
+}
+.marketing-button:focus-visible,
+.marketing-text-link:focus-visible,
+.solution-card:focus-visible,
+.solution-links a:focus-visible,
+.marketing-footer a:focus-visible {
+  outline: 3px solid #24887b;
+  outline-offset: 4px;
+}
+.marketing-button {
+  transition: background-color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .marketing-button,
+  .solution-card {
+    transition: none;
+  }
+  .marketing-button:hover,
+  .solution-card:hover {
+    transform: none;
+  }
+}
