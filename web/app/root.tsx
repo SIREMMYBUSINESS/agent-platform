@@ -42,7 +42,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </> : <>
               <NavLink to="/ai-receptionist/" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Solutions</NavLink>
               <NavLink to="/onboarding" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Get started</NavLink>
-              <NavLink to="/dashboard" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Workspace</NavLink>
+              <NavLink to="/login" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Sign in</NavLink>
             </>}
           </div>
         </nav>
