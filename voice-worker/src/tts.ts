@@ -16,8 +16,11 @@ export async function fetchGeneratedTtsAudio(audioUrl:unknown,fetcher:typeof fet
   if(typeof audioUrl!=="string") throw new Error("French TTS did not return an audio URL");
   let url:URL;
   try{url=new URL(audioUrl);}catch{throw new Error("French TTS returned an invalid audio URL");}
-  if(url.protocol!=="https:"||url.username||url.password||url.port||!url.hostname||url.hostname==="localhost"||url.hostname.endsWith(".localhost")||url.hostname.endsWith(".local")) throw new Error("French TTS returned an unsafe audio URL");
-  const response=await fetcher(url.toString());
+  const host=url.hostname.toLowerCase();
+  const ipLiteral=host.includes(":")||/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host);
+  if(url.protocol!=="https:"||url.username||url.password||url.port||!host||ipLiteral||host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||!host.includes(".")) throw new Error("French TTS returned an unsafe audio URL");
+  // Provider-supplied URLs must not redirect to an unvalidated destination.
+  const response=await fetcher(url.toString(),{redirect:"error"});
   if(!response.ok||!response.body) throw new Error(`French TTS audio fetch failed (HTTP ${response.status})`);
   const contentType=response.headers.get("content-type")?.toLowerCase()??"";
   if(!contentType.startsWith("audio/")) throw new Error("French TTS returned a non-audio response");
