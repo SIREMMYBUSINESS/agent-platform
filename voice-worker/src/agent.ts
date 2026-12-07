@@ -7,6 +7,7 @@ import { redirectCallToFallback } from "./call-fallback";
 import { decodeMulaw8kToLinear16k } from "./audio";
 import { processVoiceBookingTurn } from "./booking";
 import { TwilioPlaybackAcks } from "./playback";
+import { fetchGeneratedTtsAudio, getVoiceTtsConfig } from "./tts";
 import { canAcceptConsentDigit, consentOutcomeForDigit, hasAffirmativeTranscriptionConsent, mayForwardMedia, mayPersistTranscript } from "./consent";
 import {
   closeSocketSafely,
@@ -20,8 +21,6 @@ import {
 
 // ---- Model contracts: verify against the live Workers AI model schemas before production. ----
 const LLM_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const TTS_MODEL_EN = "@cf/deepgram/aura-2-en";
-const TTS_MODEL_ES = "@cf/deepgram/aura-2-es";
 // -----------------------------------------------------------------------------------------------
 
 const MAX_CALL_SECONDS = 15 * 60;
@@ -49,7 +48,6 @@ En cas d’urgence médicale ou de sécurité, demandez à la personne de raccro
 } as const;
 
 const GREETING_EN = "Thanks for calling. How can I help you today?";
-const GREETING_ES = "Gracias por llamar. ¿En qué puedo ayudarle hoy?";
 const TRANSCRIPTION_DISCLOSURE_EN =
   "This call may be transcribed live. It is stored up to 30 days, then deleted. Press 1 to agree or 2 to decline. Without a choice, transcription stays off.";
 const TRANSCRIPTION_DISCLOSURE_ES =
@@ -236,8 +234,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
       try {
         await this.openStt(conn);
         console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "persisted" }));
+        // Keep one short opening; subsequent replies follow each completed utterance.
         await this.say(conn, GREETING_EN, "en");
-        await this.say(conn, GREETING_ES, "es");
       } catch (error) {
         logStreamFailure("stt_open", error);
         await this.fallback(conn);
@@ -335,8 +333,8 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     try {
       await this.openStt(conn);
       console.log(JSON.stringify({ event: "stream_stt_open_ok", consent: "accepted" }));
+      // Keep one short opening; subsequent replies follow each completed utterance.
       await this.say(conn, GREETING_EN, "en");
-      await this.say(conn, GREETING_ES, "es");
     } catch (error) {
       logStreamFailure("stt_open", error);
       await this.fallback(conn);
@@ -498,7 +496,9 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
         // let the generic LLM imply that no booking exists or invent availability.
         const unavailable = language === "es"
           ? "No pude verificar el resultado de su solicitud. No confirmaré un horario sin comprobar la agenda. Pediré al equipo que se comunique con usted."
-          : "I could not verify the result of that request. I will not confirm a time without checking the schedule. Please ask the team to follow up with you.";
+          : language === "fr"
+            ? "Je n’ai pas pu vérifier le résultat de votre demande. Je ne confirmerai aucun horaire sans consulter le calendrier. Je demanderai à l’équipe de vous recontacter."
+            : "I could not verify the result of that request. I will not confirm a time without checking the schedule. Please ask the team to follow up with you.";
         this.history.push({ role: "assistant", content: unavailable });
         this.saveTranscript("assistant", unavailable);
         await this.say(conn, unavailable, language);
@@ -534,13 +534,21 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     this.speakStartedAt = Date.now();
     this.setState({ ...this.state, speaking: true });
     try {
-      const ttsModel = language === "es" ? TTS_MODEL_ES : TTS_MODEL_EN;
-      const speaker = language === "es" ? "aquila" : "luna";
-      const audio = await this.env.AI.run(
-        ttsModel as keyof AiModels,
-        { text, speaker, encoding: "mulaw", container: "none", sample_rate: 8000 } as never,
-        { returnRawResponse: true } as never,
-      ) as unknown as Response;
+      const ttsConfig = getVoiceTtsConfig(language);
+      let audio: Response;
+      if (ttsConfig.mode === "workers-ai") {
+        audio = await this.env.AI.run(
+          ttsConfig.model as keyof AiModels,
+          { text, speaker: ttsConfig.speaker, encoding: "mulaw", container: "none", sample_rate: 8000 } as never,
+          { returnRawResponse: true } as never,
+        ) as unknown as Response;
+      } else {
+        const generated = await this.env.AI.run(
+          ttsConfig.model as keyof AiModels,
+          { text, language: ttsConfig.language, voice_id: ttsConfig.voiceId, output_format: ttsConfig.outputFormat } as never,
+        ) as { result?: { audio?: unknown } };
+        audio = await fetchGeneratedTtsAudio(generated?.result?.audio);
+      }
       const reader = audio.body?.getReader();
       if (!reader) throw new Error("Workers AI TTS returned no audio body");
       while (this.state.speaking && !this.ending) {
