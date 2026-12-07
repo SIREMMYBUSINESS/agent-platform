@@ -26,7 +26,7 @@ test("French TTS rejects failed or non-audio responses",async()=>{
 });
 
 test("French TTS fetch forbids redirects to unvalidated destinations",async()=>{
- let redirectMode:RequestRedirect|undefined;
+ let redirectMode:string|undefined;
  await fetchGeneratedTtsAudio("https://audio.example.test/a",async(_url,init)=>{redirectMode=init?.redirect;return new Response(new Uint8Array([0xff]),{headers:{"content-type":"audio/basic"}});});
  assert.equal(redirectMode,"error");
  await assert.rejects(fetchGeneratedTtsAudio("https://127.0.0.1/a",async()=>new Response("no")),/unsafe audio URL/);
