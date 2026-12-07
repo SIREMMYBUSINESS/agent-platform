@@ -59,11 +59,13 @@ After the caller has affirmatively consented and the platform has persisted that
 Appointment availability, proposals and confirmations are handled by the platform's existing tenant-scoped scheduler. The Worker speaks a returned booking response; it does not generate availability or create appointments itself. Other questions fall back to the standard receptionist. The backend stores only a keyed input digest and booking outcome for turn idempotency, not the spoken utterance. Spoken transcripts remain in the Durable Object's existing transcript store and its configured 30-day retention/purge flow.
 
 
-## English and Spanish calls
+## English, Spanish and French calls
 
-Nova-3 runs in multilingual mode with English and Spanish language hints. Each completed utterance carries the detected dominant language, including per-word voting for code-switched speech, into the existing voice-booking endpoint and the language-specific receptionist prompt. Spanish intent, urgency, service and slot selection, staff hand-off, and confirmation responses use the same tenant-scoped scheduler and idempotent call-turn records. Audio replies use the corresponding Aura-2 English or Spanish model.
+Nova-3 runs in multilingual mode with English, Spanish and French language hints. Each completed utterance carries its detected dominant language, including per-word voting for code-switched speech, into the language-specific receptionist prompt. Language is selected independently for every completed utterance, so a caller can switch between English, Spanish and French during a call without a sticky session language. The opening greeting after consent is a single short English greeting; the agent's later replies follow the caller's detected language.
 
-The call disclosure is spoken in both English and Spanish before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
+English and Spanish audio replies retain their existing Deepgram Aura-2 voices. French replies use xAI Grok TTS through Cloudflare's AI binding with French language selection and G.711 μ-law output at 8 kHz for Twilio Media Streams. Grok TTS is a third-party model and is billed per character; this path must be validated in staging before any production use. The French voice uses the documented warm `ara` voice. Automated tests verify language/model selection, the telephony output parameters, and safe audio-URL retrieval; they do not make a live paid TTS request.
+
+The call disclosure remains spoken in both English and Spanish before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
 
 
 ### Outbound playback acknowledgement
