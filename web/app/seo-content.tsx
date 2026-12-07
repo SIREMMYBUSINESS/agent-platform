@@ -310,7 +310,7 @@ export function SeoLandingPage({ page }: { page: SeoPage }) {
         <div className="section-title"><p className="eyebrow">Explore the platform</p><h2 id="solutions-title">Other ways to use the agent platform.</h2></div>
         <div className="solution-links">{seoPages.filter((item) => item.path !== page.path).map((item) => <a key={item.path} href={item.path}>{item.eyebrow}<span aria-hidden="true">↗</span></a>)}</div>
       </section>
-      <footer className="marketing-footer"><span>Agent Platform</span><div><a href="/onboarding">Onboarding</a><a href="/dashboard">Workspace</a></div><p>Review provider readiness, policy rules, and handoff behavior before using an agent with customers.</p></footer>
+      <footer className="marketing-footer"><span>Agent Platform</span><div><a href="/onboarding">Onboarding</a><a href="/login">Sign in</a></div><p>Review provider readiness, policy rules, and handoff behavior before using an agent with customers.</p></footer>
     </main>
   );
 }
@@ -324,7 +324,7 @@ export function MarketingHome() {
       </section>
       <section className="marketing-section"><div className="section-title"><p className="eyebrow">Solutions</p><h2>One Platform. Multiple Intelligent Workflows.</h2><p>Manage customer conversations, lead capture, appointment requests, and sales follow-up through one connected platform.</p></div><div className="solution-grid">{seoPages.map((page) => <a className="solution-card" href={page.path} key={page.path}><span>{page.eyebrow}</span><h3>{page.headline}</h3><p>{page.description}</p><strong>Explore solution <span aria-hidden="true">→</span></strong></a>)}</div></section>
       <section className="bottom-cta"><div><p className="eyebrow">Workspace setup</p><h2>Ready to configure your business workflow?</h2><p>A provisioned workspace API key with the business_onboarder permission is required to load a template, configure your team, and review readiness checks.</p></div><a className="marketing-button" href="/login?returnTo=%2Fonboarding">Connect with API key</a></section>
-      <footer className="marketing-footer"><span>Agent Platform</span><div><a href="/onboarding">Onboarding</a><a href="/dashboard">Workspace</a></div><p>Review provider readiness, policy rules, and handoff behavior before using an agent with customers.</p></footer>
+      <footer className="marketing-footer"><span>Agent Platform</span><div><a href="/onboarding">Onboarding</a><a href="/login">Sign in</a></div><p>Review provider readiness, policy rules, and handoff behavior before using an agent with customers.</p></footer>
     </main>
   );
 }
