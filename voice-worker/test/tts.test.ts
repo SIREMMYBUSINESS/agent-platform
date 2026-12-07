@@ -53,3 +53,14 @@ test("French TTS fails closed when the generated audio URL cannot be fetched", a
     /audio fetch failed \(HTTP 404\)/,
   );
 });
+
+
+test("French TTS rejects an HTML or JSON response instead of streaming it to Twilio", async () => {
+  await assert.rejects(
+    fetchGeneratedTtsAudio(
+      "https://audio.example.test/a",
+      async () => new Response("<html>error</html>", { headers: { "content-type": "text/html" } }),
+    ),
+    /non-audio response/,
+  );
+});
