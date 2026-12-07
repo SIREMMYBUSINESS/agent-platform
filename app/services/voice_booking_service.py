@@ -103,12 +103,13 @@ class VoiceBookingService:
     @staticmethod
     def _appointment_change_request(utterance: str) -> bool:
         normalized = " ".join(utterance.casefold().split())
-        if re.search(r"\b(cancel|reschedule|cancelar|reprogramar)\b", normalized):
+        if re.search(r"\b(cancel|reschedule|cancelar|reprogramar|annuler|reporter|décaler|decaler)\b", normalized):
             return True
         return any(term in normalized for term in (
             "move my appointment", "move appointment", "change my appointment",
             "change the appointment", "change appointment", "cambiar mi cita",
             "cambiar la cita", "mover mi cita", "modificar mi cita",
+            "annuler mon rendez-vous", "reporter mon rendez-vous", "déplacer mon rendez-vous", "modifier mon rendez-vous",
         ))
 
     @staticmethod
@@ -137,6 +138,8 @@ class VoiceBookingService:
         choices = "; ".join(f"{index}) {row.name}" for index, row in enumerate(ordered, 1))
         if language == "es":
             return f"¿Qué servicio desea reservar? Ofrecemos: {choices}. Diga el número o el nombre del servicio."
+        if language == "fr":
+            return f"Quel service souhaitez-vous réserver ? Nous proposons : {choices}. Dites le numéro ou le nom du service."
         return f"Which service would you like to book? We offer: {choices}. Please say the number or the service name."
 
     @staticmethod
@@ -161,8 +164,8 @@ class VoiceBookingService:
         self, *, tenant_id: str, business_id: str, call_sid: str,
         caller_phone: str, turn_index: int, utterance: str, language: str = "en",
     ) -> VoiceBookingSnapshot:
-        if language not in {"en", "es"}:
-            raise ValueError("language must be 'en' or 'es'")
+        if language not in {"en", "es", "fr"}:
+            raise ValueError("language must be 'en', 'es', or 'fr'")
         cleaned = " ".join(utterance.split())
         if not cleaned or len(cleaned) > 4000:
             raise ValueError("utterance must contain 1 to 4000 characters")
@@ -291,6 +294,8 @@ class VoiceBookingService:
                                 response_text = (
                                     "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
                                     if language == "es" else
+                                    "Je ne peux pas confirmer un créneau disponible et sûr pour le moment. Je demanderai à l'équipe de vous recontacter."
+                                    if language == "fr" else
                                     "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
                                 )
                             else:
@@ -317,6 +322,8 @@ class VoiceBookingService:
                     response_text = (
                         "He avisado al equipo. Si se trata de una emergencia médica o de seguridad inmediata, cuelgue y llame ahora a los servicios de emergencia locales."
                         if language == "es" else
+                        "J'ai alerté l'équipe. En cas d'urgence médicale ou de sécurité immédiate, raccrochez et appelez les services d'urgence locaux."
+                        if language == "fr" else
                         "I have flagged this for the team. If this is an immediate medical or safety emergency, "
                         "please hang up and contact your local emergency services now."
                     )
@@ -340,6 +347,8 @@ class VoiceBookingService:
                     response_text = (
                         "Puedo pedir al equipo que le ayude a cambiar o cancelar una cita existente. Ya les he enviado su solicitud para que se comuniquen con usted."
                         if language == "es" else
+                        "Je peux demander a l'equipe de vous aider a modifier ou annuler un rendez-vous existant. Je lui ai transmis votre demande afin qu'elle vous recontacte."
+                        if language == "fr" else
                         "I can ask the team to help change or cancel an existing appointment. "
                         "I have passed your request to them for follow-up."
                     )
@@ -363,6 +372,8 @@ class VoiceBookingService:
                         response_text = (
                             "Ya le ofrecí horarios para esta llamada. Diga el número de la opción que prefiere o pida que el equipo se comunique con usted."
                             if language == "es" else
+                            "Je vous ai deja propose des horaires pour cet appel. Dites le numero de l'option souhaitee ou demandez a l'equipe de vous recontacter."
+                            if language == "fr" else
                             "I already offered appointment times for this call. Please say the number of your "
                             "preferred option, or ask me to have the team follow up."
                         )
@@ -407,6 +418,8 @@ class VoiceBookingService:
                                 response_text = (
                                     "No puedo confirmar un horario disponible y seguro en este momento. Pediré al equipo que se comunique con usted."
                                     if language == "es" else
+                                    "Je ne peux pas confirmer un créneau disponible et sûr pour le moment. Je demanderai à l'équipe de vous recontacter."
+                                    if language == "fr" else
                                     "I cannot confirm a safe available time right now. I will ask the team to follow up with you."
                                 )
                             else:
@@ -440,6 +453,8 @@ class VoiceBookingService:
                         response_text = (
                             "No tengo una opción de cita activa para esta llamada. ¿Desea que le ofrezca horarios?"
                             if language == "es" else
+                            "Je n'ai pas de proposition de rendez-vous active pour cet appel. Souhaitez-vous que je vous propose des horaires ?"
+                            if language == "fr" else
                             "I do not have an active appointment choice for this call. Would you like me to offer times?"
                         )
                         workflow_state = conversation.workflow_state if conversation else None

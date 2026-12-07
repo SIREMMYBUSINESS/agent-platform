@@ -55,3 +55,34 @@ def test_spanish_confirmation_tokens_match_whole_words_only():
     assert SchedulingService.is_confirmation("Si, por favor")
     assert not SchedulingService.is_confirmation("What are your business hours?")
     assert not SchedulingService.is_confirmation("Necesito reprogramar mi cita")
+
+
+
+def test_receptionist_classifies_french_booking_and_local_preferences():
+    result = ReceptionistIntakeService().classify(
+        "Je voudrais prendre un rendez-vous pour Consultation lundi matin",
+        service_names=("Consultation", "Follow-up"),
+    )
+    assert result.intent == "appointment"
+    assert result.entities["weekday_preference"] == 0
+    assert result.entities["time_preference"] == ["06:00:00", "12:00:00"]
+    assert result.entities["service_type"] == "Consultation"
+
+
+def test_receptionist_prioritizes_french_emergencies_and_understands_confirmation():
+    from app.services.scheduling_service import SchedulingService
+
+    service = ReceptionistIntakeService()
+    urgent = service.classify("J'ai une urgence et une douleur intense")
+    confirmation = service.classify("Oui, je confirme")
+    assert (urgent.intent, urgent.priority) == ("urgent", "urgent")
+    assert confirmation.intent == "appointment_confirmation"
+    assert SchedulingService.is_confirmation("Oui, je confirme")
+    assert SchedulingService.selection_index("option 2") == 1
+
+
+def test_french_voice_booking_change_requests_are_handed_to_staff():
+    from app.services.voice_booking_service import VoiceBookingService
+
+    assert VoiceBookingService._appointment_change_request("Je voudrais annuler mon rendez-vous")
+    assert VoiceBookingService._appointment_change_request("Je dois reporter mon rendez-vous")
