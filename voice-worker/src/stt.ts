@@ -115,7 +115,8 @@ export function detectTranscriptLanguage(alternative: Nova3Alternative): VoiceLa
       .map(([language]) => language);
     const rankedLanguage = (alternative.languages ?? [])
       .map(baseLanguage)
-      .find((language): language is VoiceLanguage => Boolean(language) && tiedLanguages.includes(language));
+      .filter((language): language is VoiceLanguage => language !== undefined)
+      .find((language) => tiedLanguages.includes(language));
     return rankedLanguage ?? tiedLanguages[0] ?? "en";
   }
   return (alternative.languages ?? []).map(baseLanguage).find(Boolean) ?? "en";
