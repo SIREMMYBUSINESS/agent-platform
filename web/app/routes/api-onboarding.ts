@@ -51,7 +51,10 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   try {
     const response = await platformFetch(input.path, apiKey, String(input.method), input.body);
-    return new Response(await response.arrayBuffer(), {
+    const body = response.status === 204 || response.status === 205 || response.status === 304
+      ? null
+      : await response.arrayBuffer();
+    return new Response(body, {
       status: response.status,
       headers: {
         "Cache-Control": "private, no-store",

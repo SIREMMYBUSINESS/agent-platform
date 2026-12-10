@@ -82,11 +82,23 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       settle(platformRequest<ConversationListResponse>(contactPath + "/conversations", apiKey)),
       settle(platformRequest<TimelineResponse>(contactPath + "/timeline?" + timelineParams.toString(), apiKey)),
     ]);
-    for (const result of [conversationsResult, timelineResult]) {
-      if (result.ok) continue;
-      if (result.error instanceof PlatformRequestError && result.error.kind === "redirected") {
+    const results = [conversationsResult, timelineResult];
+    // Precedence matches the original Promise.all flow exactly:
+    // 0. a network failure rejected Promise.all, so it wins and falls to the generic error;
+    // 1. unexpected cross-origin redirects, checked for both responses first;
+    // 2. 401 (login) and 404 (not available), in request order;
+    // 3. other API errors, mapped to the first failing HTTP status (conversations first);
+    // 4. anything left (invalid JSON body) falls to the generic error.
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformRequestError && result.error.kind === "connection") throw result.error;
+    }
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformRequestError && result.error.kind === "redirected") {
         return failed("The staging API redirected to an unexpected host.");
       }
+    }
+    for (const result of results) {
+      if (result.ok) continue;
       if (result.error instanceof PlatformApiError && result.error.status === 401) {
         return redirect("/login?reason=expired&returnTo=" + encodeURIComponent(returnTo));
       }
@@ -94,12 +106,13 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
         return failed("This contact is not available in the active tenant and business scope.");
       }
     }
-    for (const result of [conversationsResult, timelineResult]) {
-      if (result.ok) continue;
-      if (result.error instanceof PlatformApiError) {
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformApiError) {
         return failed("The contact timeline service returned HTTP " + result.error.status + ".");
       }
-      throw result.error;
+    }
+    for (const result of results) {
+      if (!result.ok) throw result.error;
     }
     if (!conversationsResult.ok || !timelineResult.ok) throw new Error("Invalid response");
     const conversations = conversationsResult.value;
