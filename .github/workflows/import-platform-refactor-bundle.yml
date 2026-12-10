@@ -1,0 +1,91 @@
+name: One-time platform refactor bundle import
+
+on:
+  push:
+    branches:
+      - automation/import-platform-refactor-bundle-20261210
+    paths:
+      - ".github/workflows/import-platform-refactor-bundle.yml"
+      - "automation/platform-refactor.bundle.b64.part*"
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    name: Verify and fast-forward refactor branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      TARGET_BRANCH: refactor/web-lockfile-platform-client
+      EXPECTED_REMOTE: 4930dcd044893ce10607aa87f1ede5c142c9b853
+      PREREQUISITE: 3af4ac5b0ded11172b832d97f7587ac469817541
+      FINAL_COMMIT: 905aead94624ef69140688f99cd6ce189a8e6400
+      FINAL_TREE: f99aef45dbaeb88b451c97377ad503cf6d59b415
+      EXPECTED_BUNDLE_SHA256: 147570abe40dc1254db725d8b0d6ba0005b054d58348386c913ca3c500c12b9d
+    steps:
+      - name: Check out importer branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Confirm one-use importer ref
+        shell: bash
+        run: |
+          test "$GITHUB_REF" = "refs/heads/automation/import-platform-refactor-bundle-20261210"
+
+      - name: Reassemble and verify bundle bytes
+        shell: bash
+        run: |
+          cat automation/platform-refactor.bundle.b64.part* | tr -d '\n' | base64 --decode > "$RUNNER_TEMP/platform-refactor.bundle"
+          printf '%s  %s\n' "$EXPECTED_BUNDLE_SHA256" "$RUNNER_TEMP/platform-refactor.bundle" | sha256sum --check
+
+      - name: Verify ancestry and exact target commit
+        shell: bash
+        run: |
+          git fetch origin "refs/heads/main:refs/remotes/origin/main"
+          git fetch origin "refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
+
+          test "$(git rev-parse refs/remotes/origin/main)" = "$PREREQUISITE"
+          test "$(git rev-parse refs/remotes/origin/$TARGET_BRANCH)" = "$EXPECTED_REMOTE"
+          git merge-base --is-ancestor "$EXPECTED_REMOTE" "$PREREQUISITE"
+
+          git bundle verify "$RUNNER_TEMP/platform-refactor.bundle"
+          git fetch "$RUNNER_TEMP/platform-refactor.bundle" "refs/heads/$TARGET_BRANCH:refs/bundle/imported"
+
+          test "$(git rev-parse refs/bundle/imported)" = "$FINAL_COMMIT"
+          test "$(git rev-parse 'refs/bundle/imported^{tree}')" = "$FINAL_TREE"
+          git merge-base --is-ancestor "$EXPECTED_REMOTE" refs/bundle/imported
+          git merge-base --is-ancestor "$PREREQUISITE" refs/bundle/imported
+
+      - name: Push target branch (non-force fast-forward only)
+        shell: bash
+        run: |
+          git push origin "refs/bundle/imported:refs/heads/$TARGET_BRANCH"
+
+      - name: Dispatch existing web validation workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh workflow run web-check.yml --repo "$GITHUB_REPOSITORY" --ref "$TARGET_BRANCH"
+
+      - name: Wait for web validation result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          run_id=""
+          for attempt in {1..30}; do
+            response="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/web-check.yml/runs?branch=$TARGET_BRANCH&event=workflow_dispatch&per_page=20")"
+            run_id="$(printf '%s' "$response" | jq -r --arg sha "$FINAL_COMMIT" '.workflow_runs[] | select(.head_sha == $sha) | .id' | head -n 1)"
+            if [ -n "$run_id" ] && [ "$run_id" != "null" ]; then
+              break
+            fi
+            sleep 5
+          done
+          test -n "$run_id"
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status
+
