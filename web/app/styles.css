@@ -941,3 +941,102 @@ input,
 select,
 textarea { color: #1e293b; }
 .workspace-api-key-login { border-top-color: #dce9df; }
+
+
+/* Final palette: white + #147d72 green surfaces, with indigo/blue accents. */
+:root {
+  --surface-page: #ffffff;
+  --surface-card: #ffffff;
+  --surface-subtle: #edf7f5;
+  --surface-green: #147d72;
+  --surface-green-hover: #0f665d;
+  --border-subtle: #d7e9e5;
+  --text-primary: #172554;
+  --text-secondary: #526477;
+  --brand-green: #147d72;
+  --brand-green-hover: #0f665d;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --focus-ring: #6366f1;
+  background: var(--surface-page);
+  color: #1e293b;
+}
+html,
+body,
+.marketing-page { background: #ffffff; }
+body,
+.workspace-shell,
+.workspace-dashboard { color: #1e293b; }
+
+/* Green is the primary product surface; indigo remains the secondary accent. */
+.app-nav {
+  background: #ffffff;
+  border-bottom-color: #d7e9e5;
+}
+.brand-mark {
+  background: linear-gradient(145deg, #147d72, #0f665d);
+  box-shadow: 0 5px 14px rgb(20 125 114 / 20%);
+}
+.primary-button,
+.marketing-button {
+  background: #147d72;
+  box-shadow: 0 5px 14px rgb(20 125 114 / 16%);
+}
+.primary-button:hover,
+.marketing-button:hover {
+  background: #0f665d;
+  box-shadow: 0 7px 18px rgb(20 125 114 / 22%);
+}
+.eyebrow,
+.nav-link:hover,
+.nav-link.active,
+.secondary-button:hover,
+.availability-tab.active,
+.status-chip,
+.data-count { color: #4338ca; }
+.nav-link:hover,
+.nav-link.active,
+.status-chip,
+.data-count,
+.availability-tab.active { background: #eef2ff; }
+.card,
+.stat-card,
+.feature-card,
+.faq-item,
+.solution-card,
+.data-card,
+.availability-panel,
+.workspace-search {
+  background: #ffffff;
+  border-color: #d7e9e5;
+}
+.availability-tabs {
+  background: #edf7f5;
+  border-color: #d7e9e5;
+}
+.availability-day,
+.availability-hint { background: #f6fbfa; border-color: #dcece8; }
+.availability-day.enabled { background: #edf7f5; border-color: #b9d9d3; }
+.how-section,
+.bottom-cta { background: #edf7f5; }
+th { background: #f3f8f7; }
+tbody tr:hover { background: #f6fbfa; }
+.marketing-section { border-top-color: #d7e9e5; }
+input:focus,
+select:focus,
+textarea:focus,
+.key-entry input:focus,
+.workspace-search:focus-within,
+.availability-context-form select:focus,
+.availability-mode select:focus,
+.availability-form input:focus,
+.availability-form select:focus,
+.availability-day input:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgb(99 102 241 / 14%);
+}
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid rgb(99 102 241 / 55%);
+  outline-offset: 3px;
+}
