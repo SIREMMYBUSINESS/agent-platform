@@ -877,3 +877,67 @@ td { color: #526b61; }
 input,
 select,
 textarea { color: #24483e; }
+
+
+/* Final design-spec alignment: white and soft-green surfaces, indigo accents, navy type. */
+:root {
+  --surface-page: #f3f8f4;
+  --surface-card: #ffffff;
+  --surface-subtle: #eaf3ed;
+  --border-subtle: #dce9df;
+  --text-primary: #172554;
+  --text-secondary: #526477;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  background: var(--surface-page);
+  color: #1e293b;
+}
+html,
+body,
+.marketing-page { background: #f3f8f4; }
+body,
+.workspace-shell,
+.workspace-dashboard { color: #1e293b; }
+.workspace-heading h1,
+.dashboard-hero h1,
+.intro h2,
+.auth-verify-card h1,
+.marketing-hero h1,
+.section-title h2,
+.bottom-cta h2,
+.data-heading h2,
+.section-heading h2,
+.dashboard-toolbar h2,
+.availability-panel-heading h2,
+.stat-card strong,
+.dashboard-metrics .stat-card strong { color: #172554; }
+.workspace-description,
+.section-heading p,
+.helper,
+.dashboard-toolbar p:not(.eyebrow),
+td { color: #526477; }
+.card,
+.stat-card,
+.feature-card,
+.faq-item,
+.solution-card,
+.data-card,
+.availability-panel,
+.workspace-search { background: #fff; border-color: #dce9df; }
+.app-nav { background: #fff; border-bottom-color: #dce9df; }
+th { background: #f0f6f1; }
+tbody tr:hover { background: #f5faf6; }
+.availability-tabs { background: #edf5ef; border-color: #dce9df; }
+.availability-tab.active { background: #fff; color: #4338ca; }
+.availability-day,
+.availability-hint { background: #f7fbf8; border-color: #e0ebe3; }
+.availability-day.enabled { background: #eff7f1; border-color: #cfe2d4; }
+.how-section,
+.bottom-cta { background: #eaf3ed; }
+.marketing-section { border-top-color: #dce9df; }
+.secondary-button { color: #334155; }
+input,
+select,
+textarea { color: #1e293b; }
+.workspace-api-key-login { border-top-color: #dce9df; }
