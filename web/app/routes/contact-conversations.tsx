@@ -1,5 +1,6 @@
 import { Link, redirect, useNavigation } from "react-router";
 import { readSessionApiKey } from "../.server/session";
+import { PlatformApiError, PlatformRequestError, platformApiBase, platformRequest } from "../.server/platform-client";
 import type { Route } from "./+types/contact-conversations";
 
 type Conversation = {
@@ -41,7 +42,7 @@ type TimelineResponse = {
   conversations_truncated: boolean;
 };
 
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
+const API_BASE = platformApiBase();
 const PAGE_SIZE = 25;
 
 export function meta() {
@@ -67,34 +68,59 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       timeline: null as TimelineResponse | null, error: "The staging API URL is not configured.",
     };
   }
+  // Settle each request separately so 401/404 handling keeps its per-response order.
+  type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+  const settle = <T,>(promise: Promise<T>): Promise<Settled<T>> =>
+    promise.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const failed = (error: string) => ({ contactId, conversations: null, timeline: null, error });
   try {
-    const headers = { Authorization: "Bearer " + apiKey, Accept: "application/json" };
     const contactPath = "/contacts/" + encodeURIComponent(contactId);
-    const timelineUrl = new URL(API_BASE + contactPath + "/timeline");
-    timelineUrl.searchParams.set("limit", String(PAGE_SIZE));
+    const timelineParams = new URLSearchParams({ limit: String(PAGE_SIZE) });
     const cursor = url.searchParams.get("cursor");
-    if (cursor) timelineUrl.searchParams.set("cursor", cursor);
-    const [conversationsResponse, timelineResponse] = await Promise.all([
-      fetch(API_BASE + contactPath + "/conversations", { headers, redirect: "follow" }),
-      fetch(timelineUrl, { headers, redirect: "follow" }),
+    if (cursor) timelineParams.set("cursor", cursor);
+    const [conversationsResult, timelineResult] = await Promise.all([
+      settle(platformRequest<ConversationListResponse>(contactPath + "/conversations", apiKey)),
+      settle(platformRequest<TimelineResponse>(contactPath + "/timeline?" + timelineParams.toString(), apiKey)),
     ]);
-    for (const response of [conversationsResponse, timelineResponse]) {
-      if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-        return { contactId, conversations: null, timeline: null, error: "The staging API redirected to an unexpected host." };
+    const results = [conversationsResult, timelineResult];
+    // Precedence matches the original Promise.all flow exactly:
+    // 0. a network failure rejected Promise.all, so it wins and falls to the generic error;
+    // 1. unexpected cross-origin redirects, checked for both responses first;
+    // 2. 401 (login) and 404 (not available), in request order;
+    // 3. other API errors, mapped to the first failing HTTP status (conversations first);
+    // 4. anything left (invalid JSON body) falls to the generic error.
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformRequestError && result.error.kind === "connection") throw result.error;
+    }
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformRequestError && result.error.kind === "redirected") {
+        return failed("The staging API redirected to an unexpected host.");
       }
-      if (response.status === 401) return redirect("/login?reason=expired&returnTo=" + encodeURIComponent(returnTo));
-      if (response.status === 404) return { contactId, conversations: null, timeline: null, error: "This contact is not available in the active tenant and business scope." };
     }
-    if (!conversationsResponse.ok || !timelineResponse.ok) {
-      const status = !conversationsResponse.ok ? conversationsResponse.status : timelineResponse.status;
-      return { contactId, conversations: null, timeline: null, error: "The contact timeline service returned HTTP " + status + "." };
+    for (const result of results) {
+      if (result.ok) continue;
+      if (result.error instanceof PlatformApiError && result.error.status === 401) {
+        return redirect("/login?reason=expired&returnTo=" + encodeURIComponent(returnTo));
+      }
+      if (result.error instanceof PlatformApiError && result.error.status === 404) {
+        return failed("This contact is not available in the active tenant and business scope.");
+      }
     }
-    const conversations = await conversationsResponse.json() as ConversationListResponse;
-    const timeline = await timelineResponse.json() as TimelineResponse;
+    for (const result of results) {
+      if (!result.ok && result.error instanceof PlatformApiError) {
+        return failed("The contact timeline service returned HTTP " + result.error.status + ".");
+      }
+    }
+    for (const result of results) {
+      if (!result.ok) throw result.error;
+    }
+    if (!conversationsResult.ok || !timelineResult.ok) throw new Error("Invalid response");
+    const conversations = conversationsResult.value;
+    const timeline = timelineResult.value;
     if (!Array.isArray(conversations.items) || !Array.isArray(timeline.items)) throw new Error("Invalid response");
     return { contactId, conversations, timeline, error: null as string | null };
   } catch {
-    return { contactId, conversations: null, timeline: null, error: "Could not load the contact timeline. Check API availability and retry." };
+    return failed("Could not load the contact timeline. Check API availability and retry.");
   }
 }
 

@@ -37,6 +37,8 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Regression tests
+        run: npm test
       - name: Typecheck, build, and validate Worker dry run
         run: npm run check

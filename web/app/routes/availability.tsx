@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Form, Link, redirect, useRevalidator } from "react-router";
 import type { Route } from "./+types/availability";
 import { readSessionCredential } from "../.server/session";
+import { PlatformApiError, platformRequest } from "../.server/platform-client";
 
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 
 type Business = { id: string; name: string; timezone: string };
@@ -46,25 +46,6 @@ function safeApiMessage(error: unknown) {
   return "The staff availability service could not be reached. Check API availability and retry.";
 }
 
-async function fetchPlatform<T>(path: string, credential: string): Promise<T> {
-  if (!API_BASE) throw new Error("The platform API is not configured.");
-  const response = await fetch(API_BASE + path, {
-    headers: { Authorization: "Bearer " + credential, Accept: "application/json" },
-    redirect: "follow",
-  });
-  if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-    throw new Error("The staging API redirected to an unexpected host.");
-  }
-  const payload = await response.json().catch(() => ({})) as { detail?: unknown };
-  if (!response.ok) {
-    throw new AvailabilityApiError(
-      response.status,
-      typeof payload.detail === "string" ? payload.detail : "Request failed (" + response.status + ").",
-    );
-  }
-  return payload as T;
-}
-
 export function meta() {
   return [
     { title: "Staff availability | Agent Platform Workspace" },
@@ -91,7 +72,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     error: null as string | null,
   };
   try {
-    const businessResult = await fetchPlatform<BusinessList>("/staff-availability/businesses", credential);
+    const businessResult = await platformRequest<BusinessList>("/staff-availability/businesses", credential);
     if (!businessResult || !Array.isArray(businessResult.items)) throw new Error("The business list response was invalid.");
     const businesses = businessResult.items;
     if (!businesses.length) {
@@ -100,8 +81,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const selectedBusiness = businesses.find((item) => item.id === requestedBusinessId) || businesses[0];
     const businessPath = "/businesses/" + encodeURIComponent(selectedBusiness.id);
     const [staffResult, holidayResult] = await Promise.all([
-      fetchPlatform<StaffList>(businessPath + "/staff-availability", credential),
-      fetchPlatform<HolidayList>(businessPath + "/holidays", credential),
+      platformRequest<StaffList>(businessPath + "/staff-availability", credential),
+      platformRequest<HolidayList>(businessPath + "/holidays", credential),
     ]);
     if (!Array.isArray(staffResult.items) || !Array.isArray(holidayResult.items)) {
       throw new Error("The staff availability response was invalid.");
@@ -110,7 +91,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const selectedStaff = staff.find((item) => item.staff_id === requestedStaffId) || staff[0] || null;
     let timeOff: TimeOff[] = [];
     if (selectedStaff) {
-      const result = await fetchPlatform<TimeOffList>(
+      const result = await platformRequest<TimeOffList>(
         businessPath + "/staff/" + encodeURIComponent(selectedStaff.staff_id) + "/time-off",
         credential,
       );
@@ -126,7 +107,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       holidays: holidayResult.items,
       error: null as string | null,
     };
-  } catch (error) {
+  } catch (caught) {
+    // Map platform client errors onto the availability error shape the UI expects.
+    const error = caught instanceof PlatformApiError ? new AvailabilityApiError(caught.status, caught.message) : caught;
     if (error instanceof AvailabilityApiError && error.status === 401) {
       return redirect("/login?reason=expired&returnTo=%2Favailability");
     }

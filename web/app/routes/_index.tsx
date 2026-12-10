@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/_index";
 import { readSessionCredential } from "../.server/session";
+import { PlatformApiError, platformRequest } from "../.server/platform-client";
 
 type Question = { key: string; prompt: string; answer_type: string; required: boolean };
 type Hour = { weekday: number; opens_at: string; closes_at: string; active: boolean };
@@ -22,7 +23,6 @@ type Health = { ready: boolean; checks: Record<string, boolean>; provider_status
 type ProviderSelection = { sms: string; calendar: string; email?: string; crm?: string };
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
 const DEFAULT_GREETING = "Hello {{contact_name}}, thanks for contacting our team.";
 const DEFAULT_OUTREACH = "Hello {{contact_name}}, we're following up on your enquiry. Reply to continue.";
 function validateMessageTemplate(template: string, allowedVariables: ReadonlySet<string>): string[] {
@@ -47,34 +47,6 @@ function renderIdentityPreview(template: string, messageKey: "greeting" | "outre
   return rendered.trimEnd() + " — " + staffName.trim();
 }
 
-class PlatformApiError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
-async function callPlatform(path: string, apiKey: string, method = "GET", body?: unknown) {
-  if (!API_BASE) throw new Error("The platform API is not configured for this environment.");
-  const response = await fetch(API_BASE + path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: "application/json",
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-    throw new Error("The platform API redirected to an unexpected host.");
-  }
-  const payload = await response.json().catch(() => ({})) as { detail?: unknown };
-  if (!response.ok) {
-    const detail = typeof payload.detail === "string" ? payload.detail : `Request failed (${response.status})`;
-    throw new PlatformApiError(response.status, detail);
-  }
-  return payload;
-}
-
 export async function loader({ request, context }: Route.LoaderArgs) {
   const apiKey = await readSessionCredential(request, context.cloudflare.env.SESSION_ENCRYPTION_KEY);
   if (!apiKey) return {
@@ -82,7 +54,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     accessError: null as string | null,
   };
   try {
-    await callPlatform("/verticals", apiKey);
+    await platformRequest("/verticals", apiKey);
     return { authenticated: true, canOnboard: true, requiresOnboardRole: false, accessError: null as string | null };
   } catch (error) {
     const missingRole = error instanceof PlatformApiError

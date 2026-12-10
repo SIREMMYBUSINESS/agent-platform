@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link, redirect, useNavigation } from "react-router";
 import { readSessionApiKey } from "../.server/session";
+import { PlatformApiError, PlatformRequestError, platformApiBase, platformRequest } from "../.server/platform-client";
 import type { Route } from "./+types/leads";
 
 type Lead = { id: string; contact_id: string; status: string; created_at: string; scores?: { fit_score?: number; urgency_score?: number; intent_score?: number; priority_score?: number } | null };
 type ListResponse<T> = { items: T[]; offset: number; limit: number };
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
+const API_BASE = platformApiBase();
 const PAGE_SIZE = 25;
 export function meta() { return [{ title: "Lead pipeline | Staging Workspace | Agent Platform" }, { name: "description", content: "Review, search, and filter recent tenant-scoped leads in the Agent Platform staging workspace." }, { name: "robots", content: "noindex, nofollow" }]; }
 export function headers() { return { "Cache-Control": "private, no-store, max-age=0" }; }
@@ -16,16 +17,20 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const rawOffset = Number(url.searchParams.get("offset") || 0);
   const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
-  if (!API_BASE) return { items: [] as Lead[], offset, limit: PAGE_SIZE, hasNext: false, error: "The staging API URL is not configured." };
+  const empty = (error: string | null) => ({ items: [] as Lead[], offset, limit: PAGE_SIZE, hasNext: false, error });
+  if (!API_BASE) return empty("The staging API URL is not configured.");
   try {
-    const response = await fetch(`${API_BASE}/leads?offset=${offset}&limit=${PAGE_SIZE}`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, redirect: "follow" });
-    if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) return { items: [] as Lead[], offset, limit: PAGE_SIZE, hasNext: false, error: "The staging API redirected to an unexpected host." };
-    if (response.status === 401) return redirect("/login?reason=expired&returnTo=%2Fleads");
-    if (!response.ok) return { items: [] as Lead[], offset, limit: PAGE_SIZE, hasNext: false, error: response.status === 403 ? "This API key does not have permission to read leads for this tenant." : `The leads service returned HTTP ${response.status}.` };
-    const payload = await response.json() as ListResponse<Lead>;
+    const payload = await platformRequest<ListResponse<Lead>>(`/leads?offset=${offset}&limit=${PAGE_SIZE}`, apiKey);
     if (!payload || !Array.isArray(payload.items)) throw new Error("Invalid response");
     return { items: payload.items, offset, limit: PAGE_SIZE, hasNext: payload.items.length === PAGE_SIZE, error: null as string | null };
-  } catch { return { items: [] as Lead[], offset, limit: PAGE_SIZE, hasNext: false, error: "Could not load leads. Check staging API availability and retry." }; }
+  } catch (error) {
+    if (error instanceof PlatformApiError && error.status === 401) return redirect("/login?reason=expired&returnTo=%2Fleads");
+    if (error instanceof PlatformRequestError && error.kind === "redirected") return empty("The staging API redirected to an unexpected host.");
+    if (error instanceof PlatformApiError) {
+      return empty(error.status === 403 ? "This API key does not have permission to read leads for this tenant." : `The leads service returned HTTP ${error.status}.`);
+    }
+    return empty("Could not load leads. Check staging API availability and retry.");
+  }
 }
 function dateLabel(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Date unavailable" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date); }
 function shortId(value: string) { return value.length > 16 ? value.slice(0, 8) + "…" + value.slice(-4) : value; }

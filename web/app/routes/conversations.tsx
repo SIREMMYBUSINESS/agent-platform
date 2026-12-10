@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, redirect, useNavigation, useSearchParams } from "react-router";
 import { readSessionApiKey } from "../.server/session";
+import { PlatformApiError, PlatformRequestError, platformApiBase, platformRequest } from "../.server/platform-client";
 import type { Route } from "./+types/conversations";
 
 type Conversation = {
@@ -13,7 +14,7 @@ type Conversation = {
   updated_at: string;
 };
 type ListResponse<T> = { items: T[]; offset: number; limit: number };
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
+const API_BASE = platformApiBase();
 const PAGE_SIZE = 25;
 
 export function meta() {
@@ -31,19 +32,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const rawOffset = Number(url.searchParams.get("offset") || 0);
   const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
-  if (!API_BASE) return { items: [] as Conversation[], offset, limit: PAGE_SIZE, hasNext: false, error: "The staging API URL is not configured." };
+  const empty = (error: string | null) => ({ items: [] as Conversation[], offset, limit: PAGE_SIZE, hasNext: false, error });
+  if (!API_BASE) return empty("The staging API URL is not configured.");
   try {
-    const response = await fetch(`${API_BASE}/conversations?offset=${offset}&limit=${PAGE_SIZE}`, {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, redirect: "follow",
-    });
-    if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) return { items: [] as Conversation[], offset, limit: PAGE_SIZE, hasNext: false, error: "The staging API redirected to an unexpected host." };
-    if (response.status === 401) return redirect("/login?reason=expired&returnTo=%2Fconversations");
-    if (!response.ok) return { items: [] as Conversation[], offset, limit: PAGE_SIZE, hasNext: false, error: response.status === 403 ? "This API key does not have permission to read conversations for this tenant." : `The conversations service returned HTTP ${response.status}.` };
-    const payload = await response.json() as ListResponse<Conversation>;
+    const payload = await platformRequest<ListResponse<Conversation>>(`/conversations?offset=${offset}&limit=${PAGE_SIZE}`, apiKey);
     if (!payload || !Array.isArray(payload.items)) throw new Error("Invalid response");
     return { items: payload.items, offset, limit: PAGE_SIZE, hasNext: payload.items.length === PAGE_SIZE, error: null as string | null };
-  } catch {
-    return { items: [] as Conversation[], offset, limit: PAGE_SIZE, hasNext: false, error: "Could not load conversations. Check staging API availability and retry." };
+  } catch (error) {
+    if (error instanceof PlatformApiError && error.status === 401) return redirect("/login?reason=expired&returnTo=%2Fconversations");
+    if (error instanceof PlatformRequestError && error.kind === "redirected") return empty("The staging API redirected to an unexpected host.");
+    if (error instanceof PlatformApiError) {
+      return empty(error.status === 403 ? "This API key does not have permission to read conversations for this tenant." : `The conversations service returned HTTP ${error.status}.`);
+    }
+    return empty("Could not load conversations. Check staging API availability and retry.");
   }
 }
 function dateLabel(value: string) {

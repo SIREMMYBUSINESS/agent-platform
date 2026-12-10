@@ -59,9 +59,9 @@ jobs:
       - name: Audit voice-worker production dependencies
         working-directory: voice-worker
         run: npm ci && license-checker --production --json > ../voice-worker-licenses.json
-      - name: Audit web production dependencies (generate lockfile for CI)
+      - name: Audit web production dependencies (committed lockfile)
         working-directory: web
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm ci --no-audit --no-fund && license-checker --production --json > ../web-licenses.json
+        run: npm ci --no-audit --no-fund && license-checker --production --json > ../web-licenses.json
       - name: Publish dependency license reports and generated web lockfile for review
         if: always()
         uses: actions/upload-artifact@v4

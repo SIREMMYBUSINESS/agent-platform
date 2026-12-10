@@ -2,6 +2,7 @@ import { Link, redirect, useNavigate, useRevalidator } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Route } from "./+types/dashboard";
 import { clearSessionCookie, readSessionCredential } from "../.server/session";
+import { PlatformApiError, PlatformRequestError, platformApiBase, platformRequest } from "../.server/platform-client";
 
 type Lead = {
   id: string;
@@ -20,32 +21,7 @@ type Conversation = {
 };
 type ListResponse<T> = { items: T[]; offset: number; limit: number };
 
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
-
-class PlatformApiError extends Error {
-  constructor(readonly path: string, readonly status: number) {
-    super("Platform API returned " + status + ".");
-  }
-}
-
-class PlatformRequestError extends Error {
-  constructor(readonly path: string, readonly kind: "not_configured" | "connection" | "redirected" | "invalid_response", readonly detail = "") {
-    super(kind);
-  }
-}
-
-function safeFetchErrorCode(error: unknown) {
-  if (error && typeof error === "object") {
-    const cause = "cause" in error ? error.cause : undefined;
-    if (cause && typeof cause === "object" && "code" in cause && typeof cause.code === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(cause.code)) {
-      return cause.code;
-    }
-    if ("name" in error && typeof error.name === "string" && /^[A-Za-z]+$/.test(error.name)) {
-      return error.name;
-    }
-  }
-  return "unknown";
-}
+const API_BASE = platformApiBase();
 
 function accessFailure(path: string, error: unknown) {
   if (error instanceof PlatformApiError) {
@@ -72,33 +48,6 @@ export function meta({}: Route.MetaArgs) {
 
 export function headers() {
   return { "Cache-Control": "private, no-store, max-age=0" };
-}
-
-async function fetchPlatform<T>(path: string, apiKey: string): Promise<T> {
-  const endpoint = path.split("?")[0];
-  if (!API_BASE) throw new PlatformRequestError(endpoint, "not_configured");
-  let response: Response;
-  try {
-    response = await fetch(API_BASE + path, {
-      headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
-      // Render can issue canonical redirects. Fetch strips Authorization on
-      // cross-origin redirects; reject a final response from any other host.
-      redirect: "follow",
-    });
-  } catch (error) {
-    const detail = safeFetchErrorCode(error);
-    console.warn("Dashboard API request failed", { path: endpoint, errorCode: detail });
-    throw new PlatformRequestError(endpoint, "connection", detail);
-  }
-  if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-    throw new PlatformRequestError(endpoint, "redirected", new URL(response.url).host);
-  }
-  if (!response.ok) throw new PlatformApiError(path.split("?")[0], response.status);
-  try {
-    return await response.json() as T;
-  } catch {
-    throw new PlatformRequestError(endpoint, "invalid_response");
-  }
 }
 
 function shortId(value: string) {
@@ -142,8 +91,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   if (!apiKey) return redirect("/login");
   try {
     const [leadResult, conversationResult] = await Promise.all([
-      fetchPlatform<ListResponse<Lead>>("/leads?offset=0&limit=25", apiKey),
-      fetchPlatform<ListResponse<Conversation>>("/conversations?offset=0&limit=25", apiKey),
+      platformRequest<ListResponse<Lead>>("/leads?offset=0&limit=25", apiKey),
+      platformRequest<ListResponse<Conversation>>("/conversations?offset=0&limit=25", apiKey),
     ]);
     return {
       configured: true,
