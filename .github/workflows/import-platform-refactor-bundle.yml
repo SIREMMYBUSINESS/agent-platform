@@ -20,6 +20,7 @@ jobs:
     env:
       TARGET_BRANCH: refactor/web-lockfile-platform-client
       EXPECTED_REMOTE: 4930dcd044893ce10607aa87f1ede5c142c9b853
+      EXPECTED_MAIN: 80b6d3c6624be913e4bd8535b8c510601243fde2
       PREREQUISITE: 3af4ac5b0ded11172b832d97f7587ac469817541
       FINAL_COMMIT: 905aead94624ef69140688f99cd6ce189a8e6400
       FINAL_TREE: f99aef45dbaeb88b451c97377ad503cf6d59b415
@@ -47,7 +48,8 @@ jobs:
           git fetch origin "refs/heads/main:refs/remotes/origin/main"
           git fetch origin "refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
 
-          test "$(git rev-parse refs/remotes/origin/main)" = "$PREREQUISITE"
+          test "$(git rev-parse refs/remotes/origin/main)" = "$EXPECTED_MAIN"
+          git merge-base --is-ancestor "$PREREQUISITE" refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/$TARGET_BRANCH)" = "$EXPECTED_REMOTE"
           git merge-base --is-ancestor "$EXPECTED_REMOTE" "$PREREQUISITE"
 
