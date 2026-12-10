@@ -1040,3 +1040,52 @@ textarea:focus,
   outline: 3px solid rgb(99 102 241 / 55%);
   outline-offset: 3px;
 }
+
+
+/* Account menu refinement: readable disabled destinations and a balanced panel. */
+.account-menu-panel {
+  width: min(220px, calc(100vw - 28px));
+  min-width: 0;
+  padding: 8px;
+  border-color: #dbe5e2;
+  border-radius: 12px;
+  box-shadow: 0 14px 34px #17255420;
+}
+.account-menu-heading {
+  gap: 5px;
+  padding: 10px 10px 13px;
+}
+.account-menu-heading strong {
+  color: #172554;
+  font-size: 13px;
+}
+.account-menu-heading small {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.account-menu-panel button {
+  min-height: 40px;
+  padding: 0 11px;
+  color: #334155;
+  font-size: 12px;
+  transition: background-color .15s ease, color .15s ease;
+}
+.account-menu-panel button:disabled {
+  color: #64748b;
+  opacity: 1;
+  cursor: not-allowed;
+}
+.account-menu-panel button:disabled:hover {
+  background: #f8fafc;
+}
+.account-menu-panel button:not(:disabled):hover,
+.account-menu-panel button:not(:disabled):focus-visible {
+  background: #eef2ff;
+  color: #4338ca;
+}
+.account-menu-panel button:focus-visible,
+.account-menu-panel summary:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
