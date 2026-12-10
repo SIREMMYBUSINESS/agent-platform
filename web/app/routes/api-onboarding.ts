@@ -1,7 +1,8 @@
 import type { Route } from "./+types/api-onboarding";
 import { readSessionCredential } from "../.server/session";
+import { PlatformRequestError, platformApiBase, platformFetch } from "../.server/platform-client";
 
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
+const API_BASE = platformApiBase();
 
 function matchesOrigin(request: Request) {
   const origin = request.headers.get("Origin");
@@ -49,19 +50,7 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   try {
-    const response = await fetch(API_BASE + input.path, {
-      method: String(input.method),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: "application/json",
-        ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-      redirect: "follow",
-    });
-    if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-      return Response.json({ detail: "The platform API redirected to an unexpected host." }, { status: 502 });
-    }
+    const response = await platformFetch(input.path, apiKey, String(input.method), input.body);
     return new Response(await response.arrayBuffer(), {
       status: response.status,
       headers: {
@@ -69,7 +58,10 @@ export async function action({ request, context }: Route.ActionArgs) {
         "Content-Type": response.headers.get("Content-Type") || "application/json",
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof PlatformRequestError && error.kind === "redirected") {
+      return Response.json({ detail: "The platform API redirected to an unexpected host." }, { status: 502 });
+    }
     return Response.json({ detail: "The platform API request could not be completed." }, {
       status: 502,
       headers: { "Cache-Control": "private, no-store" },

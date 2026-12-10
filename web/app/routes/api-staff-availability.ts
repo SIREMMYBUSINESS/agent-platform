@@ -1,7 +1,8 @@
 import type { Route } from "./+types/api-staff-availability";
 import { readSessionCredential } from "../.server/session";
+import { PlatformRequestError, platformApiBase, platformFetch } from "../.server/platform-client";
 
-const API_BASE = (import.meta.env.VITE_PLATFORM_API_URL || "").replace(/\/$/, "");
+const API_BASE = platformApiBase();
 const BUSINESS_ID = "[A-Za-z0-9_-]{1,128}";
 const UUID = "[0-9a-fA-F-]{36}";
 
@@ -64,21 +65,7 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   try {
-    const response = await fetch(API_BASE + input.path, {
-      method: String(input.method),
-      headers: {
-        Authorization: "Bearer " + credential,
-        Accept: "application/json",
-        ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-      redirect: "follow",
-    });
-    if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
-      return Response.json({ detail: "The platform API redirected to an unexpected host." }, {
-        status: 502, headers: { "Cache-Control": "private, no-store" },
-      });
-    }
+    const response = await platformFetch(input.path, credential, String(input.method), input.body);
     const headers = new Headers({ "Cache-Control": "private, no-store" });
     const contentType = response.headers.get("Content-Type");
     if (contentType) headers.set("Content-Type", contentType);
@@ -86,7 +73,12 @@ export async function action({ request, context }: Route.ActionArgs) {
       ? null
       : await response.arrayBuffer();
     return new Response(body, { status: response.status, headers });
-  } catch {
+  } catch (error) {
+    if (error instanceof PlatformRequestError && error.kind === "redirected") {
+      return Response.json({ detail: "The platform API redirected to an unexpected host." }, {
+        status: 502, headers: { "Cache-Control": "private, no-store" },
+      });
+    }
     return Response.json({ detail: "The platform API request could not be completed." }, {
       status: 502, headers: { "Cache-Control": "private, no-store" },
     });

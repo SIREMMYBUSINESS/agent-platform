@@ -37,19 +37,19 @@ function safeFetchErrorCode(error: unknown): string {
 }
 
 /**
- * Authenticated request to the Agent Platform API.
+ * Authenticated fetch to the Agent Platform API, returning the raw Response.
  * - Sends the workspace API key as a Bearer token (ap_ key, unchanged auth model).
  * - Rejects any final response served from a different origin, since fetch strips
  *   Authorization on cross-origin redirects but the response would still be untrusted.
- * - Error responses: parses `detail` leniently and throws PlatformApiError.
- * - Success responses: must be JSON, otherwise PlatformRequestError("invalid_response").
+ * Throws PlatformRequestError for "not_configured", "connection" and "redirected".
+ * Used directly by pass-through proxies that forward the upstream status and body.
  */
-export async function platformRequest<T>(
+export async function platformFetch(
   path: string,
   apiKey: string,
   method = "GET",
   body?: unknown,
-): Promise<T> {
+): Promise<Response> {
   const endpoint = path.split("?")[0];
   if (!API_BASE) throw new PlatformRequestError(endpoint, "not_configured");
   const hasBody = body !== undefined;
@@ -74,6 +74,22 @@ export async function platformRequest<T>(
   if (response.url && new URL(response.url).origin !== new URL(API_BASE).origin) {
     throw new PlatformRequestError(endpoint, "redirected", new URL(response.url).host);
   }
+  return response;
+}
+
+/**
+ * Authenticated JSON request to the Agent Platform API.
+ * - Error responses: parses `detail` leniently and throws PlatformApiError.
+ * - Success responses: must be JSON, otherwise PlatformRequestError("invalid_response").
+ */
+export async function platformRequest<T>(
+  path: string,
+  apiKey: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
+  const endpoint = path.split("?")[0];
+  const response = await platformFetch(path, apiKey, method, body);
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { detail?: unknown };
     throw new PlatformApiError(endpoint, response.status, typeof payload.detail === "string" ? payload.detail : undefined);
