@@ -844,3 +844,36 @@ button:disabled,
     transition-duration: .01ms !important;
   }
 }
+
+
+/* Design-spec alignment: retain indigo accents with dark-green typography. */
+:root {
+  --text-primary: #173b32;
+  --text-secondary: #526b61;
+  color: #24483e;
+}
+body,
+.workspace-shell,
+.workspace-dashboard { color: #24483e; }
+.workspace-heading h1,
+.dashboard-hero h1,
+.intro h2,
+.auth-verify-card h1,
+.marketing-hero h1,
+.section-title h2,
+.bottom-cta h2 { color: #173b32; }
+.data-heading h2,
+.section-heading h2,
+.dashboard-toolbar h2,
+.availability-panel-heading h2,
+.stat-card strong,
+.dashboard-metrics .stat-card strong { color: #20483c; }
+.workspace-description,
+.section-heading p,
+.helper,
+.dashboard-toolbar p:not(.eyebrow),
+td { color: #526b61; }
+.secondary-button { color: #36584d; }
+input,
+select,
+textarea { color: #24483e; }
