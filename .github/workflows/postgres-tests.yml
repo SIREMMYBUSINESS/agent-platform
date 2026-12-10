@@ -40,6 +40,16 @@ jobs:
           cache: pip
       - name: Install application and test dependencies
         run: python -m pip install -r requirements.txt -e '.[test]'
+      - name: Verify the C implementation selected by the API dependency install
+        run: python -c "from psycopg import pq; assert pq.__impl__ == 'c', f'expected C implementation, got {pq.__impl__}'; print(f'psycopg implementation: {pq.__impl__}')"
+      - name: Build API image and verify its runtime driver
+        run: |
+          docker build -f Dockerfile -t agent-platform-api-driver-check .
+          docker run --rm --entrypoint python agent-platform-api-driver-check -c "from psycopg import pq; assert pq.__impl__ == 'c', pq.__impl__; print(pq.__impl__)"
+      - name: Build worker image and verify its runtime driver
+        run: |
+          docker build -f Dockerfile.worker -t agent-platform-worker-driver-check .
+          docker run --rm --entrypoint python agent-platform-worker-driver-check -c "from psycopg import pq; assert pq.__impl__ == 'c', pq.__impl__; print(pq.__impl__)"
       - name: Run tenant default-business unit and endpoint regressions
         run: >-
           python -m pytest -v -p no:cacheprovider
