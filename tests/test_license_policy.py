@@ -127,10 +127,12 @@ def test_python_lgpl_exceptions_are_exact_to_package_version_and_license():
     record = "\\n".join([
         "Approved Python license exception: psycopg@3.3.9 | LGPL-3.0-only | Python adapter exception.",
         "Approved Python license exception: psycopg-binary@3.3.9 | LGPL-3.0-only | Bundled libpq exception.",
+        "Approved Python license exception: psycopg@3.3.10 | LGPL-3.0-only | Exact-version project-owner approval.",
     ])
     assert python_license_exception_approved("psycopg", "3.3.9", "LGPL-3.0-only", record)
     assert python_license_exception_approved("psycopg-binary", "3.3.9", "LGPL-3.0-only", record)
-    assert not python_license_exception_approved("psycopg", "3.3.10", "LGPL-3.0-only", record)
+    assert python_license_exception_approved("psycopg", "3.3.10", "LGPL-3.0-only", record)
+    assert not python_license_exception_approved("psycopg", "3.3.11", "LGPL-3.0-only", record)
     assert not python_license_exception_approved("psycopg-binary", "3.3.10", "LGPL-3.0-only", record)
     assert not python_license_exception_approved("psycopg3", "3.3.9", "LGPL-3.0-only", record)
     assert not python_license_exception_approved("psycopg", "3.3.9", "GPL-3.0-only", record)
