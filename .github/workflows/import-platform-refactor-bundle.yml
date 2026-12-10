@@ -16,8 +16,7 @@ jobs:
     name: Verify and fast-forward refactor branch
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      actions: write
+      contents: read
     env:
       TARGET_BRANCH: refactor/web-lockfile-platform-client
       EXPECTED_REMOTE: 4930dcd044893ce10607aa87f1ede5c142c9b853
@@ -61,20 +60,31 @@ jobs:
           git merge-base --is-ancestor "$PREREQUISITE" refs/bundle/imported
 
       - name: Push target branch (non-force fast-forward only)
+        env:
+          BUNDLE_IMPORT_TOKEN: ${{ secrets.BUNDLE_IMPORT_TOKEN }}
         shell: bash
         run: |
-          git push origin "refs/bundle/imported:refs/heads/$TARGET_BRANCH"
+          if [[ -z "${BUNDLE_IMPORT_TOKEN:-}" ]]; then
+            echo "::error::Create the repository Actions secret BUNDLE_IMPORT_TOKEN before retrying this one-time import."
+            exit 1
+          fi
+          auth="$(printf 'x-access-token:%s' "$BUNDLE_IMPORT_TOKEN" | base64 -w0)"
+          git config --local --unset-all http.https://github.com/.extraheader || true
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push origin "refs/bundle/imported:refs/heads/$TARGET_BRANCH"
 
       - name: Dispatch existing web validation workflow
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BUNDLE_IMPORT_TOKEN }}
         shell: bash
         run: |
           gh workflow run web-check.yml --repo "$GITHUB_REPOSITORY" --ref "$TARGET_BRANCH"
 
       - name: Wait for web validation result
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BUNDLE_IMPORT_TOKEN }}
         shell: bash
         run: |
           run_id=""
@@ -88,4 +98,3 @@ jobs:
           done
           test -n "$run_id"
           gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status
-
