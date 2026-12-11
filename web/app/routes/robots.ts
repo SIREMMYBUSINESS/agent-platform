@@ -1,14 +1,14 @@
 export async function loader({ request }: { request: Request }) {
   const configured = (import.meta.env.VITE_SITE_URL || "").replace(/\/+$/, "");
   const site = new URL(configured || new URL(request.url).origin);
-  const hostname = site.hostname.toLowerCase();
+  const hostnames = [site.hostname, new URL(request.url).hostname].map((hostname) => hostname.toLowerCase());
 
-  // The staging Worker uses a workers.dev hostname. Keep pre-production
-  // deployments out of search indexes even when a crawler discovers a URL.
-  const isNonProduction = hostname.endsWith(".workers.dev")
+  // The staging Worker uses a workers.dev hostname. Check both the configured
+  // canonical origin and incoming host so a misconfigured build cannot expose staging.
+  const isNonProduction = hostnames.some((hostname) => hostname.endsWith(".workers.dev")
     || hostname.includes("staging")
     || hostname === "localhost"
-    || hostname === "127.0.0.1";
+    || hostname === "127.0.0.1");
 
   const rules = isNonProduction
     ? "User-agent: *\nDisallow: /\n"
