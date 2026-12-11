@@ -248,13 +248,14 @@ export function seoMeta(page: SeoPage) {
     ...(canonical ? [
       { tagName: "link", rel: "canonical", href: canonical },
       { property: "og:url", content: canonical },
-      { property: "og:image", content: new URL("/og-image.svg", base).toString() },
+      { property: "og:image", content: new URL("/og-image.png", base).toString() },
+      { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       { property: "og:image:alt", content: "Agent Platform — AI agents for customer conversations, lead capture, appointments and business growth" },
     ] : []),
     { name: "twitter:card", content: "summary_large_image" },
-    ...(base ? [{ name: "twitter:image", content: new URL("/og-image.svg", base).toString() }] : []),
+    ...(base ? [{ name: "twitter:image", content: new URL("/og-image.png", base).toString() }] : []),
     { name: "twitter:title", content: page.title },
     { name: "twitter:description", content: page.description },
   ];
