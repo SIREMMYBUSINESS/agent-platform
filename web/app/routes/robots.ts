@@ -23,7 +23,7 @@ export async function loader({ request }: { request: Request }) {
         "Disallow: /availability",
         "Disallow: /contacts/",
         "Disallow: /api/",
-        \`Sitemap: \${site.origin}/sitemap.xml\`,
+        "Sitemap: " + site.origin + "/sitemap.xml",
         "",
       ].join("\n");
 
