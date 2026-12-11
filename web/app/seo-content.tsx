@@ -289,7 +289,7 @@ export function SeoLandingPage({ page }: { page: SeoPage }) {
           <h1>{page.headline}</h1>
           <p>{page.intro}</p>
           <div className="hero-actions">
-            {bookingUrl ? <a className="marketing-button" href={bookingUrl}>Book a walkthrough</a> : <a className="marketing-button" href="/dashboard">Explore the workspace</a>}
+            {bookingUrl ? <a className="marketing-button" href={bookingUrl}>Book a walkthrough</a> : <a className="marketing-button" href="/login?returnTo=%2Fonboarding">Connect with API key</a>}
             <a className="marketing-text-link" href="/onboarding">See setup flow <span aria-hidden="true">→</span></a>
           </div>
           {!bookingUrl && <p className="configuration-note">Set a demo booking URL to add a direct walkthrough link.</p>}
