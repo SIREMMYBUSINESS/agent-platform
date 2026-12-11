@@ -12,11 +12,12 @@ export function meta() {
     ...(base ? [
       { tagName: "link", rel: "canonical", href: base + "/" },
       { property: "og:url", content: base + "/" },
-      { property: "og:image", content: new URL("/og-image.svg", base).toString() },
+      { property: "og:image", content: new URL("/og-image.png", base).toString() },
+      { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       { property: "og:image:alt", content: "Agent Platform — AI agents for customer conversations, lead capture, appointments and business growth" },
-      { name: "twitter:image", content: new URL("/og-image.svg", base).toString() },
+      { name: "twitter:image", content: new URL("/og-image.png", base).toString() },
     ] : []),
   ];
 }
