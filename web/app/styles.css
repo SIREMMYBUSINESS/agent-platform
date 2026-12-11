@@ -1089,3 +1089,184 @@ textarea:focus,
   outline: 2px solid #6366f1;
   outline-offset: 2px;
 }
+
+
+/* Frontend quality pass: consistent responsive navigation and touch ergonomics. */
+@media (max-width: 640px) {
+  .app-nav {
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    min-height: 0;
+    padding: 14px 16px 10px;
+  }
+  .app-brand {
+    min-height: 38px;
+    font-size: 14px;
+  }
+  .app-nav-links {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 5px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 2px 1px 7px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nav-link {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 8px 11px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .account-menu {
+    flex: 0 0 auto;
+  }
+  .account-menu > summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 8px 11px;
+    white-space: nowrap;
+  }
+  .account-menu-panel {
+    right: 0;
+    left: auto;
+  }
+}
+
+/* Keep wide data tables usable on touch screens without shrinking their content. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.table-scroll table {
+  margin-bottom: 1px;
+}
+@media (max-width: 760px) {
+  .workspace-shell,
+  .workspace-list-page,
+  .workspace-dashboard {
+    min-width: 0;
+  }
+  .workspace-heading,
+  .dashboard-toolbar,
+  .data-heading {
+    min-width: 0;
+  }
+  .workspace-heading > *,
+  .dashboard-toolbar > *,
+  .data-heading > * {
+    min-width: 0;
+  }
+  .page-shell input,
+  .page-shell select,
+  .page-shell textarea,
+  .workspace-shell input,
+  .workspace-shell select,
+  .workspace-shell textarea {
+    max-width: 100%;
+  }
+}
+@media (max-width: 380px) {
+  .app-nav {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+  .app-nav-links {
+    gap: 3px;
+  }
+  .nav-link,
+  .account-menu > summary {
+    padding-right: 9px;
+    padding-left: 9px;
+    font-size: 11px;
+  }
+}
+
+/* Refined public-page hierarchy while retaining the established indigo identity. */
+.marketing-page {
+  background:
+    radial-gradient(ellipse at 82% 5%, rgb(199 210 254 / 30%), transparent 34rem),
+    #f8fafc;
+}
+.marketing-hero {
+  min-height: clamp(500px, 58vw, 650px);
+  padding-top: clamp(58px, 7vw, 88px);
+  padding-bottom: clamp(58px, 7vw, 88px);
+}
+.marketing-hero-copy > p:not(.eyebrow):not(.configuration-note) {
+  max-width: 600px;
+  font-size: clamp(16px, 1.5vw, 18px);
+  line-height: 1.8;
+}
+.marketing-hero h1,
+.section-title h2,
+.bottom-cta h2 {
+  text-wrap: balance;
+}
+.feature-card,
+.faq-item,
+.solution-card {
+  border-color: #dce5f1;
+  box-shadow: 0 5px 20px rgb(23 37 84 / 3%);
+}
+.feature-card,
+.faq-item {
+  border-radius: 16px;
+}
+.feature-card p,
+.faq-item p,
+.solution-card p {
+  font-size: 13px;
+  line-height: 1.75;
+}
+.marketing-button {
+  min-height: 50px;
+  border-radius: 10px;
+}
+.bottom-cta {
+  border: 1px solid #dbe3ff;
+  box-shadow: 0 14px 38px rgb(23 37 84 / 5%);
+}
+@media (max-width: 760px) {
+  .marketing-hero {
+    min-height: 0;
+    padding-top: 48px;
+    padding-bottom: 42px;
+  }
+  .hero-visual {
+    width: 100%;
+    min-height: 250px;
+  }
+  .marketing-section,
+  .how-section,
+  .faq-section,
+  .solutions-section {
+    padding-top: 44px;
+    padding-bottom: 44px;
+    padding-right: 18px;
+    padding-left: 18px;
+  }
+  .bottom-cta {
+    gap: 18px;
+  }
+  .bottom-cta .marketing-button {
+    width: 100%;
+  }
+  .marketing-footer div {
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
+}

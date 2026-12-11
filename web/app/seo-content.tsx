@@ -237,15 +237,21 @@ export const seoPages: SeoPage[] = [
 
 export function seoMeta(page: SeoPage) {
   const base = (import.meta.env.VITE_SITE_URL || "").replace(/\/+$/, "");
-  const canonical = base ? base + page.path : null;
+  const canonical = base ? new URL(page.path, base).toString() : null;
   return [
     { title: page.title },
     { name: "description", content: page.description },
     { property: "og:type", content: "website" },
+    { property: "og:site_name", content: "Agent Platform" },
     { property: "og:title", content: page.title },
     { property: "og:description", content: page.description },
+    ...(canonical ? [
+      { tagName: "link", rel: "canonical", href: canonical },
+      { property: "og:url", content: canonical },
+    ] : []),
     { name: "twitter:card", content: "summary" },
-    ...(canonical ? [{ tagName: "link", rel: "canonical", href: canonical }] : []),
+    { name: "twitter:title", content: page.title },
+    { name: "twitter:description", content: page.description },
   ];
 }
 
@@ -283,7 +289,7 @@ export function SeoLandingPage({ page }: { page: SeoPage }) {
           <h1>{page.headline}</h1>
           <p>{page.intro}</p>
           <div className="hero-actions">
-            {bookingUrl ? <a className="marketing-button" href={bookingUrl}>Book a walkthrough</a> : <a className="marketing-button" href="/dashboard">Explore the workspace</a>}
+            {bookingUrl ? <a className="marketing-button" href={bookingUrl}>Book a walkthrough</a> : <a className="marketing-button" href="/login?returnTo=%2Fonboarding">Connect with API key</a>}
             <a className="marketing-text-link" href="/onboarding">See setup flow <span aria-hidden="true">→</span></a>
           </div>
           {!bookingUrl && <p className="configuration-note">Set a demo booking URL to add a direct walkthrough link.</p>}
@@ -316,8 +322,35 @@ export function SeoLandingPage({ page }: { page: SeoPage }) {
 }
 
 export function MarketingHome() {
+  const base = (import.meta.env.VITE_SITE_URL || "").replace(/\/+$/, "");
+  const homeSchema = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        name: "Agent Platform",
+        ...(base ? { url: base } : {}),
+      },
+      {
+        "@type": "WebSite",
+        name: "Agent Platform",
+        ...(base ? { url: base } : {}),
+      },
+      {
+        "@type": "SoftwareApplication",
+        name: "Agent Platform",
+        applicationCategory: "BusinessApplication",
+        operatingSystem: "Web",
+        description: "Configurable AI receptionist, scheduling, customer service, and sales outreach workflows for business conversations.",
+        ...(base ? { url: base } : {}),
+      },
+    ],
+  };
+  const homeStructuredData = JSON.stringify(homeSchema).replace(/</g, "\\u003c");
+
   return (
     <main className="marketing-page">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: homeStructuredData }} />
       <section className="marketing-hero home-hero">
         <div className="marketing-hero-copy"><p className="eyebrow">AI agents for customer conversations</p><h1>Turn Every Enquiry Into a Clear Next Step.</h1><p>Configure AI receptionist, scheduling, customer service, and sales outreach workflows around your business, with structured intake and staff handoff.</p><div className="hero-actions"><a className="marketing-button" href="/ai-receptionist/">Explore AI Solutions</a><a className="marketing-text-link" href="/login">Sign in with API key <span aria-hidden="true">→</span></a></div></div>
         <div className="hero-visual" aria-hidden="true"><div className="visual-orbit orbit-one"/><div className="visual-orbit orbit-two"/><div className="visual-card"><span className="visual-pulse"/><div><small>AGENT PLATFORM</small><strong>Listen. Understand. Route.</strong><p>Configured around your team</p></div></div><span className="visual-label label-top">Intake</span><span className="visual-label label-bottom">Human handoff</span></div>
