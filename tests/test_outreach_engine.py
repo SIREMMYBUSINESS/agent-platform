@@ -554,6 +554,8 @@ def test_operator_reconciliation_requires_fresh_consent_and_audits(outreach):
         "operator-1", "tenant-a", ("campaign_writer", "outreach_reconciler"),
         "test", NOW - timedelta(minutes=1),
     )
+    unresolved = service.list_outcome_unknown(operator)
+    assert [item.id for item in unresolved] == [row.id]
     with Session(engine) as session:
         consent = session.exec(select(ConsentRecord).where(
             ConsentRecord.contact_id == "contact-a",
