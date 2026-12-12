@@ -305,8 +305,10 @@ class OutreachExecutionService:
                 provider_message_id=provider_message_id,
             )
             history_outcome = (
-                "accepted" if status in {"sent", "delivered"} else
-                "outcome_unknown" if status == "outcome_unknown" else
+                "retryable" if outcome == "retryable" else
+                "accepted" if outcome == "accepted" or
+                    (outcome == "outcome_unknown" and receipt_status is not None) else
+                "outcome_unknown" if outcome == "outcome_unknown" else
                 "definite_failure"
             )
             uow.outreach_messages.finish_attempt(
@@ -315,6 +317,7 @@ class OutreachExecutionService:
                 outcome=history_outcome, finished_at=self._now_utc(),
                 provider_message_id=provider_message_id, http_status=http_status,
                 error_code=failure_reason,
+                retry_after_seconds=retry_after_seconds if history_outcome == "retryable" else None,
             )
             self._event(uow, updated, principal,
                         "MessageOutcomeUnknown" if status == "outcome_unknown" else
