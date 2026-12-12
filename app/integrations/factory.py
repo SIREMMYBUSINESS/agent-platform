@@ -96,7 +96,7 @@ class TenantScopedMessageSender:
                 result = adapter.send(tenant_id=tenant_id, business_id=business_id, channel=channel,
                                       recipient=recipient, content=content,
                                       idempotency_key=idempotency_key, message_id=message_id,
-                                      attempt=attempt)
+                                      attempt=attempt, on_call_start=on_call_start)
             outcome = "success"
             return result
         finally:
