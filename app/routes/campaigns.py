@@ -5,7 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.auth.dependencies import get_authenticated_principal, require_role
 from app.security import AuthenticatedPrincipal
@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 class OutreachReconciliationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     confirm_not_sent: bool
     scheduled_at: datetime | None = None
 
