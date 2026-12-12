@@ -422,6 +422,87 @@ class OutreachExecutionService:
         metrics.event("outreach", "retry", "scheduled")
         return updated
 
+    def recover_stale_send(self, principal: AuthenticatedPrincipal, message_id: UUID):
+        """Recover one expired sending lease without ever blindly resending."""
+        now = self._now_utc()
+        require_campaign_writer(principal, now)
+        with self._uow_factory() as uow:
+            row = uow.outreach_messages.get_for_tenant_for_update(
+                tenant_id=principal.tenant_id, message_id=message_id,
+            )
+            if row is None:
+                raise OutreachNotFound("outreach message not found")
+            if (row.status != "sending" or row.delivery_lease_expires_at is None
+                    or self._persisted_utc(row.delivery_lease_expires_at) > now):
+                return self._snapshot(row)
+            attempt = row.attempts
+            if row.provider_call_started_at is None:
+                updated = uow.outreach_messages.set_state(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, expected_status="sending", status="scheduled",
+                    at=now, scheduled_at=now, clear_call_started=True,
+                    clear_delivery_lease=True,
+                )
+                uow.outreach_messages.finish_attempt(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, attempt_number=attempt,
+                    outcome="not_started", finished_at=now,
+                    error_code="worker_lease_expired_before_provider_call",
+                )
+                self._enqueue_delivery(
+                    uow, updated, available_at=now, attempt=attempt + 1,
+                )
+                self._event(uow, updated, principal, "MessageRecoveredBeforeProviderCall", {
+                    "message_id": str(row.id), "attempt": attempt,
+                    "next_attempt": attempt + 1,
+                })
+                result = self._snapshot(updated)
+                recovery = "rescheduled"
+            else:
+                updated = uow.outreach_messages.set_state(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, expected_status="sending", status="outcome_unknown",
+                    at=now, failure_reason="worker_lease_expired_after_provider_call_start",
+                    clear_delivery_lease=True,
+                )
+                uow.outreach_messages.finish_attempt(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, attempt_number=attempt,
+                    outcome="outcome_unknown", finished_at=now,
+                    error_code="worker_lease_expired_after_provider_call_start",
+                )
+                self._event(uow, updated, principal, "MessageOutcomeUnknown", {
+                    "message_id": str(row.id), "attempt": attempt,
+                    "reason": "worker_lease_expired_after_provider_call_start",
+                })
+                result = self._snapshot(updated)
+                recovery = "outcome_unknown"
+        if recovery == "outcome_unknown":
+            metrics.event("outreach", "outcome_unknown", "created")
+        else:
+            metrics.event("outreach", "retry", "scheduled")
+        return result
+
+    def recover_stale_sends(self, *, limit: int = 100) -> int:
+        """Worker-side sweep for expired leases, including orphaned queue rows."""
+        now = self._now_utc()
+        with self._uow_factory() as uow:
+            rows = uow.outreach_messages.list_stale_sending(now=now, limit=limit)
+        recovered = 0
+        for row in rows:
+            principal = AuthenticatedPrincipal(
+                principal_id="worker:outreach-lease-recovery",
+                tenant_id=row.tenant_id, roles=("campaign_writer",),
+                auth_source="worker_lease_recovery", issued_at=now,
+            )
+            try:
+                result = self.recover_stale_send(principal, row.id)
+                if result.status != "sending":
+                    recovered += 1
+            except OutreachConflict:
+                continue
+        return recovered
+
     def list_outcome_unknown(self, principal: AuthenticatedPrincipal, *, limit: int = 100):
         now = self._now_utc()
         if (not isinstance(principal, AuthenticatedPrincipal)
