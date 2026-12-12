@@ -588,6 +588,27 @@ class SQLOutreachMessageRepository:
                 raise ValueError("outreach attempt history fence was lost")
         _database_call(persist)
 
+    def resolve_unknown_attempt(self, *, tenant_id: str, business_id: str,
+                                 message_id: UUID, attempt_number: int,
+                                 outcome: str, finished_at: datetime,
+                                 provider_message_id: str | None = None,
+                                 http_status: int | None = None,
+                                 error_code: str | None = None) -> None:
+        _require_tenant(tenant_id)
+        result = self._session.exec(update(OutreachDeliveryAttempt).where(
+            OutreachDeliveryAttempt.tenant_id == tenant_id,
+            OutreachDeliveryAttempt.business_id == business_id,
+            OutreachDeliveryAttempt.message_id == message_id,
+            OutreachDeliveryAttempt.attempt_number == attempt_number,
+            OutreachDeliveryAttempt.outcome == "outcome_unknown",
+        ).values(
+            outcome=outcome, finished_at=finished_at,
+            provider_message_id=provider_message_id, http_status=http_status,
+            error_code=error_code,
+        ))
+        if result.rowcount not in {0, 1}:
+            raise ValueError("outreach attempt history could not be reconciled")
+
     def finish_attempt(self, *, tenant_id: str, business_id: str, message_id: UUID,
                        attempt_number: int, outcome: str, finished_at: datetime,
                        provider_message_id: str | None = None,
