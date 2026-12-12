@@ -455,15 +455,19 @@ suppression policy, and already selected campaign contacts are excluded.
 explicit contact, content, and timezone-aware scheduled time. Execute, retry,
 delivered, and failed actions are available under `/campaigns/messages/{id}`.
 
-Each send record stores scheduled, sent, delivered, and failed timestamps,
-provider-safe failure reason, attempt count, and a stable idempotency key.
-Campaign audit events record the authenticated actor ID and message ID, but do
-not copy message content into logs. Rate limits default to 100 tenant and 25
-campaign messages per rolling hour, with four total provider attempts per
-message. Inject a channel provider adapter into `OutreachExecutionService`;
-without one, execution records a retryable `sender_not_configured` failure.
-The provider adapter must honor the idempotency key to protect retries from
-duplicate delivery.
+Each send record stores scheduled, sent, delivered, failed, and ambiguous
+outcome timestamps/state, a provider-safe failure reason, attempt count, and a
+stable idempotency key. A separate attempt ledger stores only identifiers,
+call-start/finish times, outcome, provider message ID, HTTP status, and error
+code; it never stores message bodies or recipient addresses. Campaign audit
+events record the authenticated actor ID and message ID, but do not copy
+message content into logs. Rate limits default to 100 tenant and 25 campaign
+messages per rolling hour, with four total provider attempts per message.
+Without a provider adapter, execution records a definite `sender_not_configured`
+failure. A provider response that may have been accepted but was lost becomes
+`outcome_unknown` and is never automatically resent; 429 is rescheduled only
+when a valid `Retry-After` value is supplied. A manual not-sent reconciliation
+requires the `outreach_reconciler` role and a fresh consent/suppression check.
 
 ## Phase 4 queue and autonomy runtime
 
