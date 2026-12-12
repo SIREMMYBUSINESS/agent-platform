@@ -59,6 +59,16 @@ def upgrade() -> None:
     # Pre-migration sending rows have no call-start evidence. Conservatively
     # classify them as ambiguous; never make them eligible for an automatic resend.
     if context.is_offline_mode():
+        op.execute(sa.text("""
+            INSERT INTO outreach_delivery_attempts
+                (id, tenant_id, business_id, message_id, attempt_number,
+                 call_started_at, finished_at, outcome, error_code, created_at)
+            SELECT gen_random_uuid(), tenant_id, business_id, id,
+                   GREATEST(attempts, 1), NULL, updated_at, 'outcome_unknown',
+                   'legacy_sending_state_ambiguous', created_at
+            FROM outreach_messages
+            WHERE status = 'sending'
+        """))
         op.execute(sa.text(
             "UPDATE outreach_messages SET status = 'outcome_unknown', "
             "failure_reason = 'legacy_sending_state_ambiguous' WHERE status = 'sending'"
