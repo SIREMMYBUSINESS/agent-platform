@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     sms_unmatched_sender_persistence_enabled: bool = False
     sms_unmatched_sender_hmac_key: str | None = Field(default=None, repr=False)
     public_app_url: str = "http://localhost:3000"
+    # Public scripted demo is hard-disabled unless explicitly enabled in staging.
+    public_demo_chat_enabled: bool = False
+    public_demo_tenant_id: str | None = None
+    public_demo_business_id: str | None = None
+    public_demo_allowed_origins: list[str] = Field(default_factory=list)
 
     # Required server-side HMAC key for workspace-session digests; no default.
     workspace_session_digest_key: str = Field(repr=False)
