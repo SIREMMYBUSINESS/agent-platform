@@ -664,7 +664,7 @@ def test_expired_lease_before_call_start_reschedules_and_fences_stale_worker(out
         assert queued.available_at is not None
 
     # The old worker cannot cross the provider boundary after recovery.
-    with pytest.raises(ValueError, match="provider call start could not be recorded"):
+    with pytest.raises(ValueError, match="lost its delivery fence"):
         late_call_start[0]()
 
 
