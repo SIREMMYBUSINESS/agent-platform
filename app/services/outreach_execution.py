@@ -462,8 +462,9 @@ class OutreachExecutionService:
             )
             if row is None:
                 raise OutreachNotFound("outreach message not found")
-            if (row.status != "sending" or row.delivery_lease_expires_at is None
-                    or self._persisted_utc(row.delivery_lease_expires_at) > now):
+            if (row.status != "sending" or
+                    (row.delivery_lease_expires_at is not None
+                     and self._persisted_utc(row.delivery_lease_expires_at) > now)):
                 return self._snapshot(row)
             attempt = row.attempts
             if row.provider_call_started_at is None:
