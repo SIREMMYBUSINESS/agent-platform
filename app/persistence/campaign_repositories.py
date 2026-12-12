@@ -541,9 +541,12 @@ class SQLOutreachMessageRepository:
             values["sent_at"] = at
         elif status == "delivered":
             values["delivered_at"] = at
+            values["sent_at"] = func.coalesce(OutreachMessage.sent_at, at)
         elif status == "failed":
             values["failed_at"] = at
             values["failure_reason"] = failure_reason
+            if provider_message_id is not None:
+                values["sent_at"] = func.coalesce(OutreachMessage.sent_at, at)
         if increment_attempts:
             values["attempts"] = OutreachMessage.attempts + 1
         def persist():
