@@ -531,9 +531,10 @@ class OutreachExecutionService:
                 return self._snapshot(row)
             if previous == provider_status and row.provider_message_id == provider_message_id:
                 return self._snapshot(row)
+            was_unknown = row.status == "outcome_unknown"
             status = row.status
             reason = None
-            if row.status == "outcome_unknown":
+            if was_unknown:
                 if provider_status in {"accepted", "queued", "sending", "sent"}:
                     status = "sent"
                 elif provider_status in {"delivered", "read"}:
@@ -558,7 +559,7 @@ class OutreachExecutionService:
                 provider_message_id=provider_message_id,
                 provider_status=provider_status, provider_error_code=error_code,
             )
-            if row.status == "outcome_unknown":
+            if was_unknown:
                 uow.outreach_messages.resolve_unknown_attempt(
                     tenant_id=principal.tenant_id, business_id=business_id,
                     message_id=message_id, attempt_number=attempt,
@@ -608,6 +609,7 @@ class OutreachExecutionService:
                 return self._snapshot(row)
             if row.status in {"delivered", "failed"}:
                 return self._snapshot(row)
+            was_unknown = row.status == "outcome_unknown"
             status = row.status
             reason = None
             if event_type in {"delivered", "open", "click"}:
@@ -628,7 +630,7 @@ class OutreachExecutionService:
                 at=now, failure_reason=reason, provider_message_id=provider_message_id,
                 provider_status=event_type,
             )
-            if row.status == "outcome_unknown":
+            if was_unknown:
                 uow.outreach_messages.resolve_unknown_attempt(
                     tenant_id=principal.tenant_id, business_id=business_id,
                     message_id=message_id, attempt_number=attempt,
