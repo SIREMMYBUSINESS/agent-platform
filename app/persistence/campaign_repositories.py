@@ -403,6 +403,15 @@ class SQLOutreachMessageRepository:
         )
         return _database_call(lambda: self._session.exec(stmt).first())
 
+    def list_stale_sending(self, *, now: datetime,
+                            limit: int = 100) -> list[OutreachMessage]:
+        statement = select(OutreachMessage).where(
+            OutreachMessage.status == "sending",
+            OutreachMessage.delivery_lease_expires_at.is_not(None),
+            OutreachMessage.delivery_lease_expires_at <= now,
+        ).order_by(OutreachMessage.delivery_lease_expires_at).limit(limit)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
     def list_outcome_unknown(self, *, tenant_id: str,
                               limit: int = 100) -> list[OutreachMessage]:
         _require_tenant(tenant_id)
