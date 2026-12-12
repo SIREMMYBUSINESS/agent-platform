@@ -593,3 +593,30 @@ def test_operator_reconciliation_requires_fresh_consent_and_audits(outreach):
         assert attempt.error_code == "operator_confirmed_not_sent"
         assert audit.payload["consent_rechecked"] is True
         assert queued.idempotency_key == f"outreach:{row.id}:attempt:2"
+
+
+def test_429_without_retry_after_is_not_automatically_rescheduled(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class RateLimitedSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError(
+                "provider_http_error:429", outcome="retryable", status_code=429,
+            )
+
+    service._sender = RateLimitedSender()
+    row = schedule(service, principal, campaign_id, key="rate-limit-no-header")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "failed"
+    assert result.failure_reason == "provider_rate_limit_retry_after_missing"
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "definite_failure"
+        assert attempt.http_status == 429
+        assert session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).first() is None
