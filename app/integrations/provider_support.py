@@ -7,12 +7,12 @@ import hashlib
 import os
 import stat
 from collections.abc import Callable, Mapping
+import errno
+import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
-import socket
-import errno
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
