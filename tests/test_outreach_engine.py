@@ -739,3 +739,46 @@ def test_provider_success_after_lease_recovery_resolves_unknown_without_resend(o
         attempt = session.exec(select(OutreachDeliveryAttempt)).one()
         assert attempt.outcome == "accepted"
         assert attempt.provider_message_id == provider_id
+
+
+def test_lease_recovery_honors_provider_receipt_received_before_worker_crash(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    with Session(engine) as session:
+        session.get(Campaign, campaign_id).channel = "sms"
+        session.get(Contact, "contact-a").phone = "+15559990001"
+        session.add(ConsentRecord(
+            tenant_id="tenant-a", business_id="business-a", contact_id="contact-a",
+            channel="sms", status="granted", source="test_admin",
+        ))
+        session.commit()
+    receipt_principal = AuthenticatedPrincipal(
+        "twilio:account", "tenant-a", ("delivery_receipt_writer",),
+        "twilio_webhook", NOW - timedelta(minutes=1),
+    )
+    provider_id = "SM" + "f" * 32
+
+    class WorkerCrash(BaseException):
+        pass
+
+    class ReceiptThenCrashSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            service.apply_twilio_receipt(
+                receipt_principal, business_id="business-a", message_id=row.id,
+                provider_message_id=provider_id, attempt=1, provider_status="delivered",
+            )
+            raise WorkerCrash()
+
+    service._sender = ReceiptThenCrashSender()
+    row = schedule(service, principal, campaign_id, key="lease-receipt-before-crash")
+    with pytest.raises(WorkerCrash):
+        service.execute_send(principal, row.id)
+
+    service._now = lambda: NOW + timedelta(seconds=61)
+    recovered = service.recover_stale_send(principal, row.id)
+    assert recovered.status == "delivered"
+    assert recovered.provider_message_id == provider_id
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "accepted"
+        assert attempt.provider_message_id == provider_id
