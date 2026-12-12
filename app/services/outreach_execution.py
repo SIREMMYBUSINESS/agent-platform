@@ -319,7 +319,7 @@ class OutreachExecutionService:
                         failure_reason=failure_reason, clear_call_started=True,
                         clear_delivery_lease=True,
                     )
-                    if current.status == "outcome_unknown":
+                    if was_unknown:
                         uow.outreach_messages.resolve_unknown_attempt(
                             tenant_id=principal.tenant_id, business_id=current.business_id,
                             message_id=current.id, attempt_number=claimed.attempts,
@@ -355,7 +355,7 @@ class OutreachExecutionService:
                 "outcome_unknown" if outcome == "outcome_unknown" else
                 "definite_failure"
             )
-            if current.status == "outcome_unknown":
+            if was_unknown:
                 uow.outreach_messages.resolve_unknown_attempt(
                     tenant_id=principal.tenant_id, business_id=current.business_id,
                     message_id=current.id, attempt_number=claimed.attempts,
