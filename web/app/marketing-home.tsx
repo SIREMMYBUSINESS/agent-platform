@@ -33,7 +33,7 @@ export function MarketingHome() {
     ["What does Agent Platform do?", "Agent Platform helps businesses configure AI-assisted customer conversation workflows for reception, lead capture, appointment requests, customer service, and follow-up."],
     ["Can a person take over from an AI agent?", "Yes. Workflows can be configured to escalate conversations to the team when staff involvement is needed."],
     ["Can I connect my existing business tools?", "The platform supports configured provider connections and API-based integration. The exact workflow depends on the providers and permissions enabled for your workspace."],
-    ["How do I get started?", "Connect using a provisioned workspace API key, choose a business template, configure your workflow and team, then review readiness checks before bringing it online."],
+    ["What does the readiness check cover?", "It checks business creation, regional approval, country policy, active services, business hours, staff, and provider credentials required by the selected template. Message-template validation and warnings are also shown during setup. Go-live remains blocked until required checks pass."],
   ];
 
   return (
@@ -47,10 +47,10 @@ export function MarketingHome() {
             <h1>Every conversation deserves a <em>better next step.</em></h1>
             <p className="ap-hero-lede">Bring configurable AI-assisted conversations, customer context, appointments, and team workflows together—so enquiries can move into organized next steps.</p>
             <div className="ap-hero-actions">
-              <a className="ap-button ap-button-primary" href="/login?returnTo=%2Fonboarding">Get started <span aria-hidden="true">↗</span></a>
+              <a className="ap-button ap-button-primary" href="/login?returnTo=%2Fonboarding">Start onboarding <span aria-hidden="true">↗</span></a>
               <a className="ap-button ap-button-quiet" href="#platform">Explore the platform <span aria-hidden="true">↓</span></a>
             </div>
-            <div className="ap-hero-footnote"><span className="ap-check">✓</span> Configure your workflow. Review readiness. Launch when you're ready.</div>
+            <div className="ap-hero-footnote"><span className="ap-check">✓</span> Start with your provisioned workspace API key. Configure, verify, then launch.</div>
           </div>
 
           <div className="ap-hero-art" aria-label="Illustration of connected AI agent workflows">
@@ -143,7 +143,32 @@ export function MarketingHome() {
         <p className="ap-preview-disclaimer">Illustrative product layout. Workspace data and available modules depend on your configuration and permissions.</p>
       </section>
 
-      <section className="ap-section ap-capabilities-section" id="capabilities">
+      
+<section className="ap-section ap-readiness-section" id="readiness">
+  <div className="ap-section-heading">
+    <div><p className="ap-kicker">YOUR ONBOARDING ROADMAP</p><h2>Know what ready<br /><em>actually means.</em></h2></div>
+    <p>Work through the setup checks before launch. The live onboarding health check reports which items pass, which need attention, and whether the selected business template's required providers are configured.</p>
+  </div>
+  <div className="ap-readiness-intro">
+    <div><strong>Start onboarding</strong><p>Sign in with a provisioned workspace API key that has the <code>business_onboarder</code> permission. Email or passwordless sign-in is not part of this flow.</p><a className="ap-button ap-button-primary" href="/login?returnTo=%2Fonboarding">Start onboarding <span aria-hidden="true">↗</span></a></div>
+    <div><strong>What completion gives you</strong><ul><li>A business-specific template with editable intake questions and messages.</li><li>Configured services, operating hours, and team records.</li><li>A provider and policy readiness report before go-live.</li><li>A controlled launch path that stays blocked until required checks pass.</li></ul></div>
+  </div>
+  <div className="ap-readiness-grid">
+    <article className="ap-readiness-card"><span>01 · BUSINESS RECORD</span><h3>Business exists</h3><p>The onboarding record must be created for your tenant. Choose the business type, enter the business name, and use the correct local timezone so schedules and customer interactions are interpreted consistently.</p><small>Complete: select a template and save the business details.</small></article>
+    <article className="ap-readiness-card"><span>02 · REGION APPROVAL</span><h3>Region is approved</h3><p>The business must be assigned to an active region whose approval status is approved. This is a platform-controlled eligibility check, not a setting that a customer can override from the form.</p><small>Complete: if this fails, ask your workspace/platform administrator to review regional provisioning.</small></article>
+    <article className="ap-readiness-card"><span>03 · COUNTRY POLICY</span><h3>Country policy is active</h3><p>The assigned region must have an active country policy, and neither the region nor country policy can be in safe mode.</p><small>Complete: request a policy review from the platform administrator if this check is blocked.</small></article>
+    <article className="ap-readiness-card"><span>04 · SERVICES</span><h3>At least one active service</h3><p>Services describe what customers can ask for. Their configured durations are used by appointment workflows where scheduling is enabled.</p><small>Complete: review the template's service names and durations, then save at least one active service.</small></article>
+    <article className="ap-readiness-card"><span>05 · BUSINESS HOURS</span><h3>Operating hours are configured</h3><p>The workspace needs at least one business-hours routing rule. Set the days and opening/closing times in the business's timezone; make sure the schedule reflects when your team can respond or accept appointments.</p><small>Complete: activate the correct days and enter accurate opening and closing times.</small></article>
+    <article className="ap-readiness-card"><span>06 · STAFF</span><h3>At least one active team member</h3><p>A staff record is required so the workflow has a team destination and scheduling context.</p><small>Complete: add at least one team member with a name. Add an email where it is useful for your workflow.</small></article>
+    <article className="ap-readiness-card"><span>07 · MESSAGE TEMPLATES</span><h3>Customer messages are valid</h3><p>Greeting and follow-up templates are checked for supported variable syntax. The onboarding form validates these before business creation and shows a preview.</p><small>Complete: keep only variables supported by the selected business template and review the rendered preview.</small></article>
+    <article className="ap-readiness-card"><span>08 · REQUIRED PROVIDERS</span><h3>Provider credentials are available</h3><p>Provider checks verify that the selected adapter matches the configured provider and that its required credentials are present. SMS requires account SID, auth token, and a sender number or messaging service; calendar requires an access token and calendar ID. Email and CRM are optional unless the selected template marks them required.</p><small>Complete: select the intended adapters, then add credentials in the protected provider secret manager. Do not paste secrets into the onboarding form.</small></article>
+    <article className="ap-readiness-card ap-readiness-card-wide"><span>09 · HEALTH CHECK & GO-LIVE</span><h3>Refresh the report, resolve blockers, then launch</h3><p>After saving the business, run or refresh the onboarding health check. Each returned check is shown as Ready or Needs setup. Template warnings and failed checks identify what still needs attention. Go-live remains disabled until all setup checks and every provider required by the selected template pass. After correcting a blocker, refresh the health check and bring the business online only when the report says it is ready.</p><small>Important: readiness is a live platform decision. This guide explains the checks; it does not guarantee approval or activation.</small></article>
+  </div>
+  <p className="ap-readiness-note">Timing depends on your business details, regional eligibility, and provider setup. Agent Platform does not currently advertise a free-trial period or first-month discount.</p>
+  <div className="ap-readiness-bottom-cta"><div><strong>Ready to configure your first workflow?</strong><p>Bring your business details and provisioned API key. You can review the health report before activating the workflow.</p></div><a className="ap-button ap-button-primary" href="/login?returnTo=%2Fonboarding">Start onboarding <span aria-hidden="true">↗</span></a></div>
+</section>
+
+<section className="ap-section ap-capabilities-section" id="capabilities">
         <div className="ap-section-heading">
           <div><p className="ap-kicker">CONNECTED CAPABILITIES</p><h2>More than a voice.<br /><em>A connected way of working.</em></h2></div>
           <p>Bring customer communication and the operational work behind it into a clearer flow.</p>
@@ -170,7 +195,7 @@ export function MarketingHome() {
         <div className="ap-cta-orb" />
         <div><p className="ap-kicker">YOUR NEXT CONVERSATION STARTS HERE</p><h2>Make every enquiry<br /><em>count for something.</em></h2><p>Configure your first business workflow and give your team a more connected way to respond, coordinate, and follow through.</p></div>
         <div className="ap-cta-actions">
-          <a className="ap-button ap-button-light" href={demoUrl || "/login?returnTo=%2Fonboarding"}>{demoUrl ? "Book a product demo" : "Get started with API key"} <span aria-hidden="true">↗</span></a>
+          <a className="ap-button ap-button-light" href={demoUrl || "/login?returnTo=%2Fonboarding"}>{demoUrl ? "Book a product demo" : "Start onboarding"} <span aria-hidden="true">↗</span></a>
           <a className="ap-cta-secondary" href="/ai-receptionist/">Explore AI solutions</a>
         </div>
       </section>
