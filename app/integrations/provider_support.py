@@ -183,9 +183,15 @@ class UrllibJSONTransport:
             with urlopen(request, timeout=timeout) as response:
                 raw = response.read()
                 decoded = dict(self._decode(raw))
+                provider_headers = {}
                 provider_id = response.headers.get("X-Message-Id")
+                retry_after = response.headers.get("Retry-After")
                 if provider_id:
-                    decoded["provider_response_headers"] = {"x-message-id": provider_id}
+                    provider_headers["x-message-id"] = provider_id
+                if retry_after:
+                    provider_headers["retry-after"] = retry_after
+                if provider_headers:
+                    decoded["provider_response_headers"] = provider_headers
                 return response.status, decoded
         except HTTPError as exc:
             retry_after = None
