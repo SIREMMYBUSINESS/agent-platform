@@ -429,8 +429,10 @@ def build_default_handlers(*, message_sender=None, calendar_provider=None, crm_p
         if task.attempts > 1:
             service.retry_send(principal, message_id)
         result = service.execute_send(principal, message_id)
-        if result.status == "failed":
-            raise RuntimeError("provider_delivery_failed")
+        # Provider outcomes are already persisted by the service. Definite
+        # failures are surfaced to operators for correction; do not let the
+        # queue retry them implicitly. 429 responses enqueue their own
+        # Retry-After-delayed task, while outcome_unknown is fail-closed.
         return {"message_id": str(result.id), "status": result.status}
 
     def escalation(task: QueueTaskEnvelope) -> dict:
