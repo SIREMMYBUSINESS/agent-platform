@@ -297,7 +297,7 @@ class OutreachExecutionService:
             else:
                 status, failure_reason = "failed", error or "provider_delivery_failed"
 
-            if receipt_status in {"delivered", "read", "open", "click"}:
+            if receipt_status in {"delivered", "read", "open", "click", "spamreport", "unsubscribe", "group_unsubscribe", "group_resubscribe"}:
                 status, failure_reason = "delivered", None
             elif receipt_status in {"failed", "undelivered", "bounce", "dropped"}:
                 status = "failed"
@@ -474,7 +474,7 @@ class OutreachExecutionService:
                 return self._snapshot(row)
             attempt = row.attempts
             receipt_status = row.provider_status
-            if receipt_status in {"delivered", "read", "open", "click"}:
+            if receipt_status in {"delivered", "read", "open", "click", "spamreport", "unsubscribe", "group_unsubscribe", "group_resubscribe"}:
                 status, reason, event_type = "delivered", None, "MessageDelivered"
             elif receipt_status in {"failed", "undelivered", "bounce", "dropped"}:
                 status = "failed"
@@ -758,7 +758,7 @@ class OutreachExecutionService:
                 or (principal.expires_at is not None and principal.expires_at <= now)):
             from app.auth.principal_resolver import AuthorizationError
             raise AuthorizationError("Delivery receipt access denied")
-        if event_type not in {"processed", "delivered", "deferred", "bounce", "dropped", "open", "click"}:
+        if event_type not in {"processed", "delivered", "deferred", "bounce", "dropped", "open", "click", "spamreport", "unsubscribe", "group_unsubscribe", "group_resubscribe"}:
             raise ValueError("unsupported SendGrid delivery event")
         if not isinstance(provider_message_id, str) or not provider_message_id or len(provider_message_id) > 160:
             raise ValueError("provider message reference is invalid")
@@ -779,7 +779,7 @@ class OutreachExecutionService:
             was_unknown = row.status == "outcome_unknown"
             status = row.status
             reason = None
-            if event_type in {"delivered", "open", "click"}:
+            if event_type in {"delivered", "open", "click", "spamreport", "unsubscribe", "group_unsubscribe", "group_resubscribe"}:
                 status = "delivered" if row.status != "sending" else "sending"
             elif event_type in {"bounce", "dropped"}:
                 status = "sending" if row.status == "sending" else "failed"
