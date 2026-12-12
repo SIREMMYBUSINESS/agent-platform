@@ -100,7 +100,13 @@ class TwilioMessageSender:
                 body=data, timeout=self._timeout,
             )
             if not 200 <= status < 300:
-                raise ProviderHTTPError(status, retryable=status == 429 or status >= 500)
+                response_headers = response.get("provider_response_headers", {})
+                raw_retry_after = (response_headers.get("retry-after")
+                                   if isinstance(response_headers, Mapping) else None)
+                retry_after = None
+                if isinstance(raw_retry_after, str) and raw_retry_after.strip().isdigit():
+                    retry_after = max(1, min(int(raw_retry_after.strip()), 86400))
+                raise ProviderHTTPError(status, retry_after_seconds=retry_after)
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation=f"send_{channel}",
                        idempotency_key=key, outcome="succeeded")
