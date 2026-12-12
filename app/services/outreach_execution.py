@@ -530,7 +530,7 @@ class OutreachExecutionService:
                 result = self.recover_stale_send(principal, row.id)
                 if result.status != "sending":
                     recovered += 1
-            except OutreachConflict:
+            except (OutreachConflict, OutreachNotFound):
                 continue
         return recovered
 
