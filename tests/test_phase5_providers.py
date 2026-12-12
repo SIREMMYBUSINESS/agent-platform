@@ -258,3 +258,111 @@ def test_voice_policy_block_happens_before_provider_call():
                          idempotency_key="call-1")
     assert provider.calls == []
     engine.dispose()
+
+
+def test_twilio_call_start_fence_runs_immediately_before_http_request():
+    from app.integrations.sms.twilio import TwilioMessageSender
+
+    order = []
+
+    class OrderedTransport:
+        def request(self, method, url, *, headers, body=None, timeout=10.0):
+            assert order == ["call_started"]
+            order.append("http_request")
+            return 201, {"sid": "SM" + "a" * 32}
+
+    sender = TwilioMessageSender(
+        configs=MappingTenantConfig({("t1", "b1"): {
+            "account_sid": "AC123", "auth_token": "private", "from_sms": "+15550000001",
+        }}), audit_sink=Audit(), transport=OrderedTransport(),
+    )
+    sender.send(
+        tenant_id="t1", business_id="b1", channel="sms",
+        recipient="+15559990001", content={"body": "Hello"},
+        idempotency_key="fenced-twilio", on_call_start=lambda: order.append("call_started"),
+    )
+    assert order == ["call_started", "http_request"]
+
+
+def test_sendgrid_call_start_fence_runs_immediately_before_http_request():
+    from app.integrations.email.sendgrid import SendGridEmailSender
+
+    order = []
+
+    class OrderedTransport:
+        def request(self, method, url, *, headers, body=None, timeout=10.0):
+            assert order == ["call_started"]
+            order.append("http_request")
+            return 202, {"message_id": "sg-message"}
+
+    sender = SendGridEmailSender(
+        configs=MappingTenantConfig({("t1", "b1"): {
+            "api_key": "protected", "from_address": "team@example.test",
+        }}), audit_sink=Audit(), transport=OrderedTransport(),
+    )
+    sender.send(
+        tenant_id="t1", business_id="b1", channel="email",
+        recipient="person@example.test", content={"subject": "Hi", "body": "Hello"},
+        idempotency_key="fenced-sendgrid", message_id="00000000-0000-0000-0000-000000000001",
+        attempt=3, on_call_start=lambda: order.append("call_started"),
+    )
+    assert order == ["call_started", "http_request"]
+
+
+def test_twilio_429_exposes_retry_after_and_5xx_is_ambiguous():
+    import pytest
+    from app.integrations.provider_support import ProviderRequestError
+    from app.integrations.sms.twilio import TwilioDeliveryError, TwilioMessageSender
+
+    config = MappingTenantConfig({("t1", "b1"): {
+        "account_sid": "AC123", "auth_token": "private", "from_sms": "+15550000001",
+    }})
+    rate_limited = TwilioMessageSender(
+        configs=config, audit_sink=Audit(),
+        transport=Transport([(429, {"provider_response_headers": {"retry-after": "90"}})]),
+    )
+    with pytest.raises(TwilioDeliveryError) as caught:
+        rate_limited.send(tenant_id="t1", business_id="b1", channel="sms",
+                          recipient="+15559990001", content={"body": "Hello"},
+                          idempotency_key="retry-after")
+    assert caught.value.outcome == "retryable"
+    assert caught.value.status_code == 429
+    assert caught.value.retry_after_seconds == 90
+
+    unavailable = TwilioMessageSender(
+        configs=config, audit_sink=Audit(), transport=Transport([(503, {})]),
+    )
+    with pytest.raises(ProviderRequestError) as ambiguous:
+        unavailable.send(tenant_id="t1", business_id="b1", channel="sms",
+                         recipient="+15559990001", content={"body": "Hello"},
+                         idempotency_key="server-error")
+    assert ambiguous.value.outcome == "outcome_unknown"
+    assert ambiguous.value.status_code == 503
+
+
+def test_tenant_scoped_sender_forwards_call_start_fence():
+    from app.integrations.factory import TenantScopedMessageSender
+
+    order = []
+
+    class Adapter:
+        provider_key = "twilio"
+
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            order.append("provider_send")
+            return "SM" + "a" * 32
+
+    class Factory:
+        def build(self, kind, *, tenant_id, business_id, region_id=None):
+            assert kind == "sms"
+            return Adapter()
+
+    sender = TenantScopedMessageSender(Factory())
+    result = sender.send(
+        tenant_id="tenant", business_id="business", channel="sms",
+        recipient="+15550000000", content={"body": "Hi"},
+        idempotency_key="factory-fence", on_call_start=lambda: order.append("call_started"),
+    )
+    assert result == "SM" + "a" * 32
+    assert order == ["call_started", "provider_send"]

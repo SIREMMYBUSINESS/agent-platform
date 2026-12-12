@@ -217,12 +217,13 @@ class OutreachMessageResponse(BaseModel):
     contact_id: str
     conversation_id: UUID | None
     channel: Literal["email", "sms", "whatsapp"]
-    status: Literal["scheduled", "sending", "sent", "delivered", "failed", "dry_run"]
+    status: Literal["scheduled", "sending", "sent", "delivered", "failed", "outcome_unknown", "dry_run"]
     attempts: int
     scheduled_at: datetime
     sent_at: datetime | None
     delivered_at: datetime | None
     failed_at: datetime | None
+    provider_call_started_at: datetime | None = None
     failure_reason: str | None
 
 

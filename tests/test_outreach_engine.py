@@ -5,12 +5,16 @@ import pytest
 from sqlmodel import Session, select
 
 from app.persistence.campaign_repositories import SQLCampaignEventRepository
-from app.persistence.models import Campaign, CampaignEventLog, Contact, ConsentRecord, OutreachMessage, QueueTaskRecord, SuppressionRule
+from app.persistence.models import (
+    Campaign, CampaignEventLog, Contact, ConsentRecord, OutreachDeliveryAttempt,
+    OutreachMessage, QueueTaskRecord, SuppressionRule,
+)
 from app.persistence.unit_of_work import UnitOfWork
 from app.security import AuthenticatedPrincipal
 from app.services.campaign_service import CampaignNotFoundError, CampaignService, CampaignTenantMismatchError
 from app.services.outreach_execution import (
-    OutreachConflict, OutreachExecutionService, OutreachNotFound, RateLimitExceeded, RateLimitPolicy,
+    OutreachConflict, OutreachExecutionService, OutreachNotEligible, OutreachNotFound,
+    RateLimitExceeded, RateLimitPolicy,
 )
 from app.services.recipient_selection import RecipientSelectionService
 from test_campaigns import campaign_payload
@@ -385,3 +389,236 @@ def test_scheduling_audit_failure_rolls_back_the_message(outreach, monkeypatch):
         schedule(service, principal, campaign_id)
     with Session(engine) as session:
         assert session.exec(select(OutreachMessage)).first() is None
+
+
+def test_provider_failure_after_fenced_call_start_is_outcome_unknown(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class AmbiguousSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError("provider_timeout_ambiguous", outcome="outcome_unknown")
+
+    service._sender = AmbiguousSender()
+    row = schedule(service, principal, campaign_id, key="ambiguous-timeout")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "outcome_unknown"
+    assert result.provider_call_started_at == NOW
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.attempt_number == 1
+        call_started_at = (attempt.call_started_at.replace(tzinfo=UTC)
+                           if attempt.call_started_at.tzinfo is None else attempt.call_started_at)
+        assert call_started_at == NOW
+        assert attempt.outcome == "outcome_unknown"
+        assert attempt.error_code == "provider_timeout_ambiguous"
+    with pytest.raises(OutreachConflict, match="only failed messages can be retried"):
+        service.retry_send(principal, row.id)
+
+
+def test_provider_failure_before_call_start_is_a_definite_failure(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+
+    class LocalFailure:
+        def send(self, **kwargs):
+            raise RuntimeError("configuration unavailable")
+
+    service._sender = LocalFailure()
+    row = schedule(service, principal, campaign_id, key="preflight-failure")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "failed"
+    assert result.provider_call_started_at is None
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.call_started_at is None
+        assert attempt.outcome == "definite_failure"
+
+
+def test_provider_429_uses_retry_after_and_records_retryable_attempt(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class RateLimitedSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError(
+                "provider_http_error:429", outcome="retryable",
+                status_code=429, retry_after_seconds=120,
+            )
+
+    service._sender = RateLimitedSender()
+    row = schedule(service, principal, campaign_id, key="rate-limited")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "scheduled"
+    assert result.scheduled_at == NOW + timedelta(seconds=120)
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        queued = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).one()
+        assert attempt.outcome == "retryable"
+        assert attempt.http_status == 429
+        assert attempt.retry_after_seconds == 120
+        queued_at = (queued.available_at.replace(tzinfo=UTC)
+                     if queued.available_at.tzinfo is None else queued.available_at)
+        assert queued_at == NOW + timedelta(seconds=120)
+
+
+def test_twilio_receipt_reconciles_unknown_outcome_and_attempt_history(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    with Session(engine) as session:
+        session.get(Campaign, campaign_id).channel = "sms"
+        contact = session.get(Contact, "contact-a")
+        contact.phone = "+15559990001"
+        session.add(ConsentRecord(
+            tenant_id="tenant-a", business_id="business-a", contact_id="contact-a",
+            channel="sms", status="granted", source="test_admin",
+        ))
+        session.commit()
+
+    class AmbiguousSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError("provider_timeout_ambiguous", outcome="outcome_unknown")
+
+    service._sender = AmbiguousSender()
+    row = schedule(service, principal, campaign_id, key="twilio-unknown")
+    unknown = service.execute_send(principal, row.id)
+    assert unknown.status == "outcome_unknown"
+    receipt_principal = AuthenticatedPrincipal(
+        "twilio:account", "tenant-a", ("delivery_receipt_writer",),
+        "twilio_webhook", NOW - timedelta(minutes=1),
+    )
+    sid = "SM" + "d" * 32
+    delivered = service.apply_twilio_receipt(
+        receipt_principal, business_id="business-a", message_id=row.id,
+        provider_message_id=sid, attempt=1, provider_status="delivered",
+    )
+    assert delivered.status == "delivered"
+    assert delivered.provider_message_id == sid
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "accepted"
+        assert attempt.provider_message_id == sid
+
+
+def test_sendgrid_receipt_reconciles_unknown_outcome(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class AmbiguousSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError("provider_timeout_ambiguous", outcome="outcome_unknown")
+
+    service._sender = AmbiguousSender()
+    row = schedule(service, principal, campaign_id, key="sendgrid-unknown")
+    unknown = service.execute_send(principal, row.id)
+    assert unknown.status == "outcome_unknown"
+    receipt_principal = AuthenticatedPrincipal(
+        "sendgrid:tenant-a:business-a", "tenant-a", ("delivery_receipt_writer",),
+        "sendgrid_webhook", NOW - timedelta(minutes=1),
+    )
+    resolved = service.apply_sendgrid_receipt(
+        receipt_principal, business_id="business-a", message_id=row.id,
+        attempt=1, provider_message_id="sendgrid-provider-id",
+        event_type="processed",
+    )
+    assert resolved.status == "sent"
+    assert resolved.provider_message_id == "sendgrid-provider-id"
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "accepted"
+
+
+def test_operator_reconciliation_requires_fresh_consent_and_audits(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class AmbiguousSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError("provider_timeout_ambiguous", outcome="outcome_unknown")
+
+    service._sender = AmbiguousSender()
+    row = schedule(service, principal, campaign_id, key="manual-reconcile")
+    assert service.execute_send(principal, row.id).status == "outcome_unknown"
+    operator = AuthenticatedPrincipal(
+        "operator-1", "tenant-a", ("campaign_writer", "outreach_reconciler"),
+        "test", NOW - timedelta(minutes=1),
+    )
+    unresolved = service.list_outcome_unknown(operator)
+    assert [item.id for item in unresolved] == [row.id]
+    with Session(engine) as session:
+        consent = session.exec(select(ConsentRecord).where(
+            ConsentRecord.contact_id == "contact-a",
+            ConsentRecord.channel == "email",
+        )).first()
+        if consent is None:
+            session.add(ConsentRecord(
+                tenant_id="tenant-a", business_id="business-a", contact_id="contact-a",
+                channel="email", status="revoked", source="test_admin",
+            ))
+        else:
+            consent.status = "revoked"
+        session.commit()
+    with pytest.raises(OutreachNotEligible):
+        service.reconcile_not_sent(operator, row.id)
+    with Session(engine) as session:
+        assert session.get(OutreachMessage, row.id).status == "outcome_unknown"
+    with Session(engine) as session:
+        consent = session.exec(select(ConsentRecord).where(
+            ConsentRecord.contact_id == "contact-a",
+            ConsentRecord.channel == "email",
+        )).first()
+        consent.status = "granted"
+        session.commit()
+    scheduled = service.reconcile_not_sent(operator, row.id)
+    assert scheduled.status == "scheduled"
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        audit = session.exec(select(CampaignEventLog).where(
+            CampaignEventLog.event_type == "MessageReconciledNotSent",
+        )).one()
+        queued = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).one()
+        assert attempt.outcome == "definite_failure"
+        assert attempt.error_code == "operator_confirmed_not_sent"
+        assert audit.payload["consent_rechecked"] is True
+        assert queued.idempotency_key == f"outreach:{row.id}:attempt:2"
+
+
+def test_429_without_retry_after_is_not_automatically_rescheduled(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class RateLimitedSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise ProviderRequestError(
+                "provider_http_error:429", outcome="retryable", status_code=429,
+            )
+
+    service._sender = RateLimitedSender()
+    row = schedule(service, principal, campaign_id, key="rate-limit-no-header")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "failed"
+    assert result.failure_reason == "provider_rate_limit_retry_after_missing"
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "definite_failure"
+        assert attempt.http_status == 429
+        assert session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).first() is None

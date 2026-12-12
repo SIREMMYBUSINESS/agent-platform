@@ -10,7 +10,7 @@ from sqlalchemy import func, update
 from sqlmodel import Session, select
 
 from app.persistence.models import (
-    Campaign, CampaignEnrollment, CampaignEventLog, Lead, OutreachMessage, CampaignSequence,
+    Campaign, CampaignEnrollment, CampaignEventLog, Lead, OutreachMessage, OutreachDeliveryAttempt, CampaignSequence,
     CampaignStep, CampaignStepRun,
 )
 from app.persistence.repositories import _database_call, _require_tenant
@@ -403,6 +403,24 @@ class SQLOutreachMessageRepository:
         )
         return _database_call(lambda: self._session.exec(stmt).first())
 
+    def list_outcome_unknown(self, *, tenant_id: str,
+                              limit: int = 100) -> list[OutreachMessage]:
+        _require_tenant(tenant_id)
+        statement = select(OutreachMessage).where(
+            OutreachMessage.tenant_id == tenant_id,
+            OutreachMessage.status == "outcome_unknown",
+        ).order_by(OutreachMessage.updated_at, OutreachMessage.created_at).limit(limit)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
+    def get_for_tenant_for_update(self, *, tenant_id: str,
+                                   message_id: UUID) -> OutreachMessage | None:
+        _require_tenant(tenant_id)
+        stmt = select(OutreachMessage).where(
+            OutreachMessage.tenant_id == tenant_id,
+            OutreachMessage.id == message_id,
+        ).with_for_update()
+        return _database_call(lambda: self._session.exec(stmt).first())
+
     def get_by_key(self, *, tenant_id: str, idempotency_key: str) -> OutreachMessage | None:
         _require_tenant(tenant_id)
         stmt = select(OutreachMessage).where(
@@ -508,7 +526,9 @@ class SQLOutreachMessageRepository:
                   provider_message_id: str | None = None,
                   provider_status: str | None = None,
                   provider_error_code: str | None = None,
-                  clear_provider_receipt: bool = False) -> OutreachMessage:
+                  clear_provider_receipt: bool = False,
+                  clear_call_started: bool = False,
+                  clear_failure: bool = False) -> OutreachMessage:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {"status": status, "updated_at": at}
         if scheduled_at is not None:
@@ -522,13 +542,20 @@ class SQLOutreachMessageRepository:
         if clear_provider_receipt:
             values.update(provider_message_id=None, provider_status=None,
                           provider_error_code=None)
+        if clear_call_started:
+            values["provider_call_started_at"] = None
+        if clear_failure:
+            values.update(failure_reason=None, failed_at=None)
         if status == "sent":
             values["sent_at"] = at
         elif status == "delivered":
             values["delivered_at"] = at
+            values["sent_at"] = func.coalesce(OutreachMessage.sent_at, at)
         elif status == "failed":
             values["failed_at"] = at
             values["failure_reason"] = failure_reason
+            if provider_message_id is not None:
+                values["sent_at"] = func.coalesce(OutreachMessage.sent_at, at)
         if increment_attempts:
             values["attempts"] = OutreachMessage.attempts + 1
         def persist():
@@ -541,4 +568,128 @@ class SQLOutreachMessageRepository:
             if result.rowcount != 1:
                 raise ValueError("outreach message state changed or not found")
             return self.get(tenant_id=tenant_id, business_id=business_id, message_id=message_id)
+        return _database_call(persist)
+
+    
+    def create_attempt(self, *, tenant_id: str, business_id: str, message_id: UUID,
+                       attempt_number: int, created_at: datetime) -> OutreachDeliveryAttempt:
+        _require_tenant(tenant_id)
+        row = OutreachDeliveryAttempt(
+            tenant_id=tenant_id, business_id=business_id, message_id=message_id,
+            attempt_number=attempt_number, created_at=created_at,
+        )
+        def persist():
+            self._session.add(row)
+            self._session.flush()
+            return row
+        return _database_call(persist)
+
+    def mark_provider_call_started(self, *, tenant_id: str, business_id: str,
+                                   message_id: UUID, attempt_number: int,
+                                   at: datetime) -> None:
+        """Fenced call-start marker; a stale worker cannot reach the provider."""
+        _require_tenant(tenant_id)
+        def persist():
+            message_result = self._session.exec(update(OutreachMessage).where(
+                OutreachMessage.tenant_id == tenant_id,
+                OutreachMessage.business_id == business_id,
+                OutreachMessage.id == message_id,
+                OutreachMessage.status == "sending",
+                OutreachMessage.attempts == attempt_number,
+                OutreachMessage.provider_call_started_at.is_(None),
+            ).values(provider_call_started_at=at, updated_at=at))
+            if message_result.rowcount != 1:
+                raise ValueError("outreach attempt lost its delivery fence")
+            attempt_result = self._session.exec(update(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+                OutreachDeliveryAttempt.call_started_at.is_(None),
+                OutreachDeliveryAttempt.outcome == "claimed",
+            ).values(call_started_at=at))
+            if attempt_result.rowcount != 1:
+                raise ValueError("outreach attempt history fence was lost")
+        _database_call(persist)
+
+    def attach_attempt_provider_id(self, *, tenant_id: str, business_id: str,
+                                   message_id: UUID, attempt_number: int,
+                                   provider_message_id: str) -> None:
+        _require_tenant(tenant_id)
+
+        def persist():
+            result = self._session.exec(update(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+                OutreachDeliveryAttempt.provider_message_id.is_(None),
+            ).values(provider_message_id=provider_message_id))
+            if result.rowcount not in {0, 1}:
+                raise ValueError("outreach provider identifier could not be attached")
+
+        _database_call(persist)
+
+    def resolve_unknown_attempt(self, *, tenant_id: str, business_id: str,
+                                 message_id: UUID, attempt_number: int,
+                                 outcome: str, finished_at: datetime,
+                                 provider_message_id: str | None = None,
+                                 http_status: int | None = None,
+                                 error_code: str | None = None) -> None:
+        _require_tenant(tenant_id)
+        values: dict[str, Any] = {
+            "outcome": outcome,
+            "finished_at": func.coalesce(OutreachDeliveryAttempt.finished_at, finished_at),
+        }
+        if provider_message_id is not None:
+            values["provider_message_id"] = provider_message_id
+        if http_status is not None:
+            values["http_status"] = http_status
+        if error_code is not None:
+            values["error_code"] = error_code
+
+        def persist():
+            result = self._session.exec(update(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+                OutreachDeliveryAttempt.outcome == "outcome_unknown",
+            ).values(**values))
+            if result.rowcount not in {0, 1}:
+                raise ValueError("outreach attempt history could not be reconciled")
+
+        _database_call(persist)
+
+    def finish_attempt(self, *, tenant_id: str, business_id: str, message_id: UUID,
+                       attempt_number: int, outcome: str, finished_at: datetime,
+                       provider_message_id: str | None = None,
+                       http_status: int | None = None, error_code: str | None = None,
+                       retry_after_seconds: int | None = None) -> OutreachDeliveryAttempt:
+        _require_tenant(tenant_id)
+        values: dict[str, Any] = {"outcome": outcome, "finished_at": finished_at}
+        if provider_message_id is not None:
+            values["provider_message_id"] = provider_message_id
+        if http_status is not None:
+            values["http_status"] = http_status
+        if error_code is not None:
+            values["error_code"] = error_code
+        if retry_after_seconds is not None:
+            values["retry_after_seconds"] = retry_after_seconds
+        def persist():
+            result = self._session.exec(update(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+                OutreachDeliveryAttempt.outcome == "claimed",
+            ).values(**values))
+            if result.rowcount != 1:
+                raise ValueError("outreach attempt history changed or not found")
+            return self._session.exec(select(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+            )).one()
         return _database_call(persist)

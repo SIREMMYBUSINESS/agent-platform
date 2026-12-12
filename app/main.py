@@ -56,7 +56,9 @@ from app.observability.middleware import ObservabilityMiddleware
 from app.openapi_contract import install_openapi_contract
 from app.observability.metrics import metrics
 from app.observability.health import check_components
-from app.observability.collectors import refresh_optimization_health, refresh_queue_depths
+from app.observability.collectors import (
+    refresh_optimization_health, refresh_outreach_outcome_unknown, refresh_queue_depths,
+)
 from app.queue.contracts import QueueDomain, QueueTaskSubmission, QueueTaskView
 from app.queue.service import QueueAuthorizationError, QueueTaskConflict, QueueTaskService
 from uuid import uuid4
@@ -307,6 +309,7 @@ def metrics_endpoint(
     """Prometheus scrape output; protected and free of tenant/contact labels."""
     refresh_queue_depths(session_factory)
     refresh_optimization_health(session_factory)
+    refresh_outreach_outcome_unknown(session_factory)
     return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
 @app.post("/inbound", response_model=InboundResponse)

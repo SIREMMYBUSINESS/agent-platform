@@ -7,8 +7,11 @@ import hashlib
 import os
 import stat
 from collections.abc import Callable, Mapping
+import errno
+import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
@@ -38,11 +41,55 @@ def safe_provider_configuration_reason_code(error: ProviderConfigurationError) -
     return _PROVIDER_CONFIGURATION_REASON_CODES.get(message, "configuration_error")
 
 
-class ProviderHTTPError(RuntimeError):
-    def __init__(self, status_code: int, *, retryable: bool) -> None:
-        super().__init__(f"provider_http_error:{status_code}")
+class ProviderRequestError(RuntimeError):
+    """Sanitized provider failure with a delivery-safety classification."""
+
+    def __init__(self, code: str, *, outcome: str, status_code: int | None = None,
+                 retry_after_seconds: int | None = None) -> None:
+        super().__init__(code)
+        self.outcome = outcome
         self.status_code = status_code
-        self.retryable = retryable
+        self.retry_after_seconds = retry_after_seconds
+        self.error_code = code
+
+
+def parse_retry_after(value: str | None) -> int | None:
+    """Parse Retry-After seconds or HTTP-date into a bounded delay."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        if value.isdigit():
+            delay = max(1, int(value))
+        else:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            delay = max(1, int((retry_at - datetime.now(UTC)).total_seconds()))
+        # Do not shorten a provider's requested delay. An excessive value is
+        # treated as unusable and left for operator-controlled retry.
+        return delay if delay <= 604800 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+class ProviderHTTPError(ProviderRequestError):
+    def __init__(self, status_code: int, *, retryable: bool | None = None,
+                 retry_after_seconds: int | None = None) -> None:
+        if status_code == 429:
+            outcome = "retryable"
+        elif 500 <= status_code <= 599:
+            outcome = "outcome_unknown"
+        else:
+            outcome = "definite_failure"
+        super().__init__(f"provider_http_error:{status_code}", outcome=outcome,
+                         status_code=status_code,
+                         retry_after_seconds=retry_after_seconds if outcome == "retryable" else None)
+        self.retryable = retryable if retryable is not None else outcome == "retryable"
+
+
+class ProviderTransportError(ProviderRequestError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -158,15 +205,47 @@ class UrllibJSONTransport:
             with urlopen(request, timeout=timeout) as response:
                 raw = response.read()
                 decoded = dict(self._decode(raw))
+                provider_headers = {}
                 provider_id = response.headers.get("X-Message-Id")
+                retry_after = response.headers.get("Retry-After")
                 if provider_id:
-                    decoded["provider_response_headers"] = {"x-message-id": provider_id}
+                    provider_headers["x-message-id"] = provider_id
+                if retry_after:
+                    provider_headers["retry-after"] = retry_after
+                if provider_headers:
+                    decoded["provider_response_headers"] = provider_headers
                 return response.status, decoded
         except HTTPError as exc:
-            retryable = exc.code == 429 or 500 <= exc.code <= 599
-            raise ProviderHTTPError(exc.code, retryable=retryable) from None
-        except (TimeoutError, URLError) as exc:
-            raise ProviderHTTPError(503, retryable=True) from None
+            try:
+                retry_after = parse_retry_after(exc.headers.get("Retry-After"))
+            except AttributeError:
+                retry_after = None
+            raise ProviderHTTPError(exc.code, retry_after_seconds=retry_after) from None
+        except URLError as exc:
+            reason = exc.reason
+            if (isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                    or isinstance(reason, OSError) and reason.errno in {
+                        errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+                        errno.EADDRNOTAVAIL,
+                    }):
+                raise ProviderTransportError(
+                    "provider_connection_not_established", outcome="definite_failure",
+                ) from None
+            raise ProviderTransportError(
+                "provider_transport_ambiguous", outcome="outcome_unknown",
+            ) from None
+        except TimeoutError:
+            raise ProviderTransportError(
+                "provider_timeout_ambiguous", outcome="outcome_unknown",
+            ) from None
+        except ConnectionRefusedError:
+            raise ProviderTransportError(
+                "provider_connection_not_established", outcome="definite_failure",
+            ) from None
+        except OSError:
+            raise ProviderTransportError(
+                "provider_transport_ambiguous", outcome="outcome_unknown",
+            ) from None
 
     @staticmethod
     def _decode(raw: bytes) -> Mapping[str, Any]:
@@ -213,6 +292,7 @@ def json_request(transport: JSONHTTPTransport, method: str, url: str, *,
 __all__ = [
     "CallableAuditSink", "DirectoryTenantConfigResolver", "JSONHTTPTransport", "MappingTenantConfig",
     "ProviderAuditEvent", "ProviderAuditSink", "ProviderConfigurationError",
-    "ProviderHTTPError", "TenantConfigResolver", "UrllibJSONTransport", "emit_audit",
+    "ProviderHTTPError", "ProviderRequestError", "ProviderTransportError",
+    "TenantConfigResolver", "UrllibJSONTransport", "emit_audit", "parse_retry_after",
     "json_request", "safe_provider_configuration_reason_code",
 ]

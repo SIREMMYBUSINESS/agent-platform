@@ -1,7 +1,7 @@
 """Resolve swappable provider adapters from trusted tenant/business secrets."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.integrations.calendar.google import GoogleCalendarProvider
@@ -75,7 +75,8 @@ class TenantScopedMessageSender:
     def send(self, *, tenant_id: str, business_id: str, channel: str,
              recipient: str, content: Mapping[str, str], idempotency_key: str,
              message_id=None, attempt: int | None = None,
-             region_id: str | None = None) -> str | None:
+             region_id: str | None = None,
+             on_call_start: Callable[[], None] | None = None) -> str | None:
         kind = "email" if channel == "email" else "sms" if channel in {"sms", "whatsapp"} else None
         if kind is None:
             raise ValueError("unsupported outbound channel")
@@ -95,7 +96,7 @@ class TenantScopedMessageSender:
                 result = adapter.send(tenant_id=tenant_id, business_id=business_id, channel=channel,
                                       recipient=recipient, content=content,
                                       idempotency_key=idempotency_key, message_id=message_id,
-                                      attempt=attempt)
+                                      attempt=attempt, on_call_start=on_call_start)
             outcome = "success"
             return result
         finally:

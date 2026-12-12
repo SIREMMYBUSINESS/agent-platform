@@ -47,6 +47,7 @@ def test_initial_migration_renders_postgresql_schema_offline(capsys):
         "contact_channel_consents",
         "campaign_replies",
         "outreach_messages",
+        "outreach_delivery_attempts",
         "crm_sync_records",
         "policy_profiles",
         "country_policies",
@@ -263,3 +264,24 @@ def test_tenant_default_business_migration_adds_composite_fk_and_safe_backfill(c
     downgrade_sql = capsys.readouterr().out.lower()
     assert "drop constraint fk_tenants_default_business" in downgrade_sql
     assert "drop column default_business_id" in downgrade_sql
+
+
+def test_outreach_provider_outcome_migration_is_additive_and_fail_closed(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0043_outreach_provider_outcomes", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "add column provider_call_started_at" in upgrade_sql
+    assert "outcome_unknown" in upgrade_sql
+    assert "create table outreach_delivery_attempts" in upgrade_sql
+    assert "uq_outreach_delivery_attempts_number" in upgrade_sql
+    assert "ix_outreach_messages_status" in upgrade_sql
+    assert "gen_random_uuid()" in upgrade_sql
+    assert "legacy_sending_state_ambiguous" in upgrade_sql
+
+    command.downgrade(
+        config, "0043_outreach_provider_outcomes:0042_tenant_default_business", sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert "outcome_unknown_downgraded_fail_closed" in downgrade_sql
+    assert "drop table outreach_delivery_attempts" in downgrade_sql
+    assert "drop column provider_call_started_at" in downgrade_sql

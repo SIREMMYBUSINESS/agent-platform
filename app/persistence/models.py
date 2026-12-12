@@ -1511,10 +1511,11 @@ class OutreachMessage(SQLModel, table=True):
         ForeignKeyConstraint(["tenant_id", "business_id", "campaign_id"], ["campaigns.tenant_id", "campaigns.business_id", "campaigns.id"], name="fk_outreach_messages_campaign"),
         ForeignKeyConstraint(["tenant_id", "contact_id", "business_id"], ["contacts.tenant_id", "contacts.id", "contacts.business_id"], name="fk_outreach_messages_contact"),
         ForeignKeyConstraint(["tenant_id", "conversation_id", "business_id"], ["conversations.tenant_id", "conversations.id", "conversations.business_id"], name="fk_outreach_messages_conversation"),
-        CheckConstraint("status IN ('scheduled', 'sending', 'sent', 'delivered', 'failed', 'dry_run')", name="ck_outreach_messages_status"),
+        CheckConstraint("status IN ('scheduled', 'sending', 'sent', 'delivered', 'failed', 'outcome_unknown', 'dry_run')", name="ck_outreach_messages_status"),
         CheckConstraint("attempts >= 0", name="ck_outreach_messages_attempts"),
         Index("ix_outreach_messages_tenant_due", "tenant_id", "status", "scheduled_at"),
         Index("ix_outreach_messages_campaign_due", "tenant_id", "business_id", "campaign_id", "status", "scheduled_at"),
+        Index("ix_outreach_messages_status", "status"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     tenant_id: str
@@ -1531,6 +1532,7 @@ class OutreachMessage(SQLModel, table=True):
     content_hash: str
     status: str = "scheduled"
     attempts: int = 0
+    provider_call_started_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     scheduled_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     sent_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     delivered_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
@@ -1538,6 +1540,36 @@ class OutreachMessage(SQLModel, table=True):
     failure_reason: str | None = None
     created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
     updated_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+
+
+class OutreachDeliveryAttempt(SQLModel, table=True):
+    """Identifier-only history for one provider delivery attempt."""
+    __tablename__ = "outreach_delivery_attempts"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_outreach_delivery_attempts"),
+        UniqueConstraint("message_id", "attempt_number", name="uq_outreach_delivery_attempts_number"),
+        ForeignKeyConstraint(["message_id"], ["outreach_messages.id"],
+                             name="fk_outreach_delivery_attempts_message", ondelete="CASCADE"),
+        CheckConstraint("attempt_number >= 1", name="ck_outreach_delivery_attempts_number"),
+        CheckConstraint(
+            "outcome IN ('claimed', 'accepted', 'definite_failure', 'retryable', 'outcome_unknown', 'not_started')",
+            name="ck_outreach_delivery_attempts_outcome",
+        ),
+        Index("ix_outreach_delivery_attempts_scope_created", "tenant_id", "business_id", "created_at"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: str
+    business_id: str
+    message_id: UUID
+    attempt_number: int
+    call_started_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    finished_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    outcome: str = Field(default="claimed", max_length=24)
+    provider_message_id: str | None = Field(default=None, max_length=160)
+    http_status: int | None = None
+    error_code: str | None = Field(default=None, max_length=80)
+    retry_after_seconds: int | None = None
+    created_at: datetime = Field(default_factory=utc_now, sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
 
 
 class CRMSyncRecord(SQLModel, table=True):

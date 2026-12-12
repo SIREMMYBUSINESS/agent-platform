@@ -31,9 +31,20 @@ python -m uvicorn app.main:app --reload
 
 The health endpoint is `GET http://127.0.0.1:8000/health`.
 
+
+## Ambiguous outbound delivery and reconciliation
+
+The outreach service commits a per-attempt call-start marker immediately before the provider HTTP/SMTP send operation. The marker is fenced by the current attempt number. A failure before that marker is a definite pre-send failure; a timeout, connection reset after request start, or 5xx response is ambiguous and transitions the message to `outcome_unknown`. A 429 is retried only after its bounded `Retry-After` delay. Other 4xx responses are not automatically retried.
+
+Each attempt records only identifiers and delivery metadata (attempt number, call-start/finish timestamps, outcome, provider message ID, HTTP status, error code, and retry delay); message bodies and recipient addresses are not copied into the attempt ledger. The additive regional migration is `0043_outreach_provider_outcomes`. Existing `sending` rows are conservatively backfilled as `outcome_unknown`; the migration does not resend them.
+
+Twilio status callbacks reconcile SMS/WhatsApp outcomes when `status_callback_base_url` and the account auth token are configured. SendGrid Event Webhook callbacks use the configured `email_webhook_public_key` and the `message_id`/attempt metadata in `custom_args`. The tenant-scoped operator queue is available through `GET /campaigns/messages/outcome-unknown` to a principal with the `outreach_reconciler` role; it returns delivery metadata only, not message bodies. If no callback is available, an operator with both `campaign_writer` and `outreach_reconciler` roles may call `POST /campaigns/messages/{message_id}/reconcile-not-sent` with `{"confirm_not_sent": true}`. This is an explicit attestation, is audited, rechecks current consent/suppression, and queues a fresh attempt. Never use it merely because a provider response is delayed.
+
+The Prometheus gauge `outreach_outcome_unknown_messages` reports the durable unresolved count. The `OutreachOutcomeUnknown` alert fires while the backlog remains nonzero for five minutes. No migration runs automatically at application startup; apply the regional migration through the approved deployment process only.
+
 ## Database schema
 
-**Regional migration head:** `0042_tenant_default_business` (42 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Regional migration head:** `0043_outreach_provider_outcomes` (43 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
@@ -444,15 +455,19 @@ suppression policy, and already selected campaign contacts are excluded.
 explicit contact, content, and timezone-aware scheduled time. Execute, retry,
 delivered, and failed actions are available under `/campaigns/messages/{id}`.
 
-Each send record stores scheduled, sent, delivered, and failed timestamps,
-provider-safe failure reason, attempt count, and a stable idempotency key.
-Campaign audit events record the authenticated actor ID and message ID, but do
-not copy message content into logs. Rate limits default to 100 tenant and 25
-campaign messages per rolling hour, with four total provider attempts per
-message. Inject a channel provider adapter into `OutreachExecutionService`;
-without one, execution records a retryable `sender_not_configured` failure.
-The provider adapter must honor the idempotency key to protect retries from
-duplicate delivery.
+Each send record stores scheduled, sent, delivered, failed, and ambiguous
+outcome timestamps/state, a provider-safe failure reason, attempt count, and a
+stable idempotency key. A separate attempt ledger stores only identifiers,
+call-start/finish times, outcome, provider message ID, HTTP status, and error
+code; it never stores message bodies or recipient addresses. Campaign audit
+events record the authenticated actor ID and message ID, but do not copy
+message content into logs. Rate limits default to 100 tenant and 25 campaign
+messages per rolling hour, with four total provider attempts per message.
+Without a provider adapter, execution records a definite `sender_not_configured`
+failure. A provider response that may have been accepted but was lost becomes
+`outcome_unknown` and is never automatically resent; 429 is rescheduled only
+when a valid `Retry-After` value is supplied. A manual not-sent reconciliation
+requires the `outreach_reconciler` role and a fresh consent/suppression check.
 
 ## Phase 4 queue and autonomy runtime
 
@@ -531,7 +546,7 @@ The command does not create a schedule or run automatically. For staging histori
 
 The Cloudflare voice Worker uses the separate voice-gateway credential to resolve a dialed number and to submit call-scoped consent, CRM capture, and booking turns. A call turn is accepted only after the server has persisted affirmative transcription consent and the Call SID is bound to the resolved tenant, business, caller, contact, and lead. `POST /voice/calls/turn` delegates appointment availability and confirmation to the existing tenant-scoped scheduler; callers choose from numbered spoken options. Voice responses omit the online action link. Cancellation and rescheduling requests are handed to staff rather than creating a second booking. Per-call turn results store a keyed HMAC digest and action outcome, not the spoken utterance; transcript text remains in the Worker transcript store with its 30-day purge policy. The Worker must not be deployed until its protected staging validation, Cloudflare secrets, consent gate, and runtime configuration are verified.
 
-Before production, configure sandbox credentials and callback URLs in the secret manager, apply the current migration head stated in the Database schema section, run provider tests, then exercise a controlled sandbox message and callback. SMTP uses a stable Message-ID and idempotency header, but SMTP servers do not universally guarantee deduplication after ambiguous connection failures; delivery is at-least-once. Twilio sends reuse the durable outreach message idempotency key.
+Before production, configure sandbox credentials and callback URLs in the secret manager, apply the current migration head stated in the Database schema section, run provider tests, then exercise a controlled sandbox message and callback. Outbound outreach uses a fail-closed delivery policy. A provider request that may have been accepted but whose response is lost is recorded as `outcome_unknown`; it is never automatically resent. The same policy is applied to Twilio, SendGrid, and SMTP because a stable request header or Message-ID is not a universal provider-side deduplication guarantee. A 429 is safely rescheduled using `Retry-After`; other 4xx responses and known pre-connect failures are recorded as definite failures. Delivery callbacks reconcile unknown outcomes when configured; otherwise an authorized `outreach_reconciler` must explicitly confirm that the message was not sent before it can be rescheduled. The reconciliation action re-runs consent and suppression policy.
 
 Provider secret file examples use these keys (values are supplied by the secret manager):
 

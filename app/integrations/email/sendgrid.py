@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from email.utils import parseaddr
 
 from app.integrations.provider_support import (
     JSONHTTPTransport, ProviderAuditSink, ProviderConfigurationError,
-    ProviderHTTPError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
+    ProviderHTTPError, ProviderRequestError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
+    parse_retry_after,
 )
+
+
+class SendGridDeliveryError(ProviderRequestError):
+    """Sanitized SendGrid request failure with delivery-safety classification."""
 
 
 class SendGridEmailSender:
@@ -22,7 +27,8 @@ class SendGridEmailSender:
 
     def send(self, *, tenant_id: str, business_id: str, channel: str,
              recipient: str, content: Mapping[str, str], idempotency_key: str,
-             message_id=None, attempt: int | None = None) -> str | None:
+             message_id=None, attempt: int | None = None,
+             on_call_start: Callable[[], None] | None = None) -> str | None:
         if channel != "email":
             raise ValueError("SendGridEmailSender only supports email")
         try:
@@ -40,21 +46,29 @@ class SendGridEmailSender:
             payload = {
                 "personalizations": [{"to": [{"email": recipient}],
                     "custom_args": {"idempotency_key": idempotency_key,
-                                    **({"message_id": str(message_id)} if message_id else {})}}],
+                                    **({"message_id": str(message_id)} if message_id else {}),
+                                    **({"attempt": str(attempt)} if attempt is not None else {})}}],
                 "from": {"email": sender},
                 "subject": content.get("subject") or "Message from your business",
                 "content": [{"type": "text/plain", "value": body}],
                 "tracking_settings": {"click_tracking": {"enable": True},
                                        "open_tracking": {"enable": True}},
             }
+            request_body = json.dumps(payload, separators=(",", ":")).encode()
+            if on_call_start is not None:
+                on_call_start()
             status, response = self._transport.request(
                 "POST", self.endpoint,
                 headers={"Authorization": f"Bearer {token}",
                          "Content-Type": "application/json", "Idempotency-Key": idempotency_key},
-                body=json.dumps(payload, separators=(",", ":")).encode(), timeout=self._timeout,
+                body=request_body, timeout=self._timeout,
             )
             if not 200 <= status < 300:
-                raise ProviderHTTPError(status, retryable=status == 429 or status >= 500)
+                response_headers = response.get("provider_response_headers", {})
+                raw_retry_after = (response_headers.get("retry-after")
+                                   if isinstance(response_headers, Mapping) else None)
+                retry_after = parse_retry_after(raw_retry_after)
+                raise ProviderHTTPError(status, retry_after_seconds=retry_after)
             response_headers = response.get("provider_response_headers", {})
             provider_id = (response.get("message_id") or response.get("id")
                            or (response_headers.get("x-message-id")
@@ -64,15 +78,22 @@ class SendGridEmailSender:
                        idempotency_key=idempotency_key, outcome="succeeded")
             return str(provider_id) if provider_id else None
         except Exception as exc:
-            code = (f"provider_http_error:{exc.status_code}" if isinstance(exc, ProviderHTTPError)
+            code = (f"provider_http_error:{exc.status_code}" if isinstance(exc, ProviderRequestError)
+                    and exc.status_code is not None
+                    else exc.error_code if isinstance(exc, ProviderRequestError)
                     else "invalid_email_request" if isinstance(exc, ValueError)
                     else f"sendgrid_error:{type(exc).__name__}")
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation="send_email",
                        idempotency_key=idempotency_key, outcome="failed", error_code=code)
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, ProviderConfigurationError)):
                 raise
-            raise RuntimeError(code) from None
+            if isinstance(exc, ProviderRequestError):
+                raise SendGridDeliveryError(
+                    code, outcome=exc.outcome, status_code=exc.status_code,
+                    retry_after_seconds=exc.retry_after_seconds,
+                ) from None
+            raise SendGridDeliveryError(code, outcome="outcome_unknown") from None
 
 
-__all__ = ["SendGridEmailSender"]
+__all__ = ["SendGridDeliveryError", "SendGridEmailSender"]

@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 
 from app.observability.health import QUEUE_DOMAINS
 from app.observability.metrics import metrics
-from app.persistence.models import QueueTaskRecord
+from app.persistence.models import QueueTaskRecord, OutreachMessage
 from app.persistence.models import OptimizationAuditLog, OptimizationMetric
 
 
@@ -69,6 +69,23 @@ def refresh_optimization_health(session_factory) -> None:
         metrics.set_gauge("optimization_metrics_collection_healthy", 0.0)
     else:
         metrics.set_gauge("optimization_metrics_collection_healthy", 1.0)
+    finally:
+        if session is not None:
+            session.close()
+
+
+def refresh_outreach_outcome_unknown(session_factory) -> None:
+    """Expose the durable ambiguous-delivery backlog without customer labels."""
+    session = None
+    try:
+        session = session_factory()
+        count = session.exec(select(func.count()).select_from(OutreachMessage).where(
+            OutreachMessage.status == "outcome_unknown",
+        )).one()
+        metrics.set_gauge("outreach_outcome_unknown_messages", float(count))
+        metrics.set_gauge("outreach_outcome_unknown_metrics_healthy", 1.0)
+    except Exception:
+        metrics.set_gauge("outreach_outcome_unknown_metrics_healthy", 0.0)
     finally:
         if session is not None:
             session.close()

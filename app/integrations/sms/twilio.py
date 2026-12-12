@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from urllib.parse import urlencode
 from uuid import UUID
 
 from app.integrations.provider_support import (
     JSONHTTPTransport, ProviderAuditSink, ProviderConfigurationError,
-    ProviderHTTPError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
+    ProviderHTTPError, ProviderRequestError, TenantConfigResolver, UrllibJSONTransport,
+    emit_audit, parse_retry_after,
 )
 from app.integrations.sms.twilio_webhooks import build_status_callback_url
 
 
-class TwilioDeliveryError(RuntimeError):
-    """Sanitized Twilio request failure."""
+class TwilioDeliveryError(ProviderRequestError):
+    """Sanitized Twilio request failure with delivery-safety classification."""
+
+    def __init__(self, code: str, *, outcome: str = "outcome_unknown",
+                 status_code: int | None = None,
+                 retry_after_seconds: int | None = None) -> None:
+        super().__init__(code, outcome=outcome, status_code=status_code,
+                         retry_after_seconds=retry_after_seconds)
 
 
 class TwilioMessageSender:
@@ -33,7 +40,8 @@ class TwilioMessageSender:
 
     def send(self, *, tenant_id: str, business_id: str, channel: str,
              recipient: str, content: Mapping[str, str], idempotency_key: str,
-             message_id: UUID | None = None, attempt: int | None = None) -> str | None:
+             message_id: UUID | None = None, attempt: int | None = None,
+             on_call_start: Callable[[], None] | None = None) -> str | None:
         if channel not in {"sms", "whatsapp"}:
             raise ValueError("TwilioMessageSender supports sms and whatsapp")
         key = self._key(idempotency_key)
@@ -83,6 +91,8 @@ class TwilioMessageSender:
                 form["MessagingServiceSid"] = service_sid
             data = urlencode(form).encode("utf-8")
             auth = base64.b64encode(f"{auth_username}:{auth_password}".encode()).decode("ascii")
+            if on_call_start is not None:
+                on_call_start()
             status, response = self._transport.request(
                 "POST", self.endpoint.format(account_sid=account_sid),
                 headers={"Authorization": f"Basic {auth}",
@@ -91,22 +101,33 @@ class TwilioMessageSender:
                 body=data, timeout=self._timeout,
             )
             if not 200 <= status < 300:
-                raise ProviderHTTPError(status, retryable=status == 429 or status >= 500)
+                response_headers = response.get("provider_response_headers", {})
+                raw_retry_after = (response_headers.get("retry-after")
+                                   if isinstance(response_headers, Mapping) else None)
+                retry_after = parse_retry_after(raw_retry_after)
+                raise ProviderHTTPError(status, retry_after_seconds=retry_after)
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation=f"send_{channel}",
                        idempotency_key=key, outcome="succeeded")
             message_sid = response.get("sid")
             return message_sid if isinstance(message_sid, str) and message_sid else None
         except Exception as exc:
-            code = (f"provider_http_error:{exc.status_code}" if isinstance(exc, ProviderHTTPError)
+            code = (f"provider_http_error:{exc.status_code}" if isinstance(exc, ProviderRequestError)
+                    and exc.status_code is not None
+                    else exc.error_code if isinstance(exc, ProviderRequestError)
                     else "invalid_message_request" if isinstance(exc, ValueError)
                     else f"twilio_error:{type(exc).__name__}")
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation=f"send_{channel}",
                        idempotency_key=key, outcome="failed", error_code=code)
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, ProviderConfigurationError)):
                 raise
-            raise TwilioDeliveryError(code) from None
+            if isinstance(exc, ProviderRequestError):
+                raise TwilioDeliveryError(
+                    code, outcome=exc.outcome, status_code=exc.status_code,
+                    retry_after_seconds=exc.retry_after_seconds,
+                ) from None
+            raise TwilioDeliveryError(code, outcome="outcome_unknown") from None
 
     @staticmethod
     def _whatsapp_address(value: str) -> str:

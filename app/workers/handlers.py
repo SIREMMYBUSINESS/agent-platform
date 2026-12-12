@@ -427,10 +427,32 @@ def build_default_handlers(*, message_sender=None, calendar_provider=None, crm_p
         )
         principal = _trusted_worker(task, "campaign_writer")
         if task.attempts > 1:
-            service.retry_send(principal, message_id)
+            # A redelivered queue task must not turn a definite provider
+            # failure into an implicit retry, nor steal a later scheduled
+            # attempt created by Retry-After or an operator action.
+            with UnitOfWork(session_factory) as uow:
+                existing = uow.outreach_messages.get_for_tenant(
+                    tenant_id=task.tenant_id, message_id=message_id,
+                )
+                if existing is None or existing.business_id != task.business_id:
+                    raise LookupError("outreach message scope is unavailable")
+                if existing.status != "scheduled":
+                    return {"message_id": str(message_id), "status": existing.status}
+                try:
+                    task_attempt = int(task.idempotency_key.rsplit(":attempt:", 1)[1])
+                except (IndexError, ValueError):
+                    return {"message_id": str(message_id), "status": "scheduled"}
+                if task_attempt != existing.attempts + 1:
+                    return {"message_id": str(message_id), "status": "scheduled"}
+                scheduled_at = existing.scheduled_at
+                if scheduled_at.tzinfo is None:
+                    scheduled_at = scheduled_at.replace(tzinfo=UTC)
+                if scheduled_at > _utcnow():
+                    return {"message_id": str(message_id), "status": "scheduled"}
         result = service.execute_send(principal, message_id)
-        if result.status == "failed":
-            raise RuntimeError("provider_delivery_failed")
+        # Provider outcomes are persisted by the service. Definite failures
+        # remain visible for operator correction; 429 owns a separate delayed
+        # queue task, and outcome_unknown is never automatically resent.
         return {"message_id": str(result.id), "status": result.status}
 
     def escalation(task: QueueTaskEnvelope) -> dict:

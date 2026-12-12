@@ -6,16 +6,19 @@ import hashlib
 import smtplib
 from email.message import EmailMessage
 from email.utils import parseaddr
-from typing import Mapping
+from typing import Callable, Mapping
 from uuid import UUID
 
 from app.integrations.provider_support import (
-    ProviderAuditSink, ProviderConfigurationError, TenantConfigResolver, emit_audit,
+    ProviderAuditSink, ProviderConfigurationError, ProviderRequestError, TenantConfigResolver, emit_audit,
 )
 
 
-class EmailDeliveryError(RuntimeError):
-    """Sanitized SMTP delivery failure."""
+class EmailDeliveryError(ProviderRequestError):
+    """Sanitized SMTP delivery failure; post-call failures remain ambiguous."""
+
+    def __init__(self, code: str, *, outcome: str = "outcome_unknown") -> None:
+        super().__init__(code, outcome=outcome)
 
 
 class SMTPEmailSender:
@@ -33,7 +36,8 @@ class SMTPEmailSender:
 
     def send(self, *, tenant_id: str, business_id: str, channel: str,
              recipient: str, content: Mapping[str, str], idempotency_key: str,
-             message_id: UUID | None = None, attempt: int | None = None) -> None:
+             message_id: UUID | None = None, attempt: int | None = None,
+             on_call_start: Callable[[], None] | None = None) -> None:
         if channel != "email":
             raise ValueError("SMTPEmailSender only supports email")
         key = self._key(idempotency_key)
@@ -66,6 +70,8 @@ class SMTPEmailSender:
                     if not username or not password:
                         raise ProviderConfigurationError("SMTP username and password must be configured together")
                     client.login(username, password)
+                if on_call_start is not None:
+                    on_call_start()
                 client.send_message(message)
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation="send_email",
@@ -76,7 +82,7 @@ class SMTPEmailSender:
             self._emit_failure(tenant_id, business_id, key, code)
             if isinstance(exc, ValueError):
                 raise
-            raise EmailDeliveryError(code) from None
+            raise EmailDeliveryError(code, outcome="outcome_unknown") from None
 
     def _emit_failure(self, tenant_id, business_id, key, code):
         emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,

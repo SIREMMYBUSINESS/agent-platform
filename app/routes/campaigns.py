@@ -1,9 +1,11 @@
 """Tenant and business-scoped campaign orchestration endpoints."""
 
 import logging
+from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 
 from app.auth.dependencies import get_authenticated_principal, require_role
 from app.security import AuthenticatedPrincipal
@@ -35,10 +37,19 @@ from app.services.enrollment_service import EnrollmentService
 from app.services.reply_service import ReplyService
 from app.services.campaign_analytics_service import CampaignAnalyticsService
 from app.services.recipient_selection import RecipientSelectionService
-from app.services.outreach_execution import OutreachExecutionService
+from app.services.outreach_execution import (
+    OutreachConflict, OutreachExecutionService, OutreachNotEligible, OutreachNotFound,
+)
 
 
 logger = logging.getLogger(__name__)
+
+
+class OutreachReconciliationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm_not_sent: bool
+    scheduled_at: datetime | None = None
+
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
@@ -81,7 +92,7 @@ def get_recipient_selection_service() -> RecipientSelectionService:
 
 def get_outreach_execution_service() -> OutreachExecutionService:
     # Provider adapters are injected by deployment wiring. With no provider
-    # configured execution records a failed attempt safely and remains retryable.
+    # configured execution records a definite failure; it is not auto-retried.
     return OutreachExecutionService(uow_factory=lambda: UnitOfWork(session_factory))
 
 
@@ -195,6 +206,16 @@ def execute_campaign_message(
     return OutreachMessageResponse.model_validate(service.enqueue_send(principal, message_id), from_attributes=True)
 
 
+@router.get("/messages/outcome-unknown", response_model=list[OutreachMessageResponse])
+def list_outcome_unknown_messages(
+    limit: int = Query(default=100, ge=1, le=100),
+    principal: AuthenticatedPrincipal = Depends(require_role("outreach_reconciler")),
+    service: OutreachExecutionService = Depends(get_outreach_execution_service),
+) -> list[OutreachMessageResponse]:
+    rows = service.list_outcome_unknown(principal, limit=limit)
+    return [OutreachMessageResponse.model_validate(row, from_attributes=True) for row in rows]
+
+
 @router.post("/messages/{message_id}/retry", response_model=OutreachMessageResponse)
 def retry_campaign_message(
     message_id: UUID,
@@ -204,6 +225,29 @@ def retry_campaign_message(
     return OutreachMessageResponse.model_validate(
         service.retry_send(principal, message_id, enqueue=True), from_attributes=True,
     )
+
+
+@router.post("/messages/{message_id}/reconcile-not-sent", response_model=OutreachMessageResponse)
+def reconcile_campaign_message_not_sent(
+    message_id: UUID, request: OutreachReconciliationRequest,
+    principal: AuthenticatedPrincipal = Depends(require_role("campaign_writer")),
+    service: OutreachExecutionService = Depends(get_outreach_execution_service),
+) -> OutreachMessageResponse:
+    if request.confirm_not_sent is not True:
+        raise HTTPException(422, "Explicit not-sent confirmation is required")
+    try:
+        row = service.reconcile_not_sent(
+            principal, message_id, scheduled_at=request.scheduled_at, enqueue=True,
+        )
+    except OutreachNotFound:
+        raise HTTPException(404, "Outreach message not found") from None
+    except OutreachConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except OutreachNotEligible as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError:
+        raise HTTPException(422, "Invalid reconciliation schedule") from None
+    return OutreachMessageResponse.model_validate(row, from_attributes=True)
 
 
 @router.post("/messages/{message_id}/delivered", response_model=OutreachMessageResponse)

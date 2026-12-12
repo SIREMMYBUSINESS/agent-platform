@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from email.utils import parseaddr
 from urllib.parse import parse_qsl
 from xml.sax.saxutils import escape
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -436,6 +436,41 @@ async def _authenticated_event(request: Request, kind: str):
                          {"recording_enabled": recording, "policy_allowed": decision.allowed,
                           "reason_code": decision.reason_code})
                 return Response(content=xml, media_type="application/xml", status_code=200)
+    if kind == "email" and provider == "sendgrid":
+        from app.services.outreach_execution import OutreachExecutionService, OutreachNotFound
+        from app.persistence.unit_of_work import UnitOfWork
+        receipt_principal = AuthenticatedPrincipal(
+            principal_id=f"sendgrid:{tenant_id}:{business_id}",
+            tenant_id=tenant_id, roles=("delivery_receipt_writer",),
+            auth_source="sendgrid_webhook", issued_at=datetime.now(UTC),
+        )
+        service = OutreachExecutionService(uow_factory=lambda: UnitOfWork(session_factory))
+        events = payload if isinstance(payload, list) else [payload]
+        for item in events:
+            if not isinstance(item, dict):
+                continue
+            custom_args = item.get("custom_args", {})
+            if not isinstance(custom_args, dict):
+                continue
+            raw_message_id = custom_args.get("message_id")
+            raw_attempt = custom_args.get("attempt")
+            event_type = item.get("event")
+            provider_message_id = item.get("sg_message_id") or item.get("smtp-id")
+            if not raw_message_id or not raw_attempt or not event_type or not provider_message_id:
+                continue
+            try:
+                message_uuid = UUID(str(raw_message_id))
+                attempt_number = int(raw_attempt)
+                service.apply_sendgrid_receipt(
+                    receipt_principal, business_id=business_id,
+                    message_id=message_uuid, attempt=attempt_number,
+                    provider_message_id=str(provider_message_id),
+                    event_type=str(event_type),
+                )
+            except (ValueError, OutreachNotFound):
+                # Ignore unrelated/malformed events without exposing tenant data.
+                continue
+
     if isinstance(payload, list):
         payload = {"events": payload}
     if not isinstance(payload, dict):
