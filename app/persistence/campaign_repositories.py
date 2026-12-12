@@ -528,7 +528,9 @@ class SQLOutreachMessageRepository:
                   provider_error_code: str | None = None,
                   clear_provider_receipt: bool = False,
                   clear_call_started: bool = False,
-                  clear_failure: bool = False) -> OutreachMessage:
+                  clear_failure: bool = False,
+                  delivery_lease_expires_at: datetime | None = None,
+                  clear_delivery_lease: bool = False) -> OutreachMessage:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {"status": status, "updated_at": at}
         if scheduled_at is not None:
@@ -546,6 +548,10 @@ class SQLOutreachMessageRepository:
             values["provider_call_started_at"] = None
         if clear_failure:
             values.update(failure_reason=None, failed_at=None)
+        if delivery_lease_expires_at is not None:
+            values["delivery_lease_expires_at"] = delivery_lease_expires_at
+        if clear_delivery_lease:
+            values["delivery_lease_expires_at"] = None
         if status == "sent":
             values["sent_at"] = at
         elif status == "delivered":
@@ -586,7 +592,7 @@ class SQLOutreachMessageRepository:
 
     def mark_provider_call_started(self, *, tenant_id: str, business_id: str,
                                    message_id: UUID, attempt_number: int,
-                                   at: datetime) -> None:
+                                   at: datetime, lease_expires_at: datetime) -> None:
         """Fenced call-start marker; a stale worker cannot reach the provider."""
         _require_tenant(tenant_id)
         def persist():
@@ -597,7 +603,9 @@ class SQLOutreachMessageRepository:
                 OutreachMessage.status == "sending",
                 OutreachMessage.attempts == attempt_number,
                 OutreachMessage.provider_call_started_at.is_(None),
-            ).values(provider_call_started_at=at, updated_at=at))
+                OutreachMessage.delivery_lease_expires_at > at,
+            ).values(provider_call_started_at=at, delivery_lease_expires_at=lease_expires_at,
+                     updated_at=at))
             if message_result.rowcount != 1:
                 raise ValueError("outreach attempt lost its delivery fence")
             attempt_result = self._session.exec(update(OutreachDeliveryAttempt).where(
