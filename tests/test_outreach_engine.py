@@ -13,7 +13,8 @@ from app.persistence.unit_of_work import UnitOfWork
 from app.security import AuthenticatedPrincipal
 from app.services.campaign_service import CampaignNotFoundError, CampaignService, CampaignTenantMismatchError
 from app.services.outreach_execution import (
-    OutreachConflict, OutreachExecutionService, OutreachNotFound, RateLimitExceeded, RateLimitPolicy,
+    OutreachConflict, OutreachExecutionService, OutreachNotEligible, OutreachNotFound,
+    RateLimitExceeded, RateLimitPolicy,
 )
 from app.services.recipient_selection import RecipientSelectionService
 from test_campaigns import campaign_payload
