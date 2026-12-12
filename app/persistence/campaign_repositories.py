@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlmodel import Session, select
 
 from app.persistence.models import (
@@ -407,8 +407,10 @@ class SQLOutreachMessageRepository:
                             limit: int = 100) -> list[OutreachMessage]:
         statement = select(OutreachMessage).where(
             OutreachMessage.status == "sending",
-            OutreachMessage.delivery_lease_expires_at.is_not(None),
-            OutreachMessage.delivery_lease_expires_at <= now,
+            or_(
+                OutreachMessage.delivery_lease_expires_at.is_(None),
+                OutreachMessage.delivery_lease_expires_at <= now,
+            ),
         ).order_by(OutreachMessage.delivery_lease_expires_at).limit(limit)
         return _database_call(lambda: list(self._session.exec(statement).all()))
 
