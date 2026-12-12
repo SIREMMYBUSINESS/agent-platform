@@ -338,3 +338,31 @@ def test_twilio_429_exposes_retry_after_and_5xx_is_ambiguous():
                          idempotency_key="server-error")
     assert ambiguous.value.outcome == "outcome_unknown"
     assert ambiguous.value.status_code == 503
+
+
+def test_tenant_scoped_sender_forwards_call_start_fence():
+    from app.integrations.factory import TenantScopedMessageSender
+
+    order = []
+
+    class Adapter:
+        provider_key = "twilio"
+
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            order.append("provider_send")
+            return "SM" + "a" * 32
+
+    class Factory:
+        def build(self, kind, *, tenant_id, business_id, region_id=None):
+            assert kind == "sms"
+            return Adapter()
+
+    sender = TenantScopedMessageSender(Factory())
+    result = sender.send(
+        tenant_id="tenant", business_id="business", channel="sms",
+        recipient="+15550000000", content={"body": "Hi"},
+        idempotency_key="factory-fence", on_call_start=lambda: order.append("call_started"),
+    )
+    assert result == "SM" + "a" * 32
+    assert order == ["call_started", "provider_send"]
