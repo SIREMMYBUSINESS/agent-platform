@@ -74,7 +74,7 @@ class OutreachExecutionService:
         if (not isinstance(delivery_lease_seconds, int)
                 or not isinstance(provider_timeout_seconds, int)
                 or delivery_lease_seconds <= provider_timeout_seconds
-                or provider_timeout_seconds < DEFAULT_PROVIDER_TIMEOUT_SECONDS):
+                or provider_timeout_seconds < 1):
             raise ValueError("outreach delivery lease must exceed the provider timeout")
         self._delivery_lease_seconds = delivery_lease_seconds
         self._provider_timeout_seconds = provider_timeout_seconds
