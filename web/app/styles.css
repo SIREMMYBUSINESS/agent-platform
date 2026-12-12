@@ -1537,3 +1537,25 @@ textarea:focus,
 @media (prefers-reduced-motion: reduce) {
   .ap-home *, .ap-home *::before, .ap-home *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+
+/* Public scripted demo chat: rendered only when the staging UI flag is enabled. */
+.public-demo-chat { max-width: 860px; margin: 55px auto; padding: 28px; border: 1px solid #dbe4f0; border-radius: 18px; background: #fff; box-shadow: 0 14px 40px #1725540b; }
+.public-demo-chat-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.public-demo-chat-heading h2 { margin: 8px 0; color: #172554; font: 800 clamp(25px, 4vw, 36px)/1.12 Manrope, sans-serif; letter-spacing: -.04em; }
+.public-demo-chat-heading h2 em { color: #4f46e5; font-style: normal; }
+.public-demo-label { padding: 7px 10px; border-radius: 99px; background: #eef2ff; color: #4338ca; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.public-demo-disclaimer, .public-demo-footnote { color: #64748b; font-size: 12px; line-height: 1.6; }
+.public-demo-thread { display: grid; gap: 10px; min-height: 150px; max-height: 360px; overflow-y: auto; margin: 18px 0 12px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+.public-demo-empty { align-self: center; margin: auto; color: #778397; font-size: 13px; text-align: center; }
+.public-demo-turn { display: grid; gap: 5px; max-width: 85%; margin: 0; padding: 11px 13px; border-radius: 10px; background: #fff; color: #334155; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.public-demo-turn strong { color: #4f46e5; font-size: 10px; }
+.public-demo-turn.visitor { justify-self: end; background: #eef2ff; }
+.public-demo-form { display: flex; gap: 9px; }
+.public-demo-form input { min-width: 0; flex: 1; height: 45px; padding: 0 13px; border: 1px solid #cbd5e1; border-radius: 9px; }
+.public-demo-form button { min-width: 82px; border: 0; border-radius: 9px; background: #4f46e5; color: #fff; font-size: 12px; font-weight: 750; cursor: pointer; }
+.public-demo-form button:disabled { opacity: .55; cursor: not-allowed; }
+.public-demo-error { color: #b42318; font-size: 12px; }
+.public-demo-footnote { display: block; margin-top: 10px; font-size: 10px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 760px) { .public-demo-chat { margin: 35px 16px; padding: 20px; }.public-demo-chat-heading { align-items: flex-start; flex-direction: column; }.public-demo-turn { max-width: 95%; } }
