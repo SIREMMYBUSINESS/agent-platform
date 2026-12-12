@@ -80,7 +80,7 @@ class SMTPEmailSender:
             code = (f"smtp_error:{type(exc).__name__}" if not isinstance(exc, ValueError)
                     else "invalid_email_request")
             self._emit_failure(tenant_id, business_id, key, code)
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, ProviderConfigurationError)):
                 raise
             raise EmailDeliveryError(code, outcome="outcome_unknown") from None
 
