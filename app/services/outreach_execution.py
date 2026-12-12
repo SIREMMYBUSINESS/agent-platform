@@ -12,7 +12,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.integrations.provider_support import (
-    ProviderConfigurationError, ProviderRequestError,
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS, ProviderConfigurationError, ProviderRequestError,
     safe_provider_configuration_reason_code,
 )
 from app.persistence.unit_of_work import UnitOfWork
@@ -68,7 +68,16 @@ class OutreachExecutionService:
                  sender: MessageSender | None = None,
                  policy_service: PolicyService | None = None,
                  rate_limits: RateLimitPolicy | None = None,
-                 now_provider: Callable[[], datetime] | None = None) -> None:
+                 now_provider: Callable[[], datetime] | None = None,
+                 delivery_lease_seconds: int = 60,
+                 provider_timeout_seconds: int = DEFAULT_PROVIDER_TIMEOUT_SECONDS) -> None:
+        if (not isinstance(delivery_lease_seconds, int)
+                or not isinstance(provider_timeout_seconds, int)
+                or delivery_lease_seconds <= provider_timeout_seconds
+                or provider_timeout_seconds < DEFAULT_PROVIDER_TIMEOUT_SECONDS):
+            raise ValueError("outreach delivery lease must exceed the provider timeout")
+        self._delivery_lease_seconds = delivery_lease_seconds
+        self._provider_timeout_seconds = provider_timeout_seconds
         self._uow_factory = uow_factory
         self._sender = sender
         self._policy = policy_service or PolicyService()
@@ -183,6 +192,7 @@ class OutreachExecutionService:
                     tenant_id=principal.tenant_id, business_id=row.business_id,
                     message_id=row.id, expected_status="scheduled", status="sending",
                     at=now, increment_attempts=True, clear_call_started=True,
+                    delivery_lease_expires_at=now + timedelta(seconds=self._delivery_lease_seconds),
                 )
                 uow.outreach_messages.create_attempt(
                     tenant_id=principal.tenant_id, business_id=row.business_id,
@@ -209,6 +219,7 @@ class OutreachExecutionService:
                     tenant_id=claimed.tenant_id, business_id=claimed.business_id,
                     message_id=claimed.id, attempt_number=claimed.attempts,
                     at=self._now_utc(),
+                    lease_expires_at=self._now_utc() + timedelta(seconds=self._delivery_lease_seconds),
                 )
             call_started = True
 
@@ -288,6 +299,7 @@ class OutreachExecutionService:
                         message_id=current.id, expected_status="sending", status="scheduled",
                         at=self._now_utc(), scheduled_at=retry_at,
                         failure_reason=failure_reason, clear_call_started=True,
+                        clear_delivery_lease=True,
                     )
                     uow.outreach_messages.finish_attempt(
                         tenant_id=principal.tenant_id, business_id=current.business_id,
@@ -307,7 +319,7 @@ class OutreachExecutionService:
                 tenant_id=principal.tenant_id, business_id=current.business_id,
                 message_id=current.id, expected_status="sending", status=status,
                 at=self._now_utc(), failure_reason=failure_reason,
-                provider_message_id=provider_message_id,
+                provider_message_id=provider_message_id, clear_delivery_lease=True,
             )
             history_outcome = (
                 "retryable" if outcome == "retryable" else
@@ -396,6 +408,7 @@ class OutreachExecutionService:
                 message_id=row.id, expected_status="failed", status="scheduled",
                 at=now, scheduled_at=scheduled_at,
                 clear_provider_receipt=True, clear_call_started=True,
+                clear_delivery_lease=True,
             )
             updated = self._snapshot(updated)
             self._event(uow, row, principal, "MessageRetryScheduled", {
@@ -461,6 +474,7 @@ class OutreachExecutionService:
                 message_id=row.id, expected_status="outcome_unknown", status="scheduled",
                 at=now, scheduled_at=scheduled_at, clear_provider_receipt=True,
                 clear_call_started=True, clear_failure=True,
+                clear_delivery_lease=True,
             )
             uow.outreach_messages.resolve_unknown_attempt(
                 tenant_id=principal.tenant_id, business_id=row.business_id,
@@ -737,7 +751,7 @@ class OutreachExecutionService:
     @staticmethod
     def _snapshot(row):
         values = row.model_dump()
-        for field in ("scheduled_at", "provider_call_started_at", "sent_at", "delivered_at", "failed_at", "created_at", "updated_at"):
+        for field in ("scheduled_at", "provider_call_started_at", "delivery_lease_expires_at", "sent_at", "delivered_at", "failed_at", "created_at", "updated_at"):
             value = values.get(field)
             if isinstance(value, datetime):
                 values[field] = OutreachExecutionService._persisted_utc(value)
