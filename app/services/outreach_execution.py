@@ -263,7 +263,7 @@ class OutreachExecutionService:
         if outcome == "retryable" and retry_after_seconds is None:
             # Do not invent a retry delay when the provider omitted Retry-After.
             outcome = "definite_failure"
-            error = "provider_rate_limit_retry_after_missing"
+            error = "provider_rate_limit_retry_after_invalid_or_missing"
 
         if outcome == "outcome_unknown" and not call_started:
             # A failure before the adapter's call-start fence cannot have reached
