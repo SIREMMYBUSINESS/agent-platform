@@ -268,8 +268,18 @@ class OutreachExecutionService:
                 tenant_id=principal.tenant_id, business_id=claimed.business_id,
                 message_id=claimed.id,
             )
-            if current is None or current.status != "sending" or current.attempts != claimed.attempts:
+            if current is None or current.attempts != claimed.attempts:
                 raise OutreachConflict("outreach message state changed during delivery")
+            if current.status == "scheduled":
+                # Recovery proved the call-start fence was never crossed.
+                return self._snapshot(current)
+            if current.status in {"sent", "delivered", "failed"}:
+                return self._snapshot(current)
+            if current.status not in {"sending", "outcome_unknown"}:
+                raise OutreachConflict("outreach message state changed during delivery")
+            if current.status == "outcome_unknown" and outcome == "outcome_unknown":
+                return self._snapshot(current)
+            expected_status = current.status
             receipt_status = getattr(current, "provider_status", None)
             if outcome == "accepted":
                 status, failure_reason = "sent", None
@@ -296,18 +306,27 @@ class OutreachExecutionService:
                 else:
                     updated = uow.outreach_messages.set_state(
                         tenant_id=principal.tenant_id, business_id=current.business_id,
-                        message_id=current.id, expected_status="sending", status="scheduled",
+                        message_id=current.id, expected_status=expected_status, status="scheduled",
                         at=self._now_utc(), scheduled_at=retry_at,
                         failure_reason=failure_reason, clear_call_started=True,
                         clear_delivery_lease=True,
                     )
-                    uow.outreach_messages.finish_attempt(
-                        tenant_id=principal.tenant_id, business_id=current.business_id,
-                        message_id=current.id, attempt_number=claimed.attempts,
-                        outcome="retryable", finished_at=self._now_utc(),
-                        http_status=http_status, error_code=error,
-                        retry_after_seconds=delay,
-                    )
+                    if current.status == "outcome_unknown":
+                        uow.outreach_messages.resolve_unknown_attempt(
+                            tenant_id=principal.tenant_id, business_id=current.business_id,
+                            message_id=current.id, attempt_number=claimed.attempts,
+                            outcome="retryable", finished_at=self._now_utc(),
+                            http_status=http_status, error_code=error,
+                            retry_after_seconds=delay,
+                        )
+                    else:
+                        uow.outreach_messages.finish_attempt(
+                            tenant_id=principal.tenant_id, business_id=current.business_id,
+                            message_id=current.id, attempt_number=claimed.attempts,
+                            outcome="retryable", finished_at=self._now_utc(),
+                            http_status=http_status, error_code=error,
+                            retry_after_seconds=delay,
+                        )
                     self._enqueue_delivery(
                         uow, updated, available_at=retry_at, attempt=claimed.attempts + 1,
                     )
@@ -317,7 +336,7 @@ class OutreachExecutionService:
 
             updated = uow.outreach_messages.set_state(
                 tenant_id=principal.tenant_id, business_id=current.business_id,
-                message_id=current.id, expected_status="sending", status=status,
+                message_id=current.id, expected_status=expected_status, status=status,
                 at=self._now_utc(), failure_reason=failure_reason,
                 provider_message_id=provider_message_id, clear_delivery_lease=True,
             )
@@ -328,14 +347,24 @@ class OutreachExecutionService:
                 "outcome_unknown" if outcome == "outcome_unknown" else
                 "definite_failure"
             )
-            uow.outreach_messages.finish_attempt(
-                tenant_id=principal.tenant_id, business_id=current.business_id,
-                message_id=current.id, attempt_number=claimed.attempts,
-                outcome=history_outcome, finished_at=self._now_utc(),
-                provider_message_id=provider_message_id, http_status=http_status,
-                error_code=failure_reason,
-                retry_after_seconds=retry_after_seconds if history_outcome == "retryable" else None,
-            )
+            if current.status == "outcome_unknown":
+                uow.outreach_messages.resolve_unknown_attempt(
+                    tenant_id=principal.tenant_id, business_id=current.business_id,
+                    message_id=current.id, attempt_number=claimed.attempts,
+                    outcome=history_outcome, finished_at=self._now_utc(),
+                    provider_message_id=provider_message_id, http_status=http_status,
+                    error_code=failure_reason,
+                    retry_after_seconds=retry_after_seconds if history_outcome == "retryable" else None,
+                )
+            else:
+                uow.outreach_messages.finish_attempt(
+                    tenant_id=principal.tenant_id, business_id=current.business_id,
+                    message_id=current.id, attempt_number=claimed.attempts,
+                    outcome=history_outcome, finished_at=self._now_utc(),
+                    provider_message_id=provider_message_id, http_status=http_status,
+                    error_code=failure_reason,
+                    retry_after_seconds=retry_after_seconds if history_outcome == "retryable" else None,
+                )
             self._event(uow, updated, principal,
                         "MessageOutcomeUnknown" if status == "outcome_unknown" else
                         "MessageDelivered" if status == "delivered" else
