@@ -652,7 +652,8 @@ class SQLOutreachMessageRepository:
                                  outcome: str, finished_at: datetime,
                                  provider_message_id: str | None = None,
                                  http_status: int | None = None,
-                                 error_code: str | None = None) -> None:
+                                 error_code: str | None = None,
+                                 retry_after_seconds: int | None = None) -> None:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {
             "outcome": outcome,
@@ -664,6 +665,8 @@ class SQLOutreachMessageRepository:
             values["http_status"] = http_status
         if error_code is not None:
             values["error_code"] = error_code
+        if retry_after_seconds is not None:
+            values["retry_after_seconds"] = retry_after_seconds
 
         def persist():
             result = self._session.exec(update(OutreachDeliveryAttempt).where(
