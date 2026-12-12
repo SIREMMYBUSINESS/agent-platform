@@ -385,3 +385,34 @@ def test_scheduling_audit_failure_rolls_back_the_message(outreach, monkeypatch):
         schedule(service, principal, campaign_id)
     with Session(engine) as session:
         assert session.exec(select(OutreachMessage)).first() is None
+
+
+def test_stale_sending_message_has_no_recovery_path(outreach):
+    """A worker crash after claiming leaves the message permanently in sending."""
+    engine, _, principal, campaign_id, service, _, sender, uow_factory = outreach
+    row = schedule(service, principal, campaign_id, key="stale-sending")
+
+    # Model the durable state left behind when a worker dies after claiming
+    # the message but before it can persist the provider result.
+    with uow_factory() as uow:
+        uow.outreach_messages.set_state(
+            tenant_id=principal.tenant_id,
+            business_id=row.business_id,
+            message_id=row.id,
+            expected_status="scheduled",
+            status="sending",
+            at=NOW,
+            increment_attempts=True,
+        )
+
+    with pytest.raises(OutreachConflict, match="cannot execute while sending"):
+        service.execute_send(principal, row.id)
+
+    with pytest.raises(OutreachConflict, match="only failed messages can be retried"):
+        service.retry_send(principal, row.id)
+
+    assert sender.calls == []
+    with Session(engine) as session:
+        persisted = session.get(OutreachMessage, row.id)
+        assert persisted.status == "sending"
+        assert persisted.attempts == 1
