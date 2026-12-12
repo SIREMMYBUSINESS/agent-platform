@@ -215,13 +215,19 @@ class OutreachExecutionService:
         def mark_call_started():
             nonlocal call_started
             at = self._now_utc()
-            with self._uow_factory() as uow:
-                uow.outreach_messages.mark_provider_call_started(
-                    tenant_id=claimed.tenant_id, business_id=claimed.business_id,
-                    message_id=claimed.id, attempt_number=claimed.attempts,
-                    at=at,
-                    lease_expires_at=at + timedelta(seconds=self._delivery_lease_seconds),
-                )
+            try:
+                with self._uow_factory() as uow:
+                    uow.outreach_messages.mark_provider_call_started(
+                        tenant_id=claimed.tenant_id, business_id=claimed.business_id,
+                        message_id=claimed.id, attempt_number=claimed.attempts,
+                        at=at,
+                        lease_expires_at=at + timedelta(seconds=self._delivery_lease_seconds),
+                    )
+            except ValueError:
+                # If the lease expired before the provider boundary, recover
+                # from the durable marker and prevent the stale worker sending.
+                self.recover_stale_send(principal, claimed.id)
+                raise
             call_started = True
 
         if self._sender is None:
