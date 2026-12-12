@@ -92,6 +92,10 @@ def create_session(origin: str | None, client_ip: str | None) -> dict:
     session_id = str(uuid4())
     ip_key = _digest("ip:" + client_ip)
     with session_factory() as db, db.begin():
+        # Opportunistically remove expired demo content and stale rate buckets.
+        db.execute(text("DELETE FROM public_demo_sessions WHERE expires_at <= :now"), {"now": now})
+        db.execute(text("DELETE FROM public_demo_rate_limits WHERE window_started_at < :cutoff"),
+                   {"cutoff": now - timedelta(hours=2)})
         _consume_limit(db, "ip:" + ip_key, now, 10, timedelta(hours=1))
         db.execute(text("""
             INSERT INTO public_demo_sessions
