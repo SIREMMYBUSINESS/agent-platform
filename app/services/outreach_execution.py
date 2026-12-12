@@ -264,12 +264,12 @@ class OutreachExecutionService:
             else:
                 status, failure_reason = "failed", error or "provider_delivery_failed"
 
-            if receipt_status in {"delivered", "read"}:
+            if receipt_status in {"delivered", "read", "open", "click"}:
                 status, failure_reason = "delivered", None
-            elif receipt_status in {"failed", "undelivered"}:
+            elif receipt_status in {"failed", "undelivered", "bounce", "dropped"}:
                 status = "failed"
                 failure_reason = f"provider_receipt:{receipt_status}:{getattr(current, 'provider_error_code', None) or 'unknown'}"
-            elif receipt_status in {"accepted", "queued", "sending", "sent"} and status == "outcome_unknown":
+            elif receipt_status in {"accepted", "queued", "sending", "sent", "processed", "deferred"} and status == "outcome_unknown":
                 status, failure_reason = "sent", None
 
             if outcome == "retryable" and status == "scheduled":
@@ -536,7 +536,7 @@ class OutreachExecutionService:
                 uow.outreach_messages.resolve_unknown_attempt(
                     tenant_id=principal.tenant_id, business_id=business_id,
                     message_id=message_id, attempt_number=attempt,
-                    outcome="definite_failure" if status == "failed" else "accepted",
+                    outcome="accepted",
                     finished_at=now, provider_message_id=provider_message_id,
                     error_code=error_code,
                 )
@@ -587,7 +587,7 @@ class OutreachExecutionService:
             if event_type in {"delivered", "open", "click"}:
                 status = "delivered" if row.status != "sending" else "sending"
             elif event_type in {"bounce", "dropped"}:
-                status = "failed"
+                status = "sending" if row.status == "sending" else "failed"
                 reason = f"sendgrid_receipt:{event_type}"
             elif row.status == "outcome_unknown":
                 status = "sent"
@@ -601,7 +601,7 @@ class OutreachExecutionService:
                 uow.outreach_messages.resolve_unknown_attempt(
                     tenant_id=principal.tenant_id, business_id=business_id,
                     message_id=message_id, attempt_number=attempt,
-                    outcome="definite_failure" if status == "failed" else "accepted",
+                    outcome="accepted",
                     finished_at=now, provider_message_id=provider_message_id,
                     error_code=reason,
                 )
