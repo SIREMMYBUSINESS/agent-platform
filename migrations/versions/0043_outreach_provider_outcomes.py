@@ -51,6 +51,7 @@ def upgrade() -> None:
             name="ck_outreach_delivery_attempts_outcome",
         ),
     )
+    op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
     op.create_index(
         "ix_outreach_delivery_attempts_scope_created",
         "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
@@ -120,6 +121,7 @@ def downgrade() -> None:
             failure_reason = 'outcome_unknown_downgraded_fail_closed'
         WHERE status = 'outcome_unknown'
     """))
+    op.drop_index("ix_outreach_messages_status", table_name="outreach_messages")
     op.drop_index(
         "ix_outreach_delivery_attempts_scope_created",
         table_name="outreach_delivery_attempts",
