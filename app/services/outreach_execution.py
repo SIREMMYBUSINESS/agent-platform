@@ -214,12 +214,13 @@ class OutreachExecutionService:
 
         def mark_call_started():
             nonlocal call_started
+            at = self._now_utc()
             with self._uow_factory() as uow:
                 uow.outreach_messages.mark_provider_call_started(
                     tenant_id=claimed.tenant_id, business_id=claimed.business_id,
                     message_id=claimed.id, attempt_number=claimed.attempts,
-                    at=self._now_utc(),
-                    lease_expires_at=self._now_utc() + timedelta(seconds=self._delivery_lease_seconds),
+                    at=at,
+                    lease_expires_at=at + timedelta(seconds=self._delivery_lease_seconds),
                 )
             call_started = True
 
