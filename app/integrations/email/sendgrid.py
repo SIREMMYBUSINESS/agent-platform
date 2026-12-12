@@ -7,7 +7,7 @@ from email.utils import parseaddr
 
 from app.integrations.provider_support import (
     JSONHTTPTransport, ProviderAuditSink, ProviderConfigurationError,
-    ProviderRequestError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
+    ProviderHTTPError, ProviderRequestError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
     parse_retry_after,
 )
 
