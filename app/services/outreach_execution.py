@@ -530,6 +530,11 @@ class OutreachExecutionService:
             elif row.status == "sent" and provider_status in {"failed", "undelivered"}:
                 status = "failed"
                 reason = f"provider_receipt:{provider_status}:{error_code or 'unknown'}"
+            uow.outreach_messages.attach_attempt_provider_id(
+                tenant_id=principal.tenant_id, business_id=business_id,
+                message_id=message_id, attempt_number=attempt,
+                provider_message_id=provider_message_id,
+            )
             updated = uow.outreach_messages.set_state(
                 tenant_id=principal.tenant_id, business_id=business_id,
                 message_id=message_id, expected_status=row.status, status=status,
@@ -596,6 +601,11 @@ class OutreachExecutionService:
                 reason = f"sendgrid_receipt:{event_type}"
             elif row.status == "outcome_unknown":
                 status = "sent"
+            uow.outreach_messages.attach_attempt_provider_id(
+                tenant_id=principal.tenant_id, business_id=business_id,
+                message_id=message_id, attempt_number=attempt,
+                provider_message_id=provider_message_id,
+            )
             updated = uow.outreach_messages.set_state(
                 tenant_id=principal.tenant_id, business_id=business_id,
                 message_id=message_id, expected_status=row.status, status=status,
