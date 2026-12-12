@@ -413,13 +413,9 @@ class OutreachExecutionService:
         if scheduled_at < now:
             raise ValueError("scheduled_at must not be in the past")
         with self._uow_factory() as uow:
-            row = uow.outreach_messages.get_for_update(
-                tenant_id=principal.tenant_id, business_id="", message_id=message_id,
+            row = uow.outreach_messages.get_for_tenant_for_update(
+                tenant_id=principal.tenant_id, message_id=message_id,
             )
-            if row is None:
-                row = uow.outreach_messages.get_for_tenant(
-                    tenant_id=principal.tenant_id, message_id=message_id,
-                )
             if row is None:
                 raise OutreachNotFound("outreach message not found")
             if row.status != "outcome_unknown":
