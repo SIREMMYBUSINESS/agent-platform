@@ -401,6 +401,66 @@ class OutreachExecutionService:
         metrics.event("outreach", "retry", "scheduled")
         return updated
 
+    def reconcile_not_sent(self, principal: AuthenticatedPrincipal, message_id: UUID,
+                            *, scheduled_at: datetime | None = None, enqueue: bool = True):
+        """Operator-attested reschedule after an ambiguous provider outcome."""
+        now = self._now_utc()
+        require_campaign_writer(principal, now)
+        if "outreach_reconciler" not in principal.roles:
+            from app.auth.principal_resolver import AuthorizationError
+            raise AuthorizationError("Outreach reconciliation access denied")
+        scheduled_at = self._aware(scheduled_at or now, "scheduled_at").astimezone(UTC)
+        if scheduled_at < now:
+            raise ValueError("scheduled_at must not be in the past")
+        with self._uow_factory() as uow:
+            row = uow.outreach_messages.get_for_update(
+                tenant_id=principal.tenant_id, business_id="", message_id=message_id,
+            )
+            if row is None:
+                row = uow.outreach_messages.get_for_tenant(
+                    tenant_id=principal.tenant_id, message_id=message_id,
+                )
+            if row is None:
+                raise OutreachNotFound("outreach message not found")
+            if row.status != "outcome_unknown":
+                raise OutreachConflict("only outcome_unknown messages can be reconciled")
+            campaign = uow.campaigns.get(
+                tenant_id=principal.tenant_id, business_id=row.business_id,
+                campaign_id=row.campaign_id,
+            )
+            contact = uow.contacts.get(tenant_id=principal.tenant_id, contact_id=row.contact_id)
+            if campaign is None or contact is None or campaign.status != "active":
+                raise OutreachNotEligible("campaign or contact is no longer eligible")
+            decision = self._policy_decision(
+                uow, principal.tenant_id, row.business_id, row.channel, contact,
+            )
+            if not decision.allowed:
+                raise OutreachNotEligible(decision.reason_code)
+            updated = uow.outreach_messages.set_state(
+                tenant_id=principal.tenant_id, business_id=row.business_id,
+                message_id=row.id, expected_status="outcome_unknown", status="scheduled",
+                at=now, scheduled_at=scheduled_at, clear_provider_receipt=True,
+                clear_call_started=True, clear_failure=True,
+            )
+            uow.outreach_messages.resolve_unknown_attempt(
+                tenant_id=principal.tenant_id, business_id=row.business_id,
+                message_id=row.id, attempt_number=row.attempts,
+                outcome="not_started", finished_at=now,
+                error_code="operator_confirmed_not_sent",
+            )
+            self._event(uow, updated, principal, "MessageReconciledNotSent", {
+                "message_id": str(updated.id), "previous_attempt": row.attempts,
+                "scheduled_at": scheduled_at.isoformat(),
+                "consent_rechecked": True,
+            })
+            if enqueue:
+                self._enqueue_delivery(
+                    uow, updated, available_at=scheduled_at, attempt=row.attempts + 1,
+                )
+            result = self._snapshot(updated)
+        metrics.event("outreach", "retry", "scheduled")
+        return result
+
     def mark_delivered(self, principal: AuthenticatedPrincipal, message_id: UUID):
         return self._mark_terminal(principal, message_id, status="delivered")
 
