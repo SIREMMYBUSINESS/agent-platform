@@ -91,7 +91,7 @@ def get_recipient_selection_service() -> RecipientSelectionService:
 
 def get_outreach_execution_service() -> OutreachExecutionService:
     # Provider adapters are injected by deployment wiring. With no provider
-    # configured execution records a failed attempt safely and remains retryable.
+    # configured execution records a definite failure; it is not auto-retried.
     return OutreachExecutionService(uow_factory=lambda: UnitOfWork(session_factory))
 
 
