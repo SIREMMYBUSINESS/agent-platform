@@ -649,10 +649,11 @@ def test_expired_lease_before_call_start_reschedules_and_fences_stale_worker(out
         assert sending.delivery_lease_expires_at is not None
 
     service._now = lambda: NOW + timedelta(seconds=61)
-    recovered = service.recover_stale_send(principal, row.id)
-    assert recovered.status == "scheduled"
-    assert recovered.delivery_lease_expires_at is None
+    assert service.recover_stale_sends(limit=100) == 1
     with Session(engine) as session:
+        recovered = session.get(OutreachMessage, row.id)
+        assert recovered.status == "scheduled"
+        assert recovered.delivery_lease_expires_at is None
         attempt = session.exec(select(OutreachDeliveryAttempt)).one()
         queued = session.exec(select(QueueTaskRecord).where(
             QueueTaskRecord.task_name == "outreach.execute_send",
