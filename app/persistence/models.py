@@ -1516,6 +1516,7 @@ class OutreachMessage(SQLModel, table=True):
         Index("ix_outreach_messages_tenant_due", "tenant_id", "status", "scheduled_at"),
         Index("ix_outreach_messages_campaign_due", "tenant_id", "business_id", "campaign_id", "status", "scheduled_at"),
         Index("ix_outreach_messages_status", "status"),
+        Index("ix_outreach_messages_delivery_lease", "status", "delivery_lease_expires_at"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     tenant_id: str
@@ -1533,6 +1534,7 @@ class OutreachMessage(SQLModel, table=True):
     status: str = "scheduled"
     attempts: int = 0
     provider_call_started_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    delivery_lease_expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     scheduled_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     sent_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     delivered_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
