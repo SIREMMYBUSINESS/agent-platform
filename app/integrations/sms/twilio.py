@@ -120,7 +120,7 @@ class TwilioMessageSender:
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation=f"send_{channel}",
                        idempotency_key=key, outcome="failed", error_code=code)
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, ProviderConfigurationError)):
                 raise
             if isinstance(exc, ProviderRequestError):
                 raise TwilioDeliveryError(
