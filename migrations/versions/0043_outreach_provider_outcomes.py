@@ -71,6 +71,7 @@ def upgrade() -> None:
         """))
         op.execute(sa.text(
             "UPDATE outreach_messages SET status = 'outcome_unknown', "
+            "attempts = GREATEST(attempts, 1), "
             "failure_reason = 'legacy_sending_state_ambiguous' WHERE status = 'sending'"
         ))
         return
@@ -104,6 +105,7 @@ def upgrade() -> None:
     bind.execute(sa.text("""
         UPDATE outreach_messages
         SET status = 'outcome_unknown',
+            attempts = GREATEST(attempts, 1),
             failure_reason = 'legacy_sending_state_ambiguous',
             updated_at = :updated_at
         WHERE status = 'sending'
