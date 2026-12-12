@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from app.auth.dependencies import get_authenticated_principal, require_role
@@ -204,6 +204,16 @@ def execute_campaign_message(
     service: OutreachExecutionService = Depends(get_outreach_execution_service),
 ) -> OutreachMessageResponse:
     return OutreachMessageResponse.model_validate(service.enqueue_send(principal, message_id), from_attributes=True)
+
+
+@router.get("/messages/outcome-unknown", response_model=list[OutreachMessageResponse])
+def list_outcome_unknown_messages(
+    limit: int = Query(default=100, ge=1, le=100),
+    principal: AuthenticatedPrincipal = Depends(require_role("outreach_reconciler")),
+    service: OutreachExecutionService = Depends(get_outreach_execution_service),
+) -> list[OutreachMessageResponse]:
+    rows = service.list_outcome_unknown(principal, limit=limit)
+    return [OutreachMessageResponse.model_validate(row, from_attributes=True) for row in rows]
 
 
 @router.post("/messages/{message_id}/retry", response_model=OutreachMessageResponse)
