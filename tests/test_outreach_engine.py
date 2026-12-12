@@ -622,3 +622,94 @@ def test_429_without_retry_after_is_not_automatically_rescheduled(outreach):
             QueueTaskRecord.task_name == "outreach.execute_send",
             QueueTaskRecord.aggregate_id == str(row.id),
         )).first() is None
+
+
+def test_expired_lease_before_call_start_reschedules_and_fences_stale_worker(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+
+    class WorkerCrash(BaseException):
+        pass
+
+    late_call_start = []
+
+    class CrashBeforeProviderCall:
+        def send(self, **kwargs):
+            late_call_start.append(kwargs["on_call_start"])
+            raise WorkerCrash()
+
+    service._sender = CrashBeforeProviderCall()
+    row = schedule(service, principal, campaign_id, key="lease-before-call")
+    with pytest.raises(WorkerCrash):
+        service.execute_send(principal, row.id)
+
+    with Session(engine) as session:
+        sending = session.get(OutreachMessage, row.id)
+        assert sending.status == "sending"
+        assert sending.provider_call_started_at is None
+        assert sending.delivery_lease_expires_at is not None
+
+    service._now = lambda: NOW + timedelta(seconds=61)
+    recovered = service.recover_stale_send(principal, row.id)
+    assert recovered.status == "scheduled"
+    assert recovered.delivery_lease_expires_at is None
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        queued = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+            QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
+        )).one()
+        assert attempt.outcome == "not_started"
+        assert attempt.call_started_at is None
+        assert queued.available_at is not None
+
+    # The old worker cannot cross the provider boundary after recovery.
+    with pytest.raises(ValueError, match="provider call start could not be recorded"):
+        late_call_start[0]()
+
+
+def test_expired_lease_after_call_start_becomes_outcome_unknown_without_resend(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+
+    class WorkerCrash(BaseException):
+        pass
+
+    class CrashAfterProviderCallStart:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            raise WorkerCrash()
+
+    service._sender = CrashAfterProviderCallStart()
+    row = schedule(service, principal, campaign_id, key="lease-after-call")
+    with pytest.raises(WorkerCrash):
+        service.execute_send(principal, row.id)
+
+    with Session(engine) as session:
+        sending = session.get(OutreachMessage, row.id)
+        assert sending.status == "sending"
+        assert sending.provider_call_started_at is not None
+
+    service._now = lambda: NOW + timedelta(seconds=61)
+    recovered = service.recover_stale_send(principal, row.id)
+    assert recovered.status == "outcome_unknown"
+    assert recovered.delivery_lease_expires_at is None
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "outcome_unknown"
+        assert attempt.call_started_at is not None
+        assert session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+            QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
+        )).first() is None
+    with pytest.raises(OutreachConflict):
+        service.retry_send(principal, row.id)
+
+
+def test_outreach_delivery_lease_must_exceed_provider_timeout(outreach):
+    _, _, _, _, _, _, _, uow_factory = outreach
+    with pytest.raises(ValueError, match="lease must exceed the provider timeout"):
+        OutreachExecutionService(
+            uow_factory=uow_factory, delivery_lease_seconds=10,
+            provider_timeout_seconds=10,
+        )
