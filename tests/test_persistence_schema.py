@@ -206,7 +206,7 @@ def test_persistence_timestamps_are_timezone_aware():
         "campaign_step_runs": ("generated_at", "sent_at"),
         "campaign_event_logs": ("created_at",),
         "campaign_replies": ("created_at",),
-        "outreach_messages": ("scheduled_at", "provider_call_started_at", "sent_at", "delivered_at", "failed_at", "created_at", "updated_at"),
+        "outreach_messages": ("scheduled_at", "provider_call_started_at", "delivery_lease_expires_at", "sent_at", "delivered_at", "failed_at", "created_at", "updated_at"),
         "outreach_delivery_attempts": ("call_started_at", "finished_at", "created_at"),
         "workspace_users": ("email_verified_at", "created_at", "updated_at"),
         "tenant_memberships": ("created_at", "updated_at"),

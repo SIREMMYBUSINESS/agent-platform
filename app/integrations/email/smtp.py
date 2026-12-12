@@ -10,7 +10,8 @@ from typing import Callable, Mapping
 from uuid import UUID
 
 from app.integrations.provider_support import (
-    ProviderAuditSink, ProviderConfigurationError, ProviderRequestError, TenantConfigResolver, emit_audit,
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS, ProviderAuditSink, ProviderConfigurationError,
+    ProviderRequestError, TenantConfigResolver, emit_audit,
 )
 
 
@@ -25,7 +26,7 @@ class SMTPEmailSender:
     provider_key = "smtp"
 
     def __init__(self, *, configs: TenantConfigResolver, audit_sink: ProviderAuditSink,
-                 timeout: float = 10.0,
+                 timeout: float = DEFAULT_PROVIDER_TIMEOUT_SECONDS,
                  smtp_factory=smtplib.SMTP) -> None:
         if timeout <= 0:
             raise ValueError("timeout must be positive")

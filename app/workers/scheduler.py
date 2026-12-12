@@ -66,6 +66,17 @@ class SingleProcessWorker:
                 "outcome": "completed", "task_count": processed,
             })
 
+    def _recover_outreach_leases(self) -> None:
+        from app.services.outreach_execution import OutreachExecutionService
+        recovered = OutreachExecutionService(
+            uow_factory=self._uow_factory, now_provider=self._now,
+        ).recover_stale_sends(limit=100)
+        if recovered:
+            logger.warning("stale outreach delivery leases recovered", extra={
+                "component": "workflow", "operation": "outreach_lease_recovery",
+                "outcome": "completed", "message_count": recovered,
+            })
+
     def _daily_optimization(self) -> None:
         from app.workers.optimization_batch import run_daily_optimization
         run_daily_optimization()
@@ -85,6 +96,10 @@ class SingleProcessWorker:
         scheduler.add_job(
             lambda: self._guarded("queue_poll", self._poll),
             "interval", seconds=5, id="postgres_queue_poll", next_run_time=started_at,
+        )
+        scheduler.add_job(
+            lambda: self._guarded("outreach_lease_recovery", self._recover_outreach_leases),
+            "interval", seconds=5, id="outreach_lease_recovery", next_run_time=started_at,
         )
         scheduler.add_job(
             lambda: self._guarded("worker_heartbeat", self._heartbeat),
