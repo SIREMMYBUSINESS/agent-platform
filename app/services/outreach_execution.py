@@ -409,6 +409,22 @@ class OutreachExecutionService:
         metrics.event("outreach", "retry", "scheduled")
         return updated
 
+    def list_outcome_unknown(self, principal: AuthenticatedPrincipal, *, limit: int = 100):
+        now = self._now_utc()
+        if (not isinstance(principal, AuthenticatedPrincipal)
+                or "outreach_reconciler" not in principal.roles
+                or principal.issued_at > now
+                or (principal.expires_at is not None and principal.expires_at <= now)):
+            from app.auth.principal_resolver import AuthorizationError
+            raise AuthorizationError("Outreach reconciliation access denied")
+        if not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("outcome queue limit must be between 1 and 100")
+        with self._uow_factory() as uow:
+            rows = uow.outreach_messages.list_outcome_unknown(
+                tenant_id=principal.tenant_id, limit=limit,
+            )
+            return [self._snapshot(row) for row in rows]
+
     def reconcile_not_sent(self, principal: AuthenticatedPrincipal, message_id: UUID,
                             *, scheduled_at: datetime | None = None, enqueue: bool = True):
         """Operator-attested reschedule after an ambiguous provider outcome."""
