@@ -403,6 +403,15 @@ class SQLOutreachMessageRepository:
         )
         return _database_call(lambda: self._session.exec(stmt).first())
 
+    def get_for_tenant_for_update(self, *, tenant_id: str,
+                                   message_id: UUID) -> OutreachMessage | None:
+        _require_tenant(tenant_id)
+        stmt = select(OutreachMessage).where(
+            OutreachMessage.tenant_id == tenant_id,
+            OutreachMessage.id == message_id,
+        ).with_for_update()
+        return _database_call(lambda: self._session.exec(stmt).first())
+
     def get_by_key(self, *, tenant_id: str, idempotency_key: str) -> OutreachMessage | None:
         _require_tenant(tenant_id)
         stmt = select(OutreachMessage).where(
