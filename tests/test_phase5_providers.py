@@ -366,3 +366,13 @@ def test_tenant_scoped_sender_forwards_call_start_fence():
     )
     assert result == "SM" + "a" * 32
     assert order == ["call_started", "provider_send"]
+
+
+def test_retry_after_parser_rejects_malformed_and_excessive_values():
+    from app.integrations.provider_support import parse_retry_after
+
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("") is None
+    assert parse_retry_after("not-a-date") is None
+    assert parse_retry_after("999999999") is None
+    assert parse_retry_after("90") == 90
