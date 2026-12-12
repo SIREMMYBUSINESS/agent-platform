@@ -509,7 +509,8 @@ class SQLOutreachMessageRepository:
                   provider_status: str | None = None,
                   provider_error_code: str | None = None,
                   clear_provider_receipt: bool = False,
-                  clear_call_started: bool = False) -> OutreachMessage:
+                  clear_call_started: bool = False,
+                  clear_failure: bool = False) -> OutreachMessage:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {"status": status, "updated_at": at}
         if scheduled_at is not None:
@@ -525,6 +526,8 @@ class SQLOutreachMessageRepository:
                           provider_error_code=None)
         if clear_call_started:
             values["provider_call_started_at"] = None
+        if clear_failure:
+            values.update(failure_reason=None, failed_at=None)
         if status == "sent":
             values["sent_at"] = at
         elif status == "delivered":
