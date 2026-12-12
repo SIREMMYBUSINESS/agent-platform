@@ -45,7 +45,8 @@ class SendGridEmailSender:
             payload = {
                 "personalizations": [{"to": [{"email": recipient}],
                     "custom_args": {"idempotency_key": idempotency_key,
-                                    **({"message_id": str(message_id)} if message_id else {})}}],
+                                    **({"message_id": str(message_id)} if message_id else {}),
+                                    **({"attempt": str(attempt)} if attempt is not None else {})}}],
                 "from": {"email": sender},
                 "subject": content.get("subject") or "Message from your business",
                 "content": [{"type": "text/plain", "value": body}],
