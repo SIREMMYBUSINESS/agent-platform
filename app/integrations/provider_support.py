@@ -85,7 +85,7 @@ class ProviderHTTPError(ProviderRequestError):
         super().__init__(f"provider_http_error:{status_code}", outcome=outcome,
                          status_code=status_code,
                          retry_after_seconds=retry_after_seconds if outcome == "retryable" else None)
-        self.retryable = outcome == "retryable"
+        self.retryable = retryable if retryable is not None else outcome == "retryable"
 
 
 class ProviderTransportError(ProviderRequestError):
