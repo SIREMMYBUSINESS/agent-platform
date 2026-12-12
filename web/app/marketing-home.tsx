@@ -27,7 +27,7 @@ export function MarketingHome() {
     ["Voice and messaging", "Keep customer enquiries and follow-ups moving across configured voice and SMS workflows."],
     ["Lead and contact context", "Keep leads, contacts, and conversation history connected for more informed follow-up."],
     ["Team availability", "Coordinate staff schedules, availability, leave, and appointment workflows."],
-    ["Connected business systems", "Extend workflows through provider integrations and the platform's API surface."],
+    ["Connected business systems", "Use supported provider connections and API integrations; availability depends on provider setup and workspace configuration."],
   ];
   const faqs = [
     ["What does Agent Platform do?", "Agent Platform helps businesses configure AI-assisted customer conversation workflows for reception, lead capture, appointment requests, customer service, and follow-up."],
@@ -45,7 +45,7 @@ export function MarketingHome() {
           <div className="ap-hero-copy">
             <p className="ap-kicker"><span className="ap-kicker-dot" /> THE BUSINESS CONVERSATION PLATFORM</p>
             <h1>Every conversation deserves a <em>better next step.</em></h1>
-            <p className="ap-hero-lede">Bring AI agents, customer context, appointments, and team workflows together—so enquiries become organized action, not missed opportunities.</p>
+            <p className="ap-hero-lede">Bring configurable AI-assisted conversations, customer context, appointments, and team workflows together—so enquiries can move into organized next steps.</p>
             <div className="ap-hero-actions">
               <a className="ap-button ap-button-primary" href="/login?returnTo=%2Fonboarding">Get started <span aria-hidden="true">↗</span></a>
               <a className="ap-button ap-button-quiet" href="#platform">Explore the platform <span aria-hidden="true">↓</span></a>
@@ -62,10 +62,10 @@ export function MarketingHome() {
               <strong>Agent Platform</strong>
               <small>CONNECTED INTELLIGENCE</small>
             </div>
-            <div className="ap-float-card ap-float-voice"><span className="ap-mini-icon">◖</span><div><b>Voice agent</b><small>Enquiry received</small></div><i>LIVE</i></div>
-            <div className="ap-float-card ap-float-lead"><span className="ap-mini-icon">◎</span><div><b>Lead captured</b><small>Context organized</small></div><i>READY</i></div>
-            <div className="ap-float-card ap-float-team"><span className="ap-mini-icon">↗</span><div><b>Team handoff</b><small>Next step assigned</small></div></div>
-            <div className="ap-art-caption">LISTEN <span>·</span> UNDERSTAND <span>·</span> ACT</div>
+            <div className="ap-float-card ap-float-voice"><span className="ap-mini-icon">◖</span><div><b>Voice agent</b><small>Enquiry received</small></div><i>EXAMPLE</i></div>
+            <div className="ap-float-card ap-float-lead"><span className="ap-mini-icon">◎</span><div><b>Lead captured</b><small>Context organized</small></div><i>EXAMPLE</i></div>
+            <div className="ap-float-card ap-float-team"><span className="ap-mini-icon">↗</span><div><b>Team handoff</b><small>Human follow-up example</small></div></div>
+            <div className="ap-art-caption">ILLUSTRATIVE FLOW <span>·</span> LISTEN <span>·</span> ACT</div>
           </div>
         </div>
         <div className="ap-hero-bottom">
@@ -106,10 +106,10 @@ export function MarketingHome() {
         </div>
         <div className="ap-flow">
           <div className="ap-flow-line" />
-          <article className="ap-flow-step"><span className="ap-flow-number">01</span><div className="ap-flow-icon">⌁</div><div><h3>Connect</h3><p>Bring your customer channels and business workflow together.</p></div><span className="ap-flow-status">CHANNELS</span></article>
+          <article className="ap-flow-step"><span className="ap-flow-number">01</span><div className="ap-flow-icon">⌁</div><div><h3>Connect</h3><p>Connect supported customer channels and configure the business workflow.</p></div><span className="ap-flow-status">CHANNELS</span></article>
           <article className="ap-flow-step"><span className="ap-flow-number">02</span><div className="ap-flow-icon">✳</div><div><h3>Understand</h3><p>Capture the enquiry, structured details, and conversation context.</p></div><span className="ap-flow-status">CONTEXT</span></article>
           <article className="ap-flow-step"><span className="ap-flow-number">03</span><div className="ap-flow-icon">↗</div><div><h3>Coordinate</h3><p>Move to an appointment, follow-up, or the right team member.</p></div><span className="ap-flow-status">ACTION</span></article>
-          <article className="ap-flow-step"><span className="ap-flow-number">04</span><div className="ap-flow-icon">◎</div><div><h3>Improve</h3><p>Use conversation and operational history to make the next interaction better.</p></div><span className="ap-flow-status">INSIGHT</span></article>
+          <article className="ap-flow-step"><span className="ap-flow-number">04</span><div className="ap-flow-icon">◎</div><div><h3>Improve</h3><p>Review conversation outcomes and operational history to inform workflow improvements.</p></div><span className="ap-flow-status">REVIEW</span></article>
         </div>
       </section>
 
@@ -128,7 +128,7 @@ export function MarketingHome() {
             <div className="ap-preview-sidebar-note">WORKSPACE</div>
           </div>
           <div className="ap-preview-main">
-            <div className="ap-preview-toolbar"><div><small>WORKSPACE OVERVIEW</small><h3>Your operations, in view.</h3></div><span className="ap-preview-date">LIVE WORKSPACE PREVIEW</span></div>
+            <div className="ap-preview-toolbar"><div><small>WORKSPACE OVERVIEW</small><h3>Your operations, in view.</h3></div><span className="ap-preview-date">ILLUSTRATIVE WORKSPACE VIEW</span></div>
             <div className="ap-preview-metrics">
               <div><small>LEADS</small><b>Lead pipeline</b><span>Capture & organize enquiries</span></div>
               <div><small>CONVERSATIONS</small><b>Customer context</b><span>Review recent interactions</span></div>
@@ -136,7 +136,7 @@ export function MarketingHome() {
             </div>
             <div className="ap-preview-lower">
               <div className="ap-preview-panel"><div className="ap-preview-panel-head"><b>Conversation flow</b><span>ILLUSTRATIVE</span></div><div className="ap-preview-conversation"><i>AI</i><p><b>First response</b><small>Understand the customer's request</small></p><span>01</span></div><div className="ap-preview-conversation"><i>↗</i><p><b>Team follow-up</b><small>Keep the context with the handoff</small></p><span>02</span></div><div className="ap-preview-conversation"><i>✓</i><p><b>Next action</b><small>Appointment or follow-up workflow</small></p><span>03</span></div></div>
-              <div className="ap-preview-sidepanel"><div className="ap-preview-panel-head"><b>Team readiness</b><span>CONFIGURED</span></div><div className="ap-readiness-ring"><span>READY</span></div><p>Review provider connections, staff availability, and workflow checks before go-live.</p></div>
+              <div className="ap-preview-sidepanel"><div className="ap-preview-panel-head"><b>Readiness checklist</b><span>EXAMPLE</span></div><div className="ap-readiness-ring"><span>CHECKS</span></div><p>Example checklist only. Review actual provider connections, staff availability, and workspace readiness before go-live.</p></div>
             </div>
           </div>
         </div>
@@ -155,7 +155,7 @@ export function MarketingHome() {
 
       <section className="ap-industries-section">
         <div><p className="ap-kicker">FLEXIBLE BY DESIGN</p><h2>Built around your<br /><em>business workflow.</em></h2></div>
-        <p>Configure business-specific intake, services, hours, team details, and follow-up. Start with a supported workflow and shape the experience around how your operation runs.</p>
+        <p>Configure business-specific intake, services, hours, team details, and follow-up. Available workflows depend on the features and providers enabled for your workspace.</p>
         <div className="ap-industry-tags"><span>Healthcare</span><span>Professional services</span><span>Real estate</span><span>Hospitality</span><span>Customer support</span><span>Sales teams</span></div>
       </section>
 
