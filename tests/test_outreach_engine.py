@@ -613,7 +613,7 @@ def test_429_without_retry_after_is_not_automatically_rescheduled(outreach):
     result = service.execute_send(principal, row.id)
 
     assert result.status == "failed"
-    assert result.failure_reason == "provider_rate_limit_retry_after_missing"
+    assert result.failure_reason == "provider_rate_limit_retry_after_invalid_or_missing"
     with Session(engine) as session:
         attempt = session.exec(select(OutreachDeliveryAttempt)).one()
         assert attempt.outcome == "definite_failure"
@@ -782,3 +782,33 @@ def test_lease_recovery_honors_provider_receipt_received_before_worker_crash(out
         attempt = session.exec(select(OutreachDeliveryAttempt)).one()
         assert attempt.outcome == "accepted"
         assert attempt.provider_message_id == provider_id
+
+
+def test_429_with_invalid_retry_after_is_not_automatically_rescheduled(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    from app.integrations.provider_support import ProviderRequestError
+
+    class InvalidRetryAfterSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            # Adapters normalize malformed/excessive Retry-After values to None.
+            raise ProviderRequestError(
+                "provider_http_error:429", outcome="retryable",
+                status_code=429, retry_after_seconds=None,
+            )
+
+    service._sender = InvalidRetryAfterSender()
+    row = schedule(service, principal, campaign_id, key="rate-limit-invalid-header")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "failed"
+    assert result.failure_reason == "provider_rate_limit_retry_after_invalid_or_missing"
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "definite_failure"
+        assert attempt.http_status == 429
+        assert attempt.retry_after_seconds is None
+        assert session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).first() is None
