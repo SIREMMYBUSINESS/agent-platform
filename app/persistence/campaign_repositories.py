@@ -607,19 +607,28 @@ class SQLOutreachMessageRepository:
                                  http_status: int | None = None,
                                  error_code: str | None = None) -> None:
         _require_tenant(tenant_id)
-        result = self._session.exec(update(OutreachDeliveryAttempt).where(
-            OutreachDeliveryAttempt.tenant_id == tenant_id,
-            OutreachDeliveryAttempt.business_id == business_id,
-            OutreachDeliveryAttempt.message_id == message_id,
-            OutreachDeliveryAttempt.attempt_number == attempt_number,
-            OutreachDeliveryAttempt.outcome == "outcome_unknown",
-        ).values(
-            outcome=outcome, finished_at=finished_at,
-            provider_message_id=provider_message_id, http_status=http_status,
-            error_code=error_code,
-        ))
-        if result.rowcount not in {0, 1}:
-            raise ValueError("outreach attempt history could not be reconciled")
+        values: dict[str, Any] = {
+            "outcome": outcome, "finished_at": finished_at,
+        }
+        if provider_message_id is not None:
+            values["provider_message_id"] = provider_message_id
+        if http_status is not None:
+            values["http_status"] = http_status
+        if error_code is not None:
+            values["error_code"] = error_code
+
+        def persist():
+            result = self._session.exec(update(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.tenant_id == tenant_id,
+                OutreachDeliveryAttempt.business_id == business_id,
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == attempt_number,
+                OutreachDeliveryAttempt.outcome == "outcome_unknown",
+            ).values(**values))
+            if result.rowcount not in {0, 1}:
+                raise ValueError("outreach attempt history could not be reconciled")
+
+        _database_call(persist)
 
     def finish_attempt(self, *, tenant_id: str, business_id: str, message_id: UUID,
                        attempt_number: int, outcome: str, finished_at: datetime,
