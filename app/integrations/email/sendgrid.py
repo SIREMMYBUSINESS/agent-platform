@@ -61,7 +61,13 @@ class SendGridEmailSender:
                 body=json.dumps(payload, separators=(",", ":")).encode(), timeout=self._timeout,
             )
             if not 200 <= status < 300:
-                raise ProviderHTTPError(status, retryable=status == 429 or status >= 500)
+                response_headers = response.get("provider_response_headers", {})
+                raw_retry_after = (response_headers.get("retry-after")
+                                   if isinstance(response_headers, Mapping) else None)
+                retry_after = None
+                if isinstance(raw_retry_after, str) and raw_retry_after.strip().isdigit():
+                    retry_after = max(1, min(int(raw_retry_after.strip()), 86400))
+                raise ProviderHTTPError(status, retry_after_seconds=retry_after)
             response_headers = response.get("provider_response_headers", {})
             provider_id = (response.get("message_id") or response.get("id")
                            or (response_headers.get("x-message-id")
