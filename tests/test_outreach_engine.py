@@ -714,3 +714,28 @@ def test_outreach_delivery_lease_must_exceed_provider_timeout(outreach):
             uow_factory=uow_factory, delivery_lease_seconds=10,
             provider_timeout_seconds=10,
         )
+
+
+def test_provider_success_after_lease_recovery_resolves_unknown_without_resend(outreach):
+    engine, _, principal, campaign_id, service, _, _, _ = outreach
+    provider_id = "SM" + "e" * 32
+
+    class SlowAcceptedSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            service._now = lambda: NOW + timedelta(seconds=61)
+            recovered = service.recover_stale_send(principal, row.id)
+            assert recovered.status == "outcome_unknown"
+            return provider_id
+
+    service._sender = SlowAcceptedSender()
+    row = schedule(service, principal, campaign_id, key="late-provider-success")
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "sent"
+    assert result.provider_message_id == provider_id
+    assert result.delivery_lease_expires_at is None
+    with Session(engine) as session:
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        assert attempt.outcome == "accepted"
+        assert attempt.provider_message_id == provider_id
