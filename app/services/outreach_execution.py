@@ -242,6 +242,11 @@ class OutreachExecutionService:
                 error = f"provider_error:{type(exc).__name__}"
                 outcome = "outcome_unknown" if call_started else "definite_failure"
 
+        if outcome == "retryable" and retry_after_seconds is None:
+            # Do not invent a retry delay when the provider omitted Retry-After.
+            outcome = "definite_failure"
+            error = "provider_rate_limit_retry_after_missing"
+
         if outcome == "outcome_unknown" and not call_started:
             # A failure before the adapter's call-start fence cannot have reached
             # the provider; keep it retryable as a definite local failure.
@@ -273,7 +278,7 @@ class OutreachExecutionService:
                 status, failure_reason = "sent", None
 
             if outcome == "retryable" and status == "scheduled":
-                delay = retry_after_seconds or 60
+                delay = retry_after_seconds
                 retry_at = self._now_utc() + timedelta(seconds=delay)
                 if claimed.attempts >= self._limits.max_attempts:
                     status, failure_reason = "failed", "provider_rate_limit_retry_exhausted"
