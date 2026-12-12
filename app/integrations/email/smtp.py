@@ -10,7 +10,8 @@ from typing import Callable, Mapping
 from uuid import UUID
 
 from app.integrations.provider_support import (
-    ProviderAuditSink, ProviderConfigurationError, ProviderRequestError, TenantConfigResolver, emit_audit,
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS, ProviderAuditSink, ProviderConfigurationError,
+    ProviderRequestError, TenantConfigResolver, emit_audit,
 )
 
 
