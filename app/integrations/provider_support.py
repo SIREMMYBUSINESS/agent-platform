@@ -60,11 +60,15 @@ def parse_retry_after(value: str | None) -> int | None:
     value = value.strip()
     try:
         if value.isdigit():
-            return max(1, min(int(value), 86400))
-        retry_at = parsedate_to_datetime(value)
-        if retry_at.tzinfo is None:
-            retry_at = retry_at.replace(tzinfo=UTC)
-        return max(1, min(int((retry_at - datetime.now(UTC)).total_seconds()), 86400))
+            delay = max(1, int(value))
+        else:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            delay = max(1, int((retry_at - datetime.now(UTC)).total_seconds()))
+        # Do not shorten a provider's requested delay. An excessive value is
+        # treated as unusable and left for operator-controlled retry.
+        return delay if delay <= 604800 else None
     except (TypeError, ValueError, OverflowError):
         return None
 
