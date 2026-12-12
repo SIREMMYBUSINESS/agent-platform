@@ -41,6 +41,9 @@ def safe_provider_configuration_reason_code(error: ProviderConfigurationError) -
     return _PROVIDER_CONFIGURATION_REASON_CODES.get(message, "configuration_error")
 
 
+DEFAULT_PROVIDER_TIMEOUT_SECONDS = 10
+
+
 class ProviderRequestError(RuntimeError):
     """Sanitized provider failure with a delivery-safety classification."""
 
