@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 import socket
+import errno
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -51,15 +53,31 @@ class ProviderRequestError(RuntimeError):
         self.error_code = code
 
 
+def parse_retry_after(value: str | None) -> int | None:
+    """Parse Retry-After seconds or HTTP-date into a bounded delay."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        if value.isdigit():
+            return max(1, min(int(value), 86400))
+        retry_at = parsedate_to_datetime(value)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(1, min(int((retry_at - datetime.now(UTC)).total_seconds()), 86400))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class ProviderHTTPError(ProviderRequestError):
     def __init__(self, status_code: int, *, retryable: bool | None = None,
                  retry_after_seconds: int | None = None) -> None:
         if status_code == 429:
             outcome = "retryable"
-        elif 400 <= status_code < 500:
-            outcome = "definite_failure"
-        else:
+        elif 500 <= status_code <= 599:
             outcome = "outcome_unknown"
+        else:
+            outcome = "definite_failure"
         super().__init__(f"provider_http_error:{status_code}", outcome=outcome,
                          status_code=status_code,
                          retry_after_seconds=retry_after_seconds if outcome == "retryable" else None)
@@ -194,17 +212,18 @@ class UrllibJSONTransport:
                     decoded["provider_response_headers"] = provider_headers
                 return response.status, decoded
         except HTTPError as exc:
-            retry_after = None
             try:
-                raw_retry_after = exc.headers.get("Retry-After")
-                if raw_retry_after and raw_retry_after.strip().isdigit():
-                    retry_after = max(1, min(int(raw_retry_after.strip()), 86400))
-            except (AttributeError, TypeError, ValueError):
+                retry_after = parse_retry_after(exc.headers.get("Retry-After"))
+            except AttributeError:
                 retry_after = None
             raise ProviderHTTPError(exc.code, retry_after_seconds=retry_after) from None
         except URLError as exc:
             reason = exc.reason
-            if isinstance(reason, (socket.gaierror, ConnectionRefusedError)):
+            if (isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                    or isinstance(reason, OSError) and reason.errno in {
+                        errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+                        errno.EADDRNOTAVAIL,
+                    }):
                 raise ProviderTransportError(
                     "provider_connection_not_established", outcome="definite_failure",
                 ) from None
@@ -270,6 +289,6 @@ __all__ = [
     "CallableAuditSink", "DirectoryTenantConfigResolver", "JSONHTTPTransport", "MappingTenantConfig",
     "ProviderAuditEvent", "ProviderAuditSink", "ProviderConfigurationError",
     "ProviderHTTPError", "ProviderRequestError", "ProviderTransportError",
-    "TenantConfigResolver", "UrllibJSONTransport", "emit_audit",
+    "TenantConfigResolver", "UrllibJSONTransport", "emit_audit", "parse_retry_after",
     "json_request", "safe_provider_configuration_reason_code",
 ]
