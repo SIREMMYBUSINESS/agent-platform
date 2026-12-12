@@ -285,3 +285,19 @@ def test_outreach_provider_outcome_migration_is_additive_and_fail_closed(capsys)
     assert "outcome_unknown_downgraded_fail_closed" in downgrade_sql
     assert "drop table outreach_delivery_attempts" in downgrade_sql
     assert "drop column provider_call_started_at" in downgrade_sql
+
+
+def test_outreach_delivery_lease_migration_is_additive_and_reversible(capsys):
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0044_outreach_delivery_leases", sql=True)
+    upgrade_sql = capsys.readouterr().out.lower()
+    assert "add column delivery_lease_expires_at" in upgrade_sql
+    assert "ix_outreach_messages_delivery_lease" in upgrade_sql
+    assert "interval '60 seconds'" in upgrade_sql
+
+    command.downgrade(
+        config, "0044_outreach_delivery_leases:0043_outreach_provider_outcomes", sql=True,
+    )
+    downgrade_sql = capsys.readouterr().out.lower()
+    assert "delivery_lease_downgraded_fail_closed" in downgrade_sql
+    assert "drop column delivery_lease_expires_at" in downgrade_sql

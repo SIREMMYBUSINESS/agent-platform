@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlmodel import Session, select
 
 from app.persistence.models import (
@@ -403,6 +403,17 @@ class SQLOutreachMessageRepository:
         )
         return _database_call(lambda: self._session.exec(stmt).first())
 
+    def list_stale_sending(self, *, now: datetime,
+                            limit: int = 100) -> list[OutreachMessage]:
+        statement = select(OutreachMessage).where(
+            OutreachMessage.status == "sending",
+            or_(
+                OutreachMessage.delivery_lease_expires_at.is_(None),
+                OutreachMessage.delivery_lease_expires_at <= now,
+            ),
+        ).order_by(OutreachMessage.delivery_lease_expires_at).limit(limit)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
     def list_outcome_unknown(self, *, tenant_id: str,
                               limit: int = 100) -> list[OutreachMessage]:
         _require_tenant(tenant_id)
@@ -528,7 +539,9 @@ class SQLOutreachMessageRepository:
                   provider_error_code: str | None = None,
                   clear_provider_receipt: bool = False,
                   clear_call_started: bool = False,
-                  clear_failure: bool = False) -> OutreachMessage:
+                  clear_failure: bool = False,
+                  delivery_lease_expires_at: datetime | None = None,
+                  clear_delivery_lease: bool = False) -> OutreachMessage:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {"status": status, "updated_at": at}
         if scheduled_at is not None:
@@ -546,6 +559,10 @@ class SQLOutreachMessageRepository:
             values["provider_call_started_at"] = None
         if clear_failure:
             values.update(failure_reason=None, failed_at=None)
+        if delivery_lease_expires_at is not None:
+            values["delivery_lease_expires_at"] = delivery_lease_expires_at
+        if clear_delivery_lease:
+            values["delivery_lease_expires_at"] = None
         if status == "sent":
             values["sent_at"] = at
         elif status == "delivered":
@@ -586,7 +603,7 @@ class SQLOutreachMessageRepository:
 
     def mark_provider_call_started(self, *, tenant_id: str, business_id: str,
                                    message_id: UUID, attempt_number: int,
-                                   at: datetime) -> None:
+                                   at: datetime, lease_expires_at: datetime) -> None:
         """Fenced call-start marker; a stale worker cannot reach the provider."""
         _require_tenant(tenant_id)
         def persist():
@@ -597,7 +614,9 @@ class SQLOutreachMessageRepository:
                 OutreachMessage.status == "sending",
                 OutreachMessage.attempts == attempt_number,
                 OutreachMessage.provider_call_started_at.is_(None),
-            ).values(provider_call_started_at=at, updated_at=at))
+                OutreachMessage.delivery_lease_expires_at > at,
+            ).values(provider_call_started_at=at, delivery_lease_expires_at=lease_expires_at,
+                     updated_at=at))
             if message_result.rowcount != 1:
                 raise ValueError("outreach attempt lost its delivery fence")
             attempt_result = self._session.exec(update(OutreachDeliveryAttempt).where(
@@ -635,7 +654,8 @@ class SQLOutreachMessageRepository:
                                  outcome: str, finished_at: datetime,
                                  provider_message_id: str | None = None,
                                  http_status: int | None = None,
-                                 error_code: str | None = None) -> None:
+                                 error_code: str | None = None,
+                                 retry_after_seconds: int | None = None) -> None:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {
             "outcome": outcome,
@@ -647,6 +667,8 @@ class SQLOutreachMessageRepository:
             values["http_status"] = http_status
         if error_code is not None:
             values["error_code"] = error_code
+        if retry_after_seconds is not None:
+            values["retry_after_seconds"] = retry_after_seconds
 
         def persist():
             result = self._session.exec(update(OutreachDeliveryAttempt).where(

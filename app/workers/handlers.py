@@ -436,6 +436,11 @@ def build_default_handlers(*, message_sender=None, calendar_provider=None, crm_p
                 )
                 if existing is None or existing.business_id != task.business_id:
                     raise LookupError("outreach message scope is unavailable")
+                if existing.status == "sending":
+                    recovered = service.recover_stale_send(principal, message_id)
+                    if recovered.status == "sending":
+                        raise RuntimeError("outreach_delivery_lease_active")
+                    return {"message_id": str(message_id), "status": recovered.status}
                 if existing.status != "scheduled":
                     return {"message_id": str(message_id), "status": existing.status}
                 try:

@@ -7,7 +7,8 @@ from email.utils import parseaddr
 
 from app.integrations.provider_support import (
     JSONHTTPTransport, ProviderAuditSink, ProviderConfigurationError,
-    ProviderHTTPError, ProviderRequestError, TenantConfigResolver, UrllibJSONTransport, emit_audit,
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS, ProviderHTTPError, ProviderRequestError,
+    TenantConfigResolver, UrllibJSONTransport, emit_audit,
     parse_retry_after,
 )
 
@@ -21,7 +22,7 @@ class SendGridEmailSender:
     endpoint = "https://api.sendgrid.com/v3/mail/send"
 
     def __init__(self, *, configs: TenantConfigResolver, audit_sink: ProviderAuditSink,
-                 transport: JSONHTTPTransport | None = None, timeout: float = 10.0):
+                 transport: JSONHTTPTransport | None = None, timeout: float = DEFAULT_PROVIDER_TIMEOUT_SECONDS):
         self._configs, self._audit = configs, audit_sink
         self._transport, self._timeout = transport or UrllibJSONTransport(), timeout
 

@@ -9,7 +9,8 @@ from uuid import UUID
 
 from app.integrations.provider_support import (
     JSONHTTPTransport, ProviderAuditSink, ProviderConfigurationError,
-    ProviderHTTPError, ProviderRequestError, TenantConfigResolver, UrllibJSONTransport,
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS, ProviderHTTPError, ProviderRequestError,
+    TenantConfigResolver, UrllibJSONTransport,
     emit_audit, parse_retry_after,
 )
 from app.integrations.sms.twilio_webhooks import build_status_callback_url
@@ -30,7 +31,7 @@ class TwilioMessageSender:
     endpoint = "https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
 
     def __init__(self, *, configs: TenantConfigResolver, audit_sink: ProviderAuditSink,
-                 transport: JSONHTTPTransport | None = None, timeout: float = 10.0) -> None:
+                 transport: JSONHTTPTransport | None = None, timeout: float = DEFAULT_PROVIDER_TIMEOUT_SECONDS) -> None:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         self._configs = configs
