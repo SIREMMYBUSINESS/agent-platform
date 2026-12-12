@@ -286,6 +286,7 @@ class OutreachExecutionService:
                 raise OutreachConflict("outreach message state changed during delivery")
             if current.status == "outcome_unknown" and outcome == "outcome_unknown":
                 return self._snapshot(current)
+            was_unknown = current.status == "outcome_unknown"
             expected_status = current.status
             receipt_status = getattr(current, "provider_status", None)
             if outcome == "accepted":
