@@ -548,8 +548,11 @@ class OutreachExecutionService:
                 recovery = "outcome_unknown"
         if recovery == "outcome_unknown":
             metrics.event("outreach", "outcome_unknown", "created")
-        else:
+        elif recovery == "rescheduled":
             metrics.event("outreach", "retry", "scheduled")
+        else:
+            metrics.event("outreach", "delivery_receipt",
+                          "failed" if recovery == "failed" else "succeeded")
         return result
 
     def recover_stale_sends(self, *, limit: int = 100) -> int:
