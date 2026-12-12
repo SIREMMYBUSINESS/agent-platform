@@ -16,6 +16,11 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations: { summary: "Policy blocks exceed 25 percent" }
+      - alert: OutreachOutcomeUnknown
+        expr: outreach_outcome_unknown_messages > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "One or more outreach messages have an ambiguous provider outcome and require reconciliation" }
       - alert: ProviderApiFailures
         expr: sum(rate(provider_calls_total{outcome="failure"}[5m])) / clamp_min(sum(rate(provider_calls_total[5m])), 1) > 0.05
         for: 5m
