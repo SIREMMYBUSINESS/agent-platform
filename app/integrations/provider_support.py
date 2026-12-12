@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+import socket
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -38,11 +39,35 @@ def safe_provider_configuration_reason_code(error: ProviderConfigurationError) -
     return _PROVIDER_CONFIGURATION_REASON_CODES.get(message, "configuration_error")
 
 
-class ProviderHTTPError(RuntimeError):
-    def __init__(self, status_code: int, *, retryable: bool) -> None:
-        super().__init__(f"provider_http_error:{status_code}")
+class ProviderRequestError(RuntimeError):
+    """Sanitized provider failure with a delivery-safety classification."""
+
+    def __init__(self, code: str, *, outcome: str, status_code: int | None = None,
+                 retry_after_seconds: int | None = None) -> None:
+        super().__init__(code)
+        self.outcome = outcome
         self.status_code = status_code
-        self.retryable = retryable
+        self.retry_after_seconds = retry_after_seconds
+        self.error_code = code
+
+
+class ProviderHTTPError(ProviderRequestError):
+    def __init__(self, status_code: int, *, retryable: bool | None = None,
+                 retry_after_seconds: int | None = None) -> None:
+        if status_code == 429:
+            outcome = "retryable"
+        elif 400 <= status_code < 500:
+            outcome = "definite_failure"
+        else:
+            outcome = "outcome_unknown"
+        super().__init__(f"provider_http_error:{status_code}", outcome=outcome,
+                         status_code=status_code,
+                         retry_after_seconds=retry_after_seconds if outcome == "retryable" else None)
+        self.retryable = outcome == "retryable"
+
+
+class ProviderTransportError(ProviderRequestError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -163,10 +188,35 @@ class UrllibJSONTransport:
                     decoded["provider_response_headers"] = {"x-message-id": provider_id}
                 return response.status, decoded
         except HTTPError as exc:
-            retryable = exc.code == 429 or 500 <= exc.code <= 599
-            raise ProviderHTTPError(exc.code, retryable=retryable) from None
-        except (TimeoutError, URLError) as exc:
-            raise ProviderHTTPError(503, retryable=True) from None
+            retry_after = None
+            try:
+                raw_retry_after = exc.headers.get("Retry-After")
+                if raw_retry_after and raw_retry_after.strip().isdigit():
+                    retry_after = max(1, min(int(raw_retry_after.strip()), 86400))
+            except (AttributeError, TypeError, ValueError):
+                retry_after = None
+            raise ProviderHTTPError(exc.code, retry_after_seconds=retry_after) from None
+        except URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, (socket.gaierror, ConnectionRefusedError)):
+                raise ProviderTransportError(
+                    "provider_connection_not_established", outcome="definite_failure",
+                ) from None
+            raise ProviderTransportError(
+                "provider_transport_ambiguous", outcome="outcome_unknown",
+            ) from None
+        except TimeoutError:
+            raise ProviderTransportError(
+                "provider_timeout_ambiguous", outcome="outcome_unknown",
+            ) from None
+        except ConnectionRefusedError:
+            raise ProviderTransportError(
+                "provider_connection_not_established", outcome="definite_failure",
+            ) from None
+        except OSError:
+            raise ProviderTransportError(
+                "provider_transport_ambiguous", outcome="outcome_unknown",
+            ) from None
 
     @staticmethod
     def _decode(raw: bytes) -> Mapping[str, Any]:
@@ -213,6 +263,7 @@ def json_request(transport: JSONHTTPTransport, method: str, url: str, *,
 __all__ = [
     "CallableAuditSink", "DirectoryTenantConfigResolver", "JSONHTTPTransport", "MappingTenantConfig",
     "ProviderAuditEvent", "ProviderAuditSink", "ProviderConfigurationError",
-    "ProviderHTTPError", "TenantConfigResolver", "UrllibJSONTransport", "emit_audit",
+    "ProviderHTTPError", "ProviderRequestError", "ProviderTransportError",
+    "TenantConfigResolver", "UrllibJSONTransport", "emit_audit",
     "json_request", "safe_provider_configuration_reason_code",
 ]
