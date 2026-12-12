@@ -473,6 +473,14 @@ class OutreachExecutionService:
                 provider_message_id=provider_message_id,
                 provider_status=provider_status, provider_error_code=error_code,
             )
+            if row.status == "outcome_unknown":
+                uow.outreach_messages.resolve_unknown_attempt(
+                    tenant_id=principal.tenant_id, business_id=business_id,
+                    message_id=message_id, attempt_number=attempt,
+                    outcome="definite_failure" if status == "failed" else "accepted",
+                    finished_at=now, provider_message_id=provider_message_id,
+                    error_code=error_code,
+                )
             event_type = ("MessageDelivered" if status == "delivered" else
                           "MessageFailed" if status == "failed" else "MessageDeliveryReceipt")
             self._event(uow, updated, principal, event_type, {
@@ -480,6 +488,69 @@ class OutreachExecutionService:
                 "provider_status": provider_status,
                 **({"error_code": error_code} if error_code else {}),
             })
+            result = self._snapshot(updated)
+        metrics.event("outreach", "delivery_receipt",
+                      "failed" if result.status == "failed" else "succeeded")
+        return result
+
+    def apply_sendgrid_receipt(self, principal: AuthenticatedPrincipal, *,
+                               business_id: str, message_id: UUID, attempt: int,
+                               provider_message_id: str, event_type: str):
+        """Apply a verified SendGrid Event Webhook delivery event."""
+        now = self._now_utc()
+        if (not isinstance(principal, AuthenticatedPrincipal)
+                or "delivery_receipt_writer" not in principal.roles
+                or principal.auth_source != "sendgrid_webhook"
+                or principal.issued_at > now
+                or (principal.expires_at is not None and principal.expires_at <= now)):
+            from app.auth.principal_resolver import AuthorizationError
+            raise AuthorizationError("Delivery receipt access denied")
+        if event_type not in {"processed", "delivered", "deferred", "bounce", "dropped", "open", "click"}:
+            raise ValueError("unsupported SendGrid delivery event")
+        if not isinstance(provider_message_id, str) or not provider_message_id or len(provider_message_id) > 160:
+            raise ValueError("provider message reference is invalid")
+        if not isinstance(attempt, int) or attempt < 1:
+            raise ValueError("provider delivery attempt is invalid")
+        with self._uow_factory() as uow:
+            row = uow.outreach_messages.get_for_update(
+                tenant_id=principal.tenant_id, business_id=business_id, message_id=message_id,
+            )
+            if row is None or row.channel != "email":
+                raise OutreachNotFound("provider delivery target not found")
+            if row.attempts != attempt or row.status not in {"sending", "sent", "outcome_unknown"}:
+                return self._snapshot(row)
+            if row.provider_message_id not in {None, provider_message_id}:
+                return self._snapshot(row)
+            if row.status in {"delivered", "failed"}:
+                return self._snapshot(row)
+            status = row.status
+            reason = None
+            if event_type in {"delivered", "open", "click"}:
+                status = "delivered" if row.status != "sending" else "sending"
+            elif event_type in {"bounce", "dropped"}:
+                status = "failed"
+                reason = f"sendgrid_receipt:{event_type}"
+            elif row.status == "outcome_unknown":
+                status = "sent"
+            updated = uow.outreach_messages.set_state(
+                tenant_id=principal.tenant_id, business_id=business_id,
+                message_id=message_id, expected_status=row.status, status=status,
+                at=now, failure_reason=reason, provider_message_id=provider_message_id,
+                provider_status=event_type,
+            )
+            if row.status == "outcome_unknown":
+                uow.outreach_messages.resolve_unknown_attempt(
+                    tenant_id=principal.tenant_id, business_id=business_id,
+                    message_id=message_id, attempt_number=attempt,
+                    outcome="definite_failure" if status == "failed" else "accepted",
+                    finished_at=now, provider_message_id=provider_message_id,
+                    error_code=reason,
+                )
+            self._event(uow, updated, principal,
+                        "MessageDelivered" if status == "delivered" else
+                        "MessageFailed" if status == "failed" else "MessageDeliveryReceipt",
+                        {"message_id": str(message_id), "provider": "sendgrid",
+                         "provider_event": event_type})
             result = self._snapshot(updated)
         metrics.event("outreach", "delivery_receipt",
                       "failed" if result.status == "failed" else "succeeded")
