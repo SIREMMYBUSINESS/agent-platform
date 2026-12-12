@@ -560,16 +560,19 @@ class OutreachExecutionService:
         """Worker-side sweep for expired leases, including orphaned queue rows."""
         now = self._now_utc()
         with self._uow_factory() as uow:
-            rows = uow.outreach_messages.list_stale_sending(now=now, limit=limit)
+            rows = [
+                (row.tenant_id, row.id)
+                for row in uow.outreach_messages.list_stale_sending(now=now, limit=limit)
+            ]
         recovered = 0
-        for row in rows:
+        for tenant_id, message_id in rows:
             principal = AuthenticatedPrincipal(
                 principal_id="worker:outreach-lease-recovery",
-                tenant_id=row.tenant_id, roles=("campaign_writer",),
+                tenant_id=tenant_id, roles=("campaign_writer",),
                 auth_source="worker_lease_recovery", issued_at=now,
             )
             try:
-                result = self.recover_stale_send(principal, row.id)
+                result = self.recover_stale_send(principal, message_id)
                 if result.status != "sending":
                     recovered += 1
             except (OutreachConflict, OutreachNotFound):
