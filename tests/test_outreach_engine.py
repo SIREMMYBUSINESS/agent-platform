@@ -408,7 +408,9 @@ def test_provider_failure_after_fenced_call_start_is_outcome_unknown(outreach):
     with Session(engine) as session:
         attempt = session.exec(select(OutreachDeliveryAttempt)).one()
         assert attempt.attempt_number == 1
-        assert attempt.call_started_at == NOW
+        call_started_at = (attempt.call_started_at.replace(tzinfo=UTC)
+                           if attempt.call_started_at.tzinfo is None else attempt.call_started_at)
+        assert call_started_at == NOW
         assert attempt.outcome == "outcome_unknown"
         assert attempt.error_code == "provider_timeout_ambiguous"
     with pytest.raises(OutreachConflict, match="only failed messages can be retried"):
@@ -461,7 +463,9 @@ def test_provider_429_uses_retry_after_and_records_retryable_attempt(outreach):
         assert attempt.outcome == "retryable"
         assert attempt.http_status == 429
         assert attempt.retry_after_seconds == 120
-        assert queued.available_at == NOW + timedelta(seconds=120)
+        queued_at = (queued.available_at.replace(tzinfo=UTC)
+                     if queued.available_at.tzinfo is None else queued.available_at)
+        assert queued_at == NOW + timedelta(seconds=120)
 
 
 def test_twilio_receipt_reconciles_unknown_outcome_and_attempt_history(outreach):
