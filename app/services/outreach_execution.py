@@ -449,7 +449,7 @@ class OutreachExecutionService:
             uow.outreach_messages.resolve_unknown_attempt(
                 tenant_id=principal.tenant_id, business_id=row.business_id,
                 message_id=row.id, attempt_number=row.attempts,
-                outcome="not_started", finished_at=now,
+                outcome="definite_failure", finished_at=now,
                 error_code="operator_confirmed_not_sent",
             )
             self._event(uow, updated, principal, "MessageReconciledNotSent", {
