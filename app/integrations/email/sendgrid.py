@@ -54,13 +54,14 @@ class SendGridEmailSender:
                 "tracking_settings": {"click_tracking": {"enable": True},
                                        "open_tracking": {"enable": True}},
             }
+            request_body = json.dumps(payload, separators=(",", ":")).encode()
             if on_call_start is not None:
                 on_call_start()
             status, response = self._transport.request(
                 "POST", self.endpoint,
                 headers={"Authorization": f"Bearer {token}",
                          "Content-Type": "application/json", "Idempotency-Key": idempotency_key},
-                body=json.dumps(payload, separators=(",", ":")).encode(), timeout=self._timeout,
+                body=request_body, timeout=self._timeout,
             )
             if not 200 <= status < 300:
                 response_headers = response.get("provider_response_headers", {})
