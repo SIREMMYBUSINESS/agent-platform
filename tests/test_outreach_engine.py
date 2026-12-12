@@ -589,6 +589,7 @@ def test_operator_reconciliation_requires_fresh_consent_and_audits(outreach):
             QueueTaskRecord.task_name == "outreach.execute_send",
             QueueTaskRecord.aggregate_id == str(row.id),
         )).one()
-        assert attempt.outcome == "not_started"
+        assert attempt.outcome == "definite_failure"
+        assert attempt.error_code == "operator_confirmed_not_sent"
         assert audit.payload["consent_rechecked"] is True
         assert queued.idempotency_key == f"outreach:{row.id}:attempt:2"
