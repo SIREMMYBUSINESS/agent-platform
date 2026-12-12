@@ -24,7 +24,7 @@ _ALLOWED_OUTCOMES = {
     "created", "reused", "queued", "retrying", "dead_letter",
     "allowed", "blocked", "rejected", "opt_out", "healthy", "unhealthy",
     "positive", "negative", "unknown", "booked", "completed", "dry_run",
-    "generated", "approved", "rejected", "rolled_back", "advanced",
+    "generated", "approved", "rejected", "rolled_back", "advanced", "outcome_unknown",
 }
 _ALLOWED_OPERATIONS = {
     "request", "unhandled_exception", "send_attempt", "failure", "retry",
@@ -35,6 +35,7 @@ _ALLOWED_OPERATIONS = {
     "queue_execution", "queue_depth", "provider_latency", "worker_heartbeat",
     "booking_confirmation", "lead_conversion",
     "optimization_recommendation", "optimization_review", "optimization_rollout",
+    "outcome_unknown",
     "policy_decision", "queue_dispatch", "provider_call", "residency_decision",
 }
 _ALLOWED_CHANNELS = {"sms", "email", "voice", "call", "chat", "voicemail", "whatsapp", "unknown"}
