@@ -629,7 +629,8 @@ class SQLOutreachMessageRepository:
                                  error_code: str | None = None) -> None:
         _require_tenant(tenant_id)
         values: dict[str, Any] = {
-            "outcome": outcome, "finished_at": finished_at,
+            "outcome": outcome,
+            "finished_at": func.coalesce(OutreachDeliveryAttempt.finished_at, finished_at),
         }
         if provider_message_id is not None:
             values["provider_message_id"] = provider_message_id
