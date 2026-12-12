@@ -1515,6 +1515,7 @@ class OutreachMessage(SQLModel, table=True):
         CheckConstraint("attempts >= 0", name="ck_outreach_messages_attempts"),
         Index("ix_outreach_messages_tenant_due", "tenant_id", "status", "scheduled_at"),
         Index("ix_outreach_messages_campaign_due", "tenant_id", "business_id", "campaign_id", "status", "scheduled_at"),
+        Index("ix_outreach_messages_status", "status"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     tenant_id: str
