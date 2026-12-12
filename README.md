@@ -40,11 +40,13 @@ Each attempt records only identifiers and delivery metadata (attempt number, cal
 
 Twilio status callbacks reconcile SMS/WhatsApp outcomes when `status_callback_base_url` and the account auth token are configured. SendGrid Event Webhook callbacks use the configured `email_webhook_public_key` and the `message_id`/attempt metadata in `custom_args`. The tenant-scoped operator queue is available through `GET /campaigns/messages/outcome-unknown` to a principal with the `outreach_reconciler` role; it returns delivery metadata only, not message bodies. If no callback is available, an operator with both `campaign_writer` and `outreach_reconciler` roles may call `POST /campaigns/messages/{message_id}/reconcile-not-sent` with `{"confirm_not_sent": true}`. This is an explicit attestation, is audited, rechecks current consent/suppression, and queues a fresh attempt. Never use it merely because a provider response is delayed.
 
+The worker uses a 60-second delivery lease against the adapters' 10-second default provider timeout. A fenced call-start write refreshes the lease immediately before the provider request. The worker scheduler scans expired leases every five seconds: an expired attempt with no call-start marker is safe to reschedule; an attempt with the marker becomes `outcome_unknown` and is never automatically resent. A stale worker cannot cross the provider boundary after its lease has expired. The lease migration is `0044_outreach_delivery_leases`.
+
 The Prometheus gauge `outreach_outcome_unknown_messages` reports the durable unresolved count. The `OutreachOutcomeUnknown` alert fires while the backlog remains nonzero for five minutes. No migration runs automatically at application startup; apply the regional migration through the approved deployment process only.
 
 ## Database schema
 
-**Regional migration head:** `0043_outreach_provider_outcomes` (43 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
+**Regional migration head:** `0044_outreach_delivery_leases` (44 revisions). The control database uses a separate migration chain in `control_migrations`. For every new environment and deployment, run `python -m alembic -c alembic.ini upgrade head`. The phase-specific revision references below describe historical minimum schema levels only; they are not deployment targets.
 
 Production schema changes are managed with Alembic. Supply `DATABASE_URL` locally, or mount its protected secret file and set `DATABASE_URL_FILE` in production, then run migrations explicitly before starting inbound traffic:
 
