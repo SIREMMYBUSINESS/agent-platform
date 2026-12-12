@@ -11,6 +11,7 @@ export function meta() {
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const isHomeRoute = location.pathname === "/";
   const isWorkspaceRoute = ["/dashboard", "/leads", "/conversations", "/availability"].some(
     (path) => location.pathname === path || location.pathname.startsWith(path + "/"),
   );
@@ -18,7 +19,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <html lang="en">
       <head><meta charSet="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><Meta /><Links /></head>
       <body>
-        <nav className="app-nav" aria-label="Main navigation">
+        <nav className={isHomeRoute ? "app-nav ap-public-nav" : "app-nav"} aria-label="Main navigation">
           <NavLink to="/" end className="app-brand"><span className="brand-mark">A</span><span>Agent Platform</span></NavLink>
           <div className="app-nav-links">
             {isWorkspaceRoute ? <>
@@ -39,6 +40,13 @@ export function Layout({ children }: { children: ReactNode }) {
                   </Form>
                 </div>
               </details>
+            </> : isHomeRoute ? <>
+              <a className="nav-link" href="#platform">Platform</a>
+              <a className="nav-link" href="#how-it-works">How it works</a>
+              <a className="nav-link" href="#workspace">Workspace</a>
+              <a className="nav-link" href="#faq">FAQs</a>
+              <NavLink to="/login" className="nav-link">Sign in</NavLink>
+              <NavLink to="/login?returnTo=%2Fonboarding" className="ap-nav-cta">Get started <span aria-hidden="true">↗</span></NavLink>
             </> : <>
               <NavLink to="/ai-receptionist/" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Solutions</NavLink>
               <NavLink to="/onboarding" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>Get started</NavLink>
