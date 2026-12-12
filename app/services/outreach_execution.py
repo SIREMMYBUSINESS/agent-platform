@@ -473,7 +473,39 @@ class OutreachExecutionService:
                      and self._persisted_utc(row.delivery_lease_expires_at) > now)):
                 return self._snapshot(row)
             attempt = row.attempts
-            if row.provider_call_started_at is None:
+            receipt_status = row.provider_status
+            if receipt_status in {"delivered", "read", "open", "click"}:
+                status, reason, event_type = "delivered", None, "MessageDelivered"
+            elif receipt_status in {"failed", "undelivered", "bounce", "dropped"}:
+                status = "failed"
+                reason = f"provider_receipt:{receipt_status}"
+                event_type = "MessageFailed"
+            elif receipt_status in {"accepted", "queued", "sending", "sent", "processed", "deferred"}:
+                status, reason, event_type = "sent", None, "MessageSent"
+            else:
+                status = reason = event_type = None
+            if status is not None:
+                updated = uow.outreach_messages.set_state(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, expected_status="sending", status=status,
+                    at=now, failure_reason=reason, provider_message_id=row.provider_message_id,
+                    provider_status=receipt_status, clear_delivery_lease=True,
+                )
+                uow.outreach_messages.finish_attempt(
+                    tenant_id=principal.tenant_id, business_id=row.business_id,
+                    message_id=row.id, attempt_number=attempt,
+                    outcome="accepted", finished_at=now,
+                    provider_message_id=row.provider_message_id,
+                    error_code=reason,
+                )
+                self._event(uow, updated, principal, event_type, {
+                    "message_id": str(row.id), "attempt": attempt,
+                    "provider_status": receipt_status,
+                    "recovered_from_expired_lease": True,
+                })
+                result = self._snapshot(updated)
+                recovery = status
+            elif row.provider_call_started_at is None:
                 updated = uow.outreach_messages.set_state(
                     tenant_id=principal.tenant_id, business_id=row.business_id,
                     message_id=row.id, expected_status="sending", status="scheduled",
