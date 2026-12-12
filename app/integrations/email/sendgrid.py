@@ -85,7 +85,7 @@ class SendGridEmailSender:
             emit_audit(self._audit, tenant_id=tenant_id, business_id=business_id,
                        provider=self.provider_key, operation="send_email",
                        idempotency_key=idempotency_key, outcome="failed", error_code=code)
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, ProviderConfigurationError)):
                 raise
             if isinstance(exc, ProviderRequestError):
                 raise SendGridDeliveryError(
