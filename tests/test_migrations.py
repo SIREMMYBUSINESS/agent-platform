@@ -274,6 +274,7 @@ def test_outreach_provider_outcome_migration_is_additive_and_fail_closed(capsys)
     assert "outcome_unknown" in upgrade_sql
     assert "create table outreach_delivery_attempts" in upgrade_sql
     assert "uq_outreach_delivery_attempts_number" in upgrade_sql
+    assert "ix_outreach_messages_status" in upgrade_sql
     assert "gen_random_uuid()" in upgrade_sql
     assert "legacy_sending_state_ambiguous" in upgrade_sql
 
