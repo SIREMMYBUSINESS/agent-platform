@@ -600,6 +600,20 @@ class SQLOutreachMessageRepository:
                 raise ValueError("outreach attempt history fence was lost")
         _database_call(persist)
 
+    def attach_attempt_provider_id(self, *, tenant_id: str, business_id: str,
+                                   message_id: UUID, attempt_number: int,
+                                   provider_message_id: str) -> None:
+        _require_tenant(tenant_id)
+        result = self._session.exec(update(OutreachDeliveryAttempt).where(
+            OutreachDeliveryAttempt.tenant_id == tenant_id,
+            OutreachDeliveryAttempt.business_id == business_id,
+            OutreachDeliveryAttempt.message_id == message_id,
+            OutreachDeliveryAttempt.attempt_number == attempt_number,
+            OutreachDeliveryAttempt.provider_message_id.is_(None),
+        ).values(provider_message_id=provider_message_id))
+        if result.rowcount not in {0, 1}:
+            raise ValueError("outreach provider identifier could not be attached")
+
     def resolve_unknown_attempt(self, *, tenant_id: str, business_id: str,
                                  message_id: UUID, attempt_number: int,
                                  outcome: str, finished_at: datetime,
