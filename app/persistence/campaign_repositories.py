@@ -403,6 +403,15 @@ class SQLOutreachMessageRepository:
         )
         return _database_call(lambda: self._session.exec(stmt).first())
 
+    def list_outcome_unknown(self, *, tenant_id: str,
+                              limit: int = 100) -> list[OutreachMessage]:
+        _require_tenant(tenant_id)
+        statement = select(OutreachMessage).where(
+            OutreachMessage.tenant_id == tenant_id,
+            OutreachMessage.status == "outcome_unknown",
+        ).order_by(OutreachMessage.updated_at, OutreachMessage.created_at).limit(limit)
+        return _database_call(lambda: list(self._session.exec(statement).all()))
+
     def get_for_tenant_for_update(self, *, tenant_id: str,
                                    message_id: UUID) -> OutreachMessage | None:
         _require_tenant(tenant_id)
