@@ -278,6 +278,12 @@ class Settings(BaseSettings):
                 origins.append(normalized)
         return origins
 
+    @field_validator("public_demo_allowed_origins")
+    @classmethod
+    def validate_public_demo_allowed_origins(cls, values: list[str]) -> list[str]:
+        """Apply the same exact-origin validation used by the shared CORS policy."""
+        return cls.validate_cors_allowed_origins(values)
+
 def load_settings() -> Settings:
     """Load base dotenv, then environment-specific dotenv, then OS values."""
     base_settings = Settings()

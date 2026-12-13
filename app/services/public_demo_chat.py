@@ -18,6 +18,7 @@ from app.persistence.session import session_factory
 
 logger = logging.getLogger(__name__)
 SESSION_TTL = timedelta(minutes=30)
+RATE_LIMIT_RETENTION = timedelta(hours=2)
 MAX_TURNS = 12
 MAX_MESSAGE_LENGTH = 2000
 
@@ -67,6 +68,24 @@ class PublicDemoLimited(Exception):
     pass
 
 
+def cleanup_expired_data(now: datetime | None = None) -> dict[str, int]:
+    """Delete expired visitor sessions and old rate-limit buckets in one transaction."""
+    cutoff = now or datetime.now(UTC)
+    with session_factory() as db, db.begin():
+        sessions = db.execute(
+            text("DELETE FROM public_demo_sessions WHERE expires_at <= :cutoff"),
+            {"cutoff": cutoff},
+        )
+        rate_limits = db.execute(
+            text("DELETE FROM public_demo_rate_limits WHERE window_started_at < :cutoff"),
+            {"cutoff": cutoff - RATE_LIMIT_RETENTION},
+        )
+    return {
+        "sessions_deleted": max(sessions.rowcount or 0, 0),
+        "rate_limit_buckets_deleted": max(rate_limits.rowcount or 0, 0),
+    }
+
+
 def _digest(value: str) -> str:
     return hmac.new(bytes.fromhex(settings.workspace_session_digest_key), value.encode(), hashlib.sha256).hexdigest()
 
@@ -92,10 +111,13 @@ def create_session(origin: str | None, client_ip: str | None) -> dict:
     session_id = str(uuid4())
     ip_key = _digest("ip:" + client_ip)
     with session_factory() as db, db.begin():
-        # Opportunistically remove expired demo content and stale rate buckets.
-        db.execute(text("DELETE FROM public_demo_sessions WHERE expires_at <= :now"), {"now": now})
-        db.execute(text("DELETE FROM public_demo_rate_limits WHERE window_started_at < :cutoff"),
-                   {"cutoff": now - timedelta(hours=2)})
+        # Opportunistic fallback; the scheduled cleanup command enforces retention
+        # even when no new visitor sessions are created.
+        db.execute(text("DELETE FROM public_demo_sessions WHERE expires_at <= :cutoff"), {"cutoff": now})
+        db.execute(
+            text("DELETE FROM public_demo_rate_limits WHERE window_started_at < :cutoff"),
+            {"cutoff": now - RATE_LIMIT_RETENTION},
+        )
         _consume_limit(db, "ip:" + ip_key, now, 10, timedelta(hours=1))
         db.execute(text("""
             INSERT INTO public_demo_sessions
