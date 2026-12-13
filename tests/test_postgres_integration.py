@@ -1155,3 +1155,40 @@ def test_postgres_concurrent_twilio_stop_claims_message_before_revocation(
     assert events[0].status == "processed"
     assert "Body" not in events[0].payload
     assert len(revocations) == 1
+
+
+@pytest.mark.postgres
+def test_public_demo_postgres_session_isolation_and_persistent_turns(migrated_postgres_schema, monkeypatch):
+    """Visitor tokens are scoped to one server-created conversation in PostgreSQL."""
+    from app.services import public_demo_chat as demo
+
+    engine = migrated_postgres_schema
+    monkeypatch.setattr(demo, "session_factory", lambda: Session(engine))
+    monkeypatch.setattr(demo.settings, "public_demo_chat_enabled", True)
+    monkeypatch.setattr(demo.settings, "environment", "staging")
+    monkeypatch.setattr(demo.settings, "public_demo_tenant_id", "fictional-demo-tenant")
+    monkeypatch.setattr(demo.settings, "public_demo_business_id", "fictional-demo-business")
+    monkeypatch.setattr(demo.settings, "public_demo_allowed_origins", ["https://staging.example.test"])
+    monkeypatch.setattr(demo.settings, "workspace_session_digest_key", "ab" * 32)
+
+    first = demo.create_session("https://staging.example.test", "192.0.2.10")
+    second = demo.create_session("https://staging.example.test", "192.0.2.11")
+    with pytest.raises(demo.PublicDemoDenied):
+        demo.send_message(first["conversation_id"], second["visitor_token"],
+                          "hello", "https://staging.example.test", "192.0.2.11")
+
+    response = demo.send_message(first["conversation_id"], first["visitor_token"],
+                                 "How does the example flow work?",
+                                 "https://staging.example.test", "192.0.2.10")
+    assert response["reply_source"] == "scripted"
+    assert response["turn"] == 1
+    with Session(engine) as db:
+        rows = db.execute(text("""
+            SELECT role, body, reply_source FROM public_demo_messages
+            WHERE session_id=:session ORDER BY turn_number, role
+        """), {"session": first["conversation_id"]}).mappings().all()
+        assert len(rows) == 2
+        assert {row["reply_source"] for row in rows} == {"scripted"}
+        assert db.execute(text("""
+            SELECT count(*) FROM public_demo_messages WHERE session_id=:session
+        """), {"session": second["conversation_id"]}).scalar_one() == 0

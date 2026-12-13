@@ -1,3 +1,4 @@
+import { PublicDemoChat } from "./components/public-demo-chat";
 export function MarketingHome() {
   const base = (import.meta.env.VITE_SITE_URL || "").replace(/\/+$/, "");
   const demoUrl = import.meta.env.VITE_DEMO_BOOKING_URL || "";
@@ -183,6 +184,8 @@ export function MarketingHome() {
         <p>Configure business-specific intake, services, hours, team details, and follow-up. Available workflows depend on the features and providers enabled for your workspace.</p>
         <div className="ap-industry-tags"><span>Healthcare</span><span>Professional services</span><span>Real estate</span><span>Hospitality</span><span>Customer support</span><span>Sales teams</span></div>
       </section>
+
+      <PublicDemoChat />
 
       <section className="ap-faq-section" id="faq">
         <div className="ap-section-heading"><div><p className="ap-kicker">GOOD TO KNOW</p><h2>Questions, <em>answered.</em></h2></div><p>Clear expectations help you launch the right workflow with confidence.</p></div>
