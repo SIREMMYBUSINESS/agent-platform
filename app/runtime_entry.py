@@ -133,6 +133,17 @@ def main() -> None:
 
         run()
         return
+    if process_type == "cleanup-public-demo":
+        from app.services.public_demo_chat import cleanup_expired_data
+
+        result = cleanup_expired_data()
+        print(
+            "public_demo_cleanup_complete "
+            f"sessions_deleted={result['sessions_deleted']} "
+            f"rate_limit_buckets_deleted={result['rate_limit_buckets_deleted']}",
+            flush=True,
+        )
+        return
     if process_type == "provision-workspace-user":
         from app.admin.provision_workspace_user import main as provision_workspace_user
 
@@ -142,7 +153,7 @@ def main() -> None:
 
         raise SystemExit(provision_api_key(sys.argv[2:]))
     raise SystemExit(
-        "usage: python -m app.runtime_entry [api|worker|migrate|migrate-control|staging-queue-smoke|provision-api-key|provision-workspace-user]"
+        "usage: python -m app.runtime_entry [api|worker|migrate|migrate-control|staging-queue-smoke|cleanup-public-demo|provision-api-key|provision-workspace-user]"
     )
 
 
