@@ -69,6 +69,13 @@ app = FastAPI(title=settings.app_name)
 app.add_middleware(ObservabilityMiddleware)
 
 
+def combined_cors_origins(
+    cors_origins: list[str], public_demo_origins: list[str]
+) -> list[str]:
+    """Return a stable, duplicate-free union of explicitly allowed browser origins."""
+    return list(dict.fromkeys([*cors_origins, *public_demo_origins]))
+
+
 def install_cors_middleware(application: FastAPI, allowed_origins: list[str]) -> None:
     """Allow browser access only from explicitly configured UI origins."""
     application.add_middleware(
@@ -84,7 +91,9 @@ def install_cors_middleware(application: FastAPI, allowed_origins: list[str]) ->
     )
 
 
-install_cors_middleware(app, settings.cors_allowed_origins)
+install_cors_middleware(
+    app, combined_cors_origins(settings.cors_allowed_origins, settings.public_demo_allowed_origins)
+)
 install_openapi_contract(app)
 app.include_router(lead_router)
 app.include_router(campaign_router)
