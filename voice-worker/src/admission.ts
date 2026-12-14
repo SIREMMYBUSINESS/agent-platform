@@ -114,7 +114,11 @@ export class VoiceAdmission {
     const key = `number:${to}`;
     const now = Date.now();
     const cached = await this.state.storage.get<CachedScope>(key);
-    if (cached && cached.expiresAt > now) return cached;
+    if (cached && cached.expiresAt > now) {
+      const defaultLanguage = cached.defaultLanguage === "es" || cached.defaultLanguage === "fr" || cached.defaultLanguage === "en"
+        ? cached.defaultLanguage : "en";
+      return { ...cached, defaultLanguage };
+    }
     if (cached) await this.state.storage.delete(key);
 
     let response: Response;
