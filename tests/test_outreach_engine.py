@@ -739,7 +739,10 @@ def test_worker_crash_after_provider_acceptance_recovers_to_unknown_without_rese
             QueueTaskRecord.task_name == "outreach.execute_send",
             QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
         )).first()
-        assert persisted.provider_call_started_at == NOW
+        call_started_at = persisted.provider_call_started_at
+        if call_started_at.tzinfo is None:
+            call_started_at = call_started_at.replace(tzinfo=UTC)
+        assert call_started_at == NOW
         assert attempt.outcome == "outcome_unknown"
         assert retry is None
 
@@ -759,11 +762,21 @@ def test_duplicate_outreach_queue_delivery_does_not_send_to_provider_twice(outre
         )).one()
         task_id = task.id
 
+    class CallStartSender:
+        def __init__(self):
+            self.calls = []
+
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            self.calls.append(kwargs["idempotency_key"])
+            return "provider-accepted"
+
+    duplicate_sender = CallStartSender()
     monkeypatch.setattr(settings, "workflow_dry_run", False)
     monkeypatch.setattr(handlers, "session_factory", lambda: Session(engine))
     runner = QueueTaskRunner(
         uow_factory=uow_factory,
-        handlers=handlers.build_default_handlers(message_sender=sender),
+        handlers=handlers.build_default_handlers(message_sender=duplicate_sender),
         now_provider=lambda: NOW,
     )
 
@@ -772,7 +785,7 @@ def test_duplicate_outreach_queue_delivery_does_not_send_to_provider_twice(outre
 
     assert first["status"] == "succeeded"
     assert duplicate["status"] == "duplicate_or_terminal"
-    assert len(sender.calls) == 1
+    assert duplicate_sender.calls == ["duplicate-outreach-task"]
     with Session(engine) as session:
         assert session.get(OutreachMessage, row.id).status == "sent"
 
