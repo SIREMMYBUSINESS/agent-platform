@@ -564,7 +564,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
     await this.say(conn, reply, language);
   }
 
-  private async say(conn: Connection, text: string, language: VoiceLanguage = "en"): Promise<boolean> {
+  private async say(conn: Connection, text: string, _language: VoiceLanguage = "en"): Promise<boolean> {
     if (this.ending || !this.state.streamSid) return false;
     let sent = false;
     let pendingPlaybackMark: string | undefined;
