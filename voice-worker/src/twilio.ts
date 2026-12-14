@@ -92,7 +92,7 @@ export function streamPath(scope: StreamScope, token: string): string {
 }
 
 export function parseStreamPath(pathname: string): (StreamScope & { token: string }) | null {
-  const m = pathname.match(/^\\/voice\\/stream\\/([^/]+)\\/(\\d{9,12})\\/([^/]+)\\/([^/]+)\\/(en|es|fr)\\/(-|\\+[1-9][0-9]{6,14})\\/([0-9a-f]{64})$/);
+  const m = pathname.match(/^\/voice\/stream\/([^/]+)\/(\d{9,12})\/([^/]+)\/([^/]+)\/(en|es|fr)\/(-|\+[1-9][0-9]{6,14})\/([0-9a-f]{64})$/);
   if (!m) return null;
   const [, callSid, exp, tenantId, businessId, defaultLanguage, caller, token] = m;
   if (!CALL_SID_RE.test(callSid) || !SCOPE_ID_RE.test(tenantId) || !SCOPE_ID_RE.test(businessId)) return null;
