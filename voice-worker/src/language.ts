@@ -1,15 +1,12 @@
 export type VoiceLanguage = "en" | "es" | "fr";
 
-/**
- * Current behavior before the fixed-per-call language change.
- * Nova-3's detected language currently drives the response locale.
- */
+/** Resolve the immutable response language selected by the trusted business configuration. */
 export function resolveCallLanguage(
-  _configuredLanguage: string | undefined,
-  detectedLanguage: string | undefined,
+  configuredLanguage: string | undefined,
+  _detectedLanguage?: string,
 ): VoiceLanguage {
-  if (detectedLanguage === "es" || detectedLanguage === "fr" || detectedLanguage === "en") {
-    return detectedLanguage;
+  if (configuredLanguage === "es" || configuredLanguage === "fr" || configuredLanguage === "en") {
+    return configuredLanguage;
   }
   return "en";
 }
