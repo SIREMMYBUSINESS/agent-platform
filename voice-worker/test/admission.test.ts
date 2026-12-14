@@ -96,8 +96,9 @@ test("per-business limit is enforced after lookup and cached mapping is positive
   const s = setup({ businessLimit: 1 });
   try {
     const first = await s.admission.fetch(s.request(CALL));
-    assert.match(await first.text(), /<Stream/);
-    assert.match(await first.clone().text(), /\\/es\\//);
+    const streamXml = await first.text();
+    assert.match(streamXml, /<Stream/);
+    assert.match(streamXml, /\\/es\\//);
     const secondSid = "CA" + "d".repeat(32);
     const second = await s.admission.fetch(s.request(secondSid));
     assert.equal(second.status, 200);
