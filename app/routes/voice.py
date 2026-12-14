@@ -45,6 +45,7 @@ class ResolveNumberResponse(BaseModel):
     tenant_id: str
     business_id: str
     voice_calls_per_minute: int = Field(ge=1, le=60)
+    default_language: str
 
 
 class VoiceRateLimitRequest(BaseModel):
@@ -166,6 +167,7 @@ def resolve_number(
     return ResolveNumberResponse(
         tenant_id=resolved.tenant_id, business_id=resolved.business_id,
         voice_calls_per_minute=resolved.voice_calls_per_minute,
+        default_language=resolved.default_language,
     )
 
 
