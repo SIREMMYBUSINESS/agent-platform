@@ -46,8 +46,8 @@ def resolver_client(monkeypatch):
                          Tenant(id=long_tenant, name="Long")])
         session.flush()
         session.add_all([
-            Business(id="biz-a", tenant_id="tenant-a", name="A", vertical="general"),
-            Business(id="biz-b", tenant_id="tenant-b", name="B", vertical="general"),
+            Business(id="biz-a", tenant_id="tenant-a", name="A", vertical="general", default_language="es"),
+            Business(id="biz-b", tenant_id="tenant-b", name="B", vertical="general", default_language="fr"),
             # real businesses whose ids the gateway could not embed safely in a URL path
             Business(id="biz.dotted", tenant_id="tenant-a", name="Dotted", vertical="general"),
             Business(id="biz-long", tenant_id=long_tenant, name="Long", vertical="general"),
@@ -92,12 +92,12 @@ def test_resolves_dialed_number_to_exact_scope_only(resolver_client):
     response = resolve(client)
     assert response.status_code == 200
     assert response.json() == {
-        "tenant_id": "tenant-a", "business_id": "biz-a", "voice_calls_per_minute": 10,
+        "tenant_id": "tenant-a", "business_id": "biz-a", "voice_calls_per_minute": 10, "default_language": "es",
     }
     assert response.headers["cache-control"] == "no-store"
     other = resolve(client, "+15550002222")
     assert other.json() == {
-        "tenant_id": "tenant-b", "business_id": "biz-b", "voice_calls_per_minute": 10,
+        "tenant_id": "tenant-b", "business_id": "biz-b", "voice_calls_per_minute": 10, "default_language": "fr",
     }
 
 
