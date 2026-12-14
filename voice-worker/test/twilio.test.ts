@@ -114,7 +114,7 @@ test("stream path round-trips and rejects malformed paths", async () => {
   const token = await makeStreamToken("s3cret", s);
   const parsed = parseStreamPath(streamPath(s, token));
   assert.deepEqual(parsed, { ...s, token });
-  assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/${s.businessId}/${s.defaultLanguage}/-/${token}`), null);
+  assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/${token}`), null);
   assert.equal(parseStreamPath(`/voice/stream/not-a-sid/${s.exp}/tenant-1/biz_1/${token}`), null);
   assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/te nant/biz_1/${token}`), null);
   assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/biz_1/${s.defaultLanguage}/-/zz`), null);
