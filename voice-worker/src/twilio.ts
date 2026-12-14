@@ -88,7 +88,7 @@ export async function makeStreamToken(secret: string, scope: StreamScope): Promi
 /** Path includes the caller number in the signed payload; '-' represents withheld caller ID. */
 export function streamPath(scope: StreamScope, token: string): string {
   const callerPhone = scope.callerPhone ?? "-";
-  return `/voice/stream/${scope.callSid}/${scope.exp}/${scope.tenantId}/${scope.businessId}/${callerPhone}/${token}`;
+  return `/voice/stream/${scope.callSid}/${scope.exp}/${scope.tenantId}/${scope.businessId}/${scope.defaultLanguage}/${callerPhone}/${token}`;
 }
 
 export function parseStreamPath(pathname: string): (StreamScope & { token: string }) | null {
