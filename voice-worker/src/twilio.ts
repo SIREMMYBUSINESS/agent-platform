@@ -72,11 +72,12 @@ export type StreamScope = {
   exp: number;
   tenantId: string;
   businessId: string;
+  defaultLanguage: "en" | "es" | "fr";
   callerPhone?: string;
 };
 
 function tokenPayload(s: StreamScope): string {
-  return `${s.callSid}\n${s.tenantId}\n${s.businessId}\n${s.callerPhone ?? ""}\n${s.exp}`;
+  return `${s.callSid}\n${s.tenantId}\n${s.businessId}\n${s.defaultLanguage}\n${s.callerPhone ?? ""}\n${s.exp}`;
 }
 
 /** HMAC-SHA256 over callSid, tenant, business and expiry. Any change invalidates the token. */
@@ -93,10 +94,10 @@ export function streamPath(scope: StreamScope, token: string): string {
 export function parseStreamPath(pathname: string): (StreamScope & { token: string }) | null {
   const m = pathname.match(/^\/voice\/stream\/([^/]+)\/(\d{9,12})\/([^/]+)\/([^/]+)\/(-|\+[1-9][0-9]{6,14})\/([0-9a-f]{64})$/);
   if (!m) return null;
-  const [, callSid, exp, tenantId, businessId, caller, token] = m;
+  const [, callSid, exp, tenantId, businessId, defaultLanguage, caller, token] = m;
   if (!CALL_SID_RE.test(callSid) || !SCOPE_ID_RE.test(tenantId) || !SCOPE_ID_RE.test(businessId)) return null;
   const callerPhone = caller === "-" ? undefined : caller;
-  return { callSid, exp: Number(exp), tenantId, businessId, ...(callerPhone ? { callerPhone } : {}), token };
+  return { callSid, exp: Number(exp), tenantId, businessId, defaultLanguage: defaultLanguage as StreamScope["defaultLanguage"], ...(callerPhone ? { callerPhone } : {}), token };
 }
 
 export async function verifyStreamToken(
