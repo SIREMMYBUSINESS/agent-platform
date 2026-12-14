@@ -752,7 +752,7 @@ def test_duplicate_outreach_queue_delivery_does_not_send_to_provider_twice(outre
     from app.queue.runtime import QueueTaskRunner
     from app.workers import handlers
 
-    engine, _, principal, campaign_id, service, _, sender, uow_factory = outreach
+    engine, _, principal, campaign_id, service, _, _, uow_factory = outreach
     row = schedule(service, principal, campaign_id, key="duplicate-outreach-task")
     service.enqueue_send(principal, row.id)
     with Session(engine) as session:
