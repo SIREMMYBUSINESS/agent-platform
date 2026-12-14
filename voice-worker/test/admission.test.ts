@@ -51,6 +51,7 @@ function setup(options: { businessLimit?: number; lookupStatus?: number } = {}) 
       : Response.json({
           tenant_id: "tenant-a", business_id: "business-a",
           voice_calls_per_minute: options.businessLimit ?? 10,
+          default_language: "es",
         });
   }) as typeof fetch;
   const admission = new VoiceAdmission(state, env);
@@ -96,6 +97,7 @@ test("per-business limit is enforced after lookup and cached mapping is positive
   try {
     const first = await s.admission.fetch(s.request(CALL));
     assert.match(await first.text(), /<Stream/);
+    assert.match(await first.clone().text(), /\\/es\\//);
     const secondSid = "CA" + "d".repeat(32);
     const second = await s.admission.fetch(s.request(secondSid));
     assert.equal(second.status, 200);
