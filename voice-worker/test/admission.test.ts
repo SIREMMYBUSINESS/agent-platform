@@ -113,7 +113,7 @@ test("unsupported business language is normalized to the English call default", 
   try {
     const response = await s.admission.fetch(s.request(CALL));
     const streamXml = await response.text();
-    assert.match(streamXml, /\\/en\\//);
+    assert.match(streamXml, /\/en\//);
   } finally { s.restore(); }
 });
 
