@@ -21,6 +21,7 @@ const scope = (over: Partial<StreamScope> = {}): StreamScope => ({
   exp: NOW + 60,
   tenantId: "tenant-1",
   businessId: "biz_1",
+  defaultLanguage: "en",
   ...over,
 });
 
@@ -94,6 +95,7 @@ test("stream token rejects any tampering", async () => {
   assert.equal(await verifyStreamToken("other-secret", { ...s, token }, NOW), false);
   assert.equal(await verifyStreamToken("s3cret", { ...s, tenantId: "tenant-2", token }, NOW), false);
   assert.equal(await verifyStreamToken("s3cret", { ...s, businessId: "biz_2", token }, NOW), false);
+  assert.equal(await verifyStreamToken("s3cret", { ...s, defaultLanguage: "es", token }, NOW), false);
   assert.equal(await verifyStreamToken("s3cret", { ...s, callSid: "CA" + "b".repeat(32), token }, NOW), false);
   assert.equal(await verifyStreamToken("s3cret", { ...s, exp: s.exp + 1, token }, NOW), false);
 });
@@ -115,7 +117,7 @@ test("stream path round-trips and rejects malformed paths", async () => {
   assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/${token}`), null);
   assert.equal(parseStreamPath(`/voice/stream/not-a-sid/${s.exp}/tenant-1/biz_1/${token}`), null);
   assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/te nant/biz_1/${token}`), null);
-  assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/biz_1/zz`), null);
+  assert.equal(parseStreamPath(`/voice/stream/${SID}/${s.exp}/tenant-1/biz_1/${s.defaultLanguage}/-/zz`), null);
 });
 
 

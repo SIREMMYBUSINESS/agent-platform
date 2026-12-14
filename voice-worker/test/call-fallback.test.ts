@@ -26,6 +26,21 @@ test("fallback updates the active call with safe provider-generated TwiML", asyn
   assert.match(params.get("Twiml") ?? "", /<Hangup\/>/);
 });
 
+test("fallback uses the configured Spanish or French call language", async () => {
+  for (const [language, expected] of [
+    ["es", /Estamos teniendo problemas/],
+    ["fr", /Nous avons des difficultés/],
+  ] as const) {
+    let twiml = "";
+    const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      twiml = new URLSearchParams(String(init?.body)).get("Twiml") ?? "";
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    await redirectCallToFallback({ accountSid: ACCOUNT_SID, callSid: CALL_SID, authToken: TOKEN, language }, fetcher);
+    assert.match(twiml, expected);
+  }
+});
+
 test("fallback rejects malformed call identifiers before making a request", async () => {
   let called = false;
   const fetcher = (async () => { called = true; return new Response(); }) as typeof fetch;

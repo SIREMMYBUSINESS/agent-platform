@@ -61,15 +61,15 @@ Appointment availability, proposals and confirmations are handled by the platfor
 
 ## English, Spanish and French calls
 
-Nova-3 runs in multilingual mode with English, Spanish and French language hints. Each completed utterance carries its detected dominant language, including per-word voting for code-switched speech, into the existing voice-booking endpoint and language-specific receptionist prompt. Language is recalculated for every completed utterance, so callers can switch languages during a call. The post-consent opening is one short English greeting; subsequent replies follow the detected language.
+Nova-3 runs in multilingual mode with English, Spanish and French language hints. Each completed utterance carries its detected dominant language for transcription diagnostics, including per-word voting for code-switched speech. Response language is fixed for the entire call from the trusted business `default_language` returned by `/voice/resolve-number`; that value is included in the signed stream scope. Nova-3 detection never overrides it. The same selected language controls the consent disclosure, greeting, booking request, receptionist prompt, TTS voice, error messages and provider fallback. Unsupported or missing business language safely defaults to English. Callers may speak another language, but the receptionist does not switch response languages mid-call.
 
 English and Spanish audio replies retain their existing Deepgram Aura-2 voices. French replies use xAI Grok TTS through Cloudflare's AI binding, with French language selection, the warm `ara` voice, and G.711 μ-law output at 8 kHz for Twilio Media Streams. French TTS is a third-party, metered provider path billed per generated character. The Worker validates the returned HTTPS audio URL and audio content type before streaming; any provider, URL-fetch, or playback failure enters the existing fail-closed Twilio fallback path rather than silently switching languages or claiming playback succeeded. Validate this path in staging before production use.
 
 Automated tests mock the TTS selection and audio-fetch boundary. They do not invoke the live xAI/Grok provider and incur no paid TTS usage. Do not add live paid TTS requests to ordinary CI.
 
-The call disclosure remains spoken in both English and Spanish before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
+The call disclosure is spoken once in the selected call language before DTMF consent can be accepted. New calls persist disclosure version `voice-transcription-v3`; in-flight version `voice-transcription-v2` acceptance remains readable. Declined, unanswered, failed, or missing consent continues to block STT and transcript persistence.
 
 
 ### Outbound playback acknowledgement
 
-The Worker sends a Twilio `mark` after each outbound TTS response and waits for the matching playback acknowledgement before treating the audio as delivered. The bilingual consent gate remains closed until both disclosure messages have reached playback completion. A missing acknowledgement times out closed; barge-in and stream cleanup cancel outstanding playback marks.
+The Worker sends a Twilio `mark` after each outbound TTS response and waits for the matching playback acknowledgement before treating the audio as delivered. The consent gate remains closed until the single localized disclosure has reached playback completion. A missing acknowledgement times out closed; barge-in and stream cleanup cancel outstanding playback marks.

@@ -23,6 +23,7 @@ class ResolvedVoiceNumber:
     tenant_id: str
     business_id: str
     voice_calls_per_minute: int
+    default_language: str
 
 
 class VoiceNumberResolver:
@@ -53,9 +54,10 @@ class VoiceNumberResolver:
             if business is None:
                 raise VoiceNumberNotFound
             business_limit = business.voice_calls_per_minute
+            default_language = business.default_language
         return ResolvedVoiceNumber(
             tenant_id=tenant_id, business_id=business_id,
-            voice_calls_per_minute=business_limit,
+            voice_calls_per_minute=business_limit, default_language=default_language,
         )
 
 

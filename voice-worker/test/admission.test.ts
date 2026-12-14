@@ -23,7 +23,7 @@ class MemoryStorage {
       .map(([key, value]) => [key, value as T]));
   }
 }
-function setup(options: { businessLimit?: number; lookupStatus?: number } = {}) {
+function setup(options: { businessLimit?: number; lookupStatus?: number; defaultLanguage?: string } = {}) {
   const storage = new MemoryStorage();
   let lookups = 0;
   let lock: Promise<unknown> = Promise.resolve();
@@ -51,6 +51,7 @@ function setup(options: { businessLimit?: number; lookupStatus?: number } = {}) 
       : Response.json({
           tenant_id: "tenant-a", business_id: "business-a",
           voice_calls_per_minute: options.businessLimit ?? 10,
+          default_language: options.defaultLanguage ?? "es",
         });
   }) as typeof fetch;
   const admission = new VoiceAdmission(state, env);
@@ -95,12 +96,24 @@ test("per-business limit is enforced after lookup and cached mapping is positive
   const s = setup({ businessLimit: 1 });
   try {
     const first = await s.admission.fetch(s.request(CALL));
-    assert.match(await first.text(), /<Stream/);
+    const streamXml = await first.text();
+    assert.match(streamXml, /<Stream/);
+    assert.match(streamXml, /\/es\//);
     const secondSid = "CA" + "d".repeat(32);
     const second = await s.admission.fetch(s.request(secondSid));
     assert.equal(second.status, 200);
     assert.match(await second.text(), /We are busy/);
     assert.equal(s.lookups, 1);
+  } finally { s.restore(); }
+});
+
+
+test("unsupported business language is normalized to the English call default", async () => {
+  const s = setup({ defaultLanguage: "de" });
+  try {
+    const response = await s.admission.fetch(s.request(CALL));
+    const streamXml = await response.text();
+    assert.match(streamXml, /\/en\//);
   } finally { s.restore(); }
 });
 
