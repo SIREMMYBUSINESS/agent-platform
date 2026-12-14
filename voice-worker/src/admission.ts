@@ -13,7 +13,7 @@ const PHONE_RE = /^\+[1-9][0-9]{6,14}$/;
 const SCOPE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 type AdmissionInput = { accountSid: string; callSid: string; to: string; callerPhone?: string };
-type Scope = { tenantId: string; businessId: string; businessLimit: number };
+type Scope = { tenantId: string; businessId: string; businessLimit: number; defaultLanguage: "en" | "es" | "fr" };
 type CachedScope = Scope & { expiresAt: number };
 type StoredCall = { xml: string; expiresAt: number; to: string; callerPhone?: string };
 
@@ -93,7 +93,7 @@ export class VoiceAdmission {
     const exp = Math.floor(now / 1000) + STREAM_TOKEN_TTL_SECONDS;
     const stream = {
       callSid: input.callSid, exp, tenantId: scope.tenantId,
-      businessId: scope.businessId, callerPhone: input.callerPhone,
+      businessId: scope.businessId, defaultLanguage: scope.defaultLanguage, callerPhone: input.callerPhone,
     };
     const token = await makeStreamToken(this.env.STREAM_SECRET, stream);
     const wsOrigin = this.env.PUBLIC_ORIGIN.replace(/^https:/, "wss:");
@@ -136,7 +136,7 @@ export class VoiceAdmission {
       console.warn(JSON.stringify({ event: "voice_number_lookup_failed", reason: "http_error", http_status: response.status }));
       return null;
     }
-    let body: { tenant_id?: unknown; business_id?: unknown; voice_calls_per_minute?: unknown };
+    let body: { tenant_id?: unknown; business_id?: unknown; voice_calls_per_minute?: unknown; default_language?: unknown };
     try {
       body = await response.json() as typeof body;
     } catch {
@@ -153,7 +153,8 @@ export class VoiceAdmission {
       configured >= 1 && configured <= ACCOUNT_LIMIT ? configured : DEFAULT_BUSINESS_LIMIT;
     const scope: CachedScope = {
       tenantId: body.tenant_id, businessId: body.business_id,
-      businessLimit, expiresAt: now + NUMBER_CACHE_TTL_MS,
+      businessLimit, defaultLanguage: body.default_language === "es" || body.default_language === "fr" || body.default_language === "en" ? body.default_language : "en",
+      expiresAt: now + NUMBER_CACHE_TTL_MS,
     };
     // Only successful, validated mappings are cached. Failures are never cached.
     await this.state.storage.put(key, scope);
