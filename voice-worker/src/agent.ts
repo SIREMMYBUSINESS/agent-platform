@@ -631,6 +631,7 @@ export class ReceptionistAgent extends Agent<Env, CallState> {
           accountSid,
           callSid: this.state.callSid,
           authToken: this.env.TWILIO_AUTH_TOKEN,
+          language: this.callLanguage(),
         });
         console.warn(JSON.stringify({ event: "voice_twiml_fallback_started" }));
         closeSocketSafely(this.stt);
