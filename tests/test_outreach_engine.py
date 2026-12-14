@@ -652,3 +652,227 @@ def test_429_with_invalid_retry_after_is_not_automatically_rescheduled(outreach)
             QueueTaskRecord.task_name == "outreach.execute_send",
             QueueTaskRecord.aggregate_id == str(row.id),
         )).first() is None
+
+
+class MutableOutreachClock:
+    def __init__(self, current=NOW):
+        self.current = current
+
+    def __call__(self):
+        return self.current
+
+
+class SimulatedWorkerCrash(BaseException):
+    """Models process termination, which ordinary Exception handlers must not swallow."""
+
+
+def test_worker_crash_before_provider_call_recovers_and_schedules_next_attempt(outreach):
+    engine, _, principal, campaign_id, _, _, _, uow_factory = outreach
+    clock = MutableOutreachClock()
+    calls = []
+
+    class CrashBeforeProvider:
+        def send(self, **kwargs):
+            calls.append("entered_adapter")
+            raise SimulatedWorkerCrash()
+
+    service = OutreachExecutionService(
+        uow_factory=uow_factory, sender=CrashBeforeProvider(), now_provider=clock,
+    )
+    row = schedule(service, principal, campaign_id, key="crash-before-provider")
+
+    with pytest.raises(SimulatedWorkerCrash):
+        service.execute_send(principal, row.id)
+
+    with Session(engine) as session:
+        claimed = session.get(OutreachMessage, row.id)
+        assert claimed.status == "sending"
+        assert claimed.provider_call_started_at is None
+        assert claimed.attempts == 1
+
+    clock.current += timedelta(seconds=61)
+    recovered = service.recover_stale_send(principal, row.id)
+
+    assert recovered.status == "scheduled"
+    assert calls == ["entered_adapter"]
+    with Session(engine) as session:
+        persisted = session.get(OutreachMessage, row.id)
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        retry = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
+        )).one()
+        assert persisted.delivery_lease_expires_at is None
+        assert attempt.outcome == "not_started"
+        assert retry.status == "pending"
+
+
+def test_worker_crash_after_provider_acceptance_recovers_to_unknown_without_resend(outreach):
+    engine, _, principal, campaign_id, _, _, _, uow_factory = outreach
+    clock = MutableOutreachClock()
+    accepted = []
+
+    class CrashAfterProviderAcceptance:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            accepted.append("provider_accepted")
+            raise SimulatedWorkerCrash()
+
+    service = OutreachExecutionService(
+        uow_factory=uow_factory, sender=CrashAfterProviderAcceptance(),
+        now_provider=clock,
+    )
+    row = schedule(service, principal, campaign_id, key="crash-after-provider-accept")
+
+    with pytest.raises(SimulatedWorkerCrash):
+        service.execute_send(principal, row.id)
+
+    clock.current += timedelta(seconds=61)
+    recovered = service.recover_stale_send(principal, row.id)
+
+    assert recovered.status == "outcome_unknown"
+    assert accepted == ["provider_accepted"]
+    with Session(engine) as session:
+        persisted = session.get(OutreachMessage, row.id)
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        retry = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
+        )).first()
+        call_started_at = persisted.provider_call_started_at
+        if call_started_at.tzinfo is None:
+            call_started_at = call_started_at.replace(tzinfo=UTC)
+        assert call_started_at == NOW
+        assert attempt.outcome == "outcome_unknown"
+        assert retry is None
+
+
+def test_duplicate_outreach_queue_delivery_does_not_send_to_provider_twice(outreach, monkeypatch):
+    from app.config import settings
+    from app.queue.runtime import QueueTaskRunner
+    from app.workers import handlers
+
+    engine, _, principal, campaign_id, service, _, _, uow_factory = outreach
+    row = schedule(service, principal, campaign_id, key="duplicate-outreach-task")
+    service.enqueue_send(principal, row.id)
+    with Session(engine) as session:
+        task = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.aggregate_id == str(row.id),
+        )).one()
+        task_id = task.id
+
+    class CallStartSender:
+        def __init__(self):
+            self.calls = []
+
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            self.calls.append(kwargs["idempotency_key"])
+            return "provider-accepted"
+
+    duplicate_sender = CallStartSender()
+    monkeypatch.setattr(settings, "workflow_dry_run", False)
+    monkeypatch.setattr(handlers, "session_factory", lambda: Session(engine))
+    runner = QueueTaskRunner(
+        uow_factory=uow_factory,
+        handlers=handlers.build_default_handlers(message_sender=duplicate_sender),
+        now_provider=lambda: NOW,
+    )
+
+    first = runner.execute(task_id, expected_domain="outreach")
+    duplicate = runner.execute(task_id, expected_domain="outreach")
+
+    assert first["status"] == "succeeded"
+    assert duplicate["status"] == "duplicate_or_terminal"
+    assert duplicate_sender.calls == ["duplicate-outreach-task"]
+    with Session(engine) as session:
+        assert session.get(OutreachMessage, row.id).status == "sent"
+
+
+def test_expired_delivery_lease_fences_provider_call_start(outreach):
+    engine, _, principal, campaign_id, _, _, _, uow_factory = outreach
+    clock = MutableOutreachClock()
+    provider_requests = []
+
+    class LateStartingSender:
+        def send(self, **kwargs):
+            # The worker has lost its claim before crossing the provider boundary.
+            clock.current += timedelta(seconds=61)
+            kwargs["on_call_start"]()
+            provider_requests.append("must_not_run")
+            return "provider-id"
+
+    service = OutreachExecutionService(
+        uow_factory=uow_factory, sender=LateStartingSender(), now_provider=clock,
+    )
+    row = schedule(service, principal, campaign_id, key="expired-call-start-fence")
+
+    result = service.execute_send(principal, row.id)
+
+    assert result.status == "scheduled"
+    assert provider_requests == []
+    with Session(engine) as session:
+        persisted = session.get(OutreachMessage, row.id)
+        attempt = session.exec(select(OutreachDeliveryAttempt)).one()
+        retry = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.task_name == "outreach.execute_send",
+            QueueTaskRecord.idempotency_key == f"outreach:{row.id}:attempt:2",
+        )).one()
+        assert persisted.status == "scheduled"
+        assert attempt.outcome == "not_started"
+        assert retry.status == "pending"
+
+
+def test_late_provider_response_cannot_overwrite_a_reclaimed_attempt(outreach):
+    engine, _, principal, campaign_id, _, _, _, uow_factory = outreach
+    clock = MutableOutreachClock()
+    service = None
+    row = None
+    operator = AuthenticatedPrincipal(
+        "outreach-operator", "tenant-a",
+        ("campaign_writer", "outreach_reconciler"), "test",
+        NOW - timedelta(minutes=1), NOW + timedelta(days=1),
+    )
+
+    class AttemptTwoSender:
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            return "provider-attempt-2"
+
+    class LateAttemptOneSender:
+        second_result = None
+
+        def send(self, **kwargs):
+            kwargs["on_call_start"]()
+            clock.current += timedelta(seconds=61)
+            recovered = service.recover_stale_send(principal, row.id)
+            assert recovered.status == "outcome_unknown"
+            reconciled = service.reconcile_not_sent(operator, row.id)
+            assert reconciled.status == "scheduled"
+
+            # A different worker now claims and completes the next attempt.
+            service._sender = AttemptTwoSender()
+            self.second_result = service.execute_send(principal, row.id)
+            return "provider-attempt-1-late"
+
+    late_sender = LateAttemptOneSender()
+    service = OutreachExecutionService(
+        uow_factory=uow_factory, sender=late_sender, now_provider=clock,
+    )
+    row = schedule(service, principal, campaign_id, key="late-response-after-reclaim")
+
+    with pytest.raises(OutreachConflict, match="state changed during delivery"):
+        service.execute_send(principal, row.id)
+
+    assert late_sender.second_result.status == "sent"
+    assert late_sender.second_result.provider_message_id == "provider-attempt-2"
+    with Session(engine) as session:
+        persisted = session.get(OutreachMessage, row.id)
+        attempts = session.exec(select(OutreachDeliveryAttempt).where(
+            OutreachDeliveryAttempt.message_id == row.id,
+        ).order_by(OutreachDeliveryAttempt.attempt_number)).all()
+        assert persisted.status == "sent"
+        assert persisted.attempts == 2
+        assert persisted.provider_message_id == "provider-attempt-2"
+        assert [attempt.outcome for attempt in attempts] == ["definite_failure", "accepted"]
