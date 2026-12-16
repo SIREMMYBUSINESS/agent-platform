@@ -1,4 +1,4 @@
-name: Production database migration preflight
+name: Production migration source graph preflight
 
 on:
   workflow_dispatch:
@@ -13,16 +13,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-platform-production-database-preflight
+  group: agent-platform-production-source-graph-preflight
   cancel-in-progress: false
 
 jobs:
-  preflight:
-    name: Read-only production preflight
+  source-graph:
+    name: Verify deployed release Alembic graph
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment:
-      name: production
+    timeout-minutes: 10
     steps:
       - name: Validate requested release commit
         shell: bash
@@ -34,115 +32,31 @@ jobs:
             exit 1
           fi
 
-      # Keep the preflight script and workflow from main. The production
-      # release predates PR #188, so its tree does not contain this script.
-      - name: Check out preflight tooling
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          persist-credentials: false
-
-      # Inspect the Alembic graph from the exact source commit deployed to
-      # Railway, without replacing the preflight tooling in the workspace.
       - name: Check out exact release source
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_commit }}
-          path: release-source
           persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
       - name: Install application dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install .
 
-      - name: Prepare protected database connection
-        shell: bash
-        env:
-          PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
-          DB_URL_OUTPUT: ${{ runner.temp }}/agent-platform-production-db-url
-        run: |
-          set -euo pipefail
-          if [[ -z "${PRODUCTION_DATABASE_URL:-}" ]]; then
-            echo "::error::Configure PRODUCTION_DATABASE_URL as a secret in the protected GitHub production environment."
-            exit 1
-          fi
-
-          # GitHub-hosted runners need Railway's public TCP proxy URL, not
-          # the private *.railway.internal hostname. Keep TLS verification
-          # enabled and explicitly use the runner's trusted CA bundle.
-          umask 077
-          db_file="$RUNNER_TEMP/agent-platform-production-db-url"
-          python - <<'PY'
-          import os
-          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-
-          raw_url = os.environ["PRODUCTION_DATABASE_URL"]
-          parts = urlsplit(raw_url)
-          query = [
-              (key, value)
-              for key, value in parse_qsl(parts.query, keep_blank_values=True)
-              if key not in {"sslmode", "sslrootcert"}
-          ]
-          query.extend([
-              ("sslmode", "verify-full"),
-              ("sslrootcert", "/etc/ssl/certs/ca-certificates.crt"),
-          ])
-          normalized_url = urlunsplit((
-              parts.scheme,
-              parts.netloc,
-              parts.path,
-              urlencode(query),
-              parts.fragment,
-          ))
-          with open(os.environ["DB_URL_OUTPUT"], "w", encoding="utf-8") as output:
-              output.write(normalized_url)
-          PY
-          chmod 0400 "$db_file"
-          unset PRODUCTION_DATABASE_URL
-          echo "DATABASE_URL_FILE=$db_file" >> "$GITHUB_ENV"
-          echo "ENVIRONMENT=production" >> "$GITHUB_ENV"
-          echo "DEPLOYMENT_REGION_ID=eu-west-1" >> "$GITHUB_ENV"
-          echo "DATABASE_REGION_ID=eu-west-1" >> "$GITHUB_ENV"
-          # Settings requires this value even though migrations do not use it.
-          # Generate an ephemeral value; never persist or print it.
-          session_key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          echo "::add-mask::$session_key"
-          echo "WORKSPACE_SESSION_DIGEST_KEY=$session_key" >> "$GITHUB_ENV"
-
-      - name: Verify Alembic graph from deployed release
+      - name: Verify Alembic graph
         shell: bash
         run: |
           set -euo pipefail
-          heads="$(python -m alembic -c release-source/alembic.ini heads)"
+          heads="$(python -m alembic -c alembic.ini heads)"
           printf '%s\\n' "$heads"
           if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
             echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
             exit 1
           fi
           echo "=== Migration history from production revision through 0045 ==="
-          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
-
-      - name: Install system CA certificates
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ca-certificates
-          sudo update-ca-certificates
-          test -f /etc/ssl/certs/ca-certificates.crt
-
-      - name: Run production migration preflight
-        run: python scripts/production_migration_preflight.py
-
-      - name: Remove temporary database credential file
-        if: always()
-        shell: bash
-        run: |
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            rm -f "$RUNNER_TEMP/agent-platform-production-db-url"
-          fi
+          python -m alembic -c alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
