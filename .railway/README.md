@@ -26,9 +26,8 @@ existing service, database, volume, variable, or domain. In every other
 environment this partial declares no resources.
 
 Do not apply a plan that contains any other changes. Applying this partial is
-a separate infrastructure action and must be explicitly approved. After the
-service exists, configure its database URL, CA certificate, and session-key
-references through Railway variables; do not place secret values in this
-repository.
+a separate infrastructure action and must be explicitly approved. The IaC file injects only Railway variable references to the existing
+Postgres and `agent-platform` service variables; no secret values are stored
+in source.
 
 The preflight remains read-only. It is not a migration runner.
