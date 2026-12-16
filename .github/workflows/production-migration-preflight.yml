@@ -88,7 +88,9 @@ jobs:
           echo "DATABASE_REGION_ID=eu-west-1" >> "$GITHUB_ENV"
           # Settings requires this value even though migrations do not use it.
           # Generate an ephemeral value; never persist or print it.
-          echo "WORKSPACE_SESSION_DIGEST_KEY=$(python -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_ENV"
+          session_key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$session_key"
+          echo "WORKSPACE_SESSION_DIGEST_KEY=$session_key" >> "$GITHUB_ENV"
 
       - name: Verify Alembic graph from deployed release
         shell: bash
