@@ -128,6 +128,10 @@ def main() -> None:
 
         command.upgrade(Config("alembic-control.ini"), "head")
         return
+    if process_type == "preflight":
+        from scripts.production_migration_preflight import main as run_preflight
+
+        raise SystemExit(run_preflight())
     if process_type == "staging-queue-smoke":
         from app.staging_queue_smoke import run
 
@@ -153,7 +157,7 @@ def main() -> None:
 
         raise SystemExit(provision_api_key(sys.argv[2:]))
     raise SystemExit(
-        "usage: python -m app.runtime_entry [api|worker|migrate|migrate-control|staging-queue-smoke|cleanup-public-demo|provision-api-key|provision-workspace-user]"
+        "usage: python -m app.runtime_entry [api|worker|migrate|migrate-control|preflight|staging-queue-smoke|cleanup-public-demo|provision-api-key|provision-workspace-user]"
     )
 
 
