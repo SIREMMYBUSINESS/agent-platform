@@ -34,10 +34,21 @@ jobs:
             exit 1
           fi
 
+      # Keep the preflight script and workflow from main. The production
+      # release predates PR #188, so its tree does not contain this script.
+      - name: Check out preflight tooling
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      # Inspect the Alembic graph from the exact source commit deployed to
+      # Railway, without replacing the preflight tooling in the workspace.
       - name: Check out exact release source
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_commit }}
+          path: release-source
           persist-credentials: false
 
       - name: Set up Python
@@ -77,18 +88,18 @@ jobs:
           # Generate an ephemeral value; never persist or print it.
           echo "WORKSPACE_SESSION_DIGEST_KEY=$(python -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_ENV"
 
-      - name: Verify Alembic graph
+      - name: Verify Alembic graph from deployed release
         shell: bash
         run: |
           set -euo pipefail
-          heads="$(python -m alembic -c alembic.ini heads)"
+          heads="$(python -m alembic -c release-source/alembic.ini heads)"
           printf '%s\n' "$heads"
           if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
             echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
             exit 1
           fi
           echo "=== Migration history from production revision through 0045 ==="
-          python -m alembic -c alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
 
       - name: Run read-only production data preflight
         run: python scripts/production_migration_preflight.py
