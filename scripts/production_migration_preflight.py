@@ -6,24 +6,27 @@ production database is not at the reviewed starting revision.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
 # Running this file directly puts scripts/ (not the repository root) first on
-# sys.path. pip install . also installs a top-level "app" package, so without
-# this explicit precedence Python can import that site-packages copy instead
-# of the checked-out Agent Platform source.
+# sys.path. Prefer the checked-out source over any installed top-level package.
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
-import app
+# "app" is a namespace package in this repository, so app.__file__ is None.
+# Validate the concrete config module that the preflight will actually import.
+APP_CONFIG_SPEC = importlib.util.find_spec("app.config")
+if APP_CONFIG_SPEC is None or APP_CONFIG_SPEC.origin is None:
+    raise RuntimeError("Could not resolve app.config to a source file.")
 
-APP_MODULE_PATH = Path(app.__file__).resolve()
-if not APP_MODULE_PATH.is_relative_to(REPOSITORY_ROOT):
+APP_CONFIG_PATH = Path(APP_CONFIG_SPEC.origin).resolve()
+if not APP_CONFIG_PATH.is_relative_to(REPOSITORY_ROOT):
     raise RuntimeError(
-        "Preflight resolved the app package outside the checked-out repository: "
-        f"{APP_MODULE_PATH}"
+        "Preflight resolved app.config outside the checked-out repository: "
+        f"{APP_CONFIG_PATH}"
     )
 
 import psycopg
