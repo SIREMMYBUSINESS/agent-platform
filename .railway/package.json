@@ -1,0 +1,8 @@
+{
+  "name": "agent-platform-railway-iac",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "railway": "3.23.1"
+  }
+}
