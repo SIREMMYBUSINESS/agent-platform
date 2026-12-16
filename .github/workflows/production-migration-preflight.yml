@@ -66,6 +66,7 @@ jobs:
         shell: bash
         env:
           PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DB_URL_OUTPUT: ${{ runner.temp }}/agent-platform-production-db-url
         run: |
           set -euo pipefail
           if [[ -z "${PRODUCTION_DATABASE_URL:-}" ]]; then
@@ -114,8 +115,6 @@ jobs:
           session_key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           echo "::add-mask::$session_key"
           echo "WORKSPACE_SESSION_DIGEST_KEY=$session_key" >> "$GITHUB_ENV"
-        env:
-          DB_URL_OUTPUT: ${{ runner.temp }}/agent-platform-production-db-url
 
       - name: Verify Alembic graph from deployed release
         shell: bash
