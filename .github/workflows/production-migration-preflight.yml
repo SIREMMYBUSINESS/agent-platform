@@ -1,0 +1,102 @@
+name: Production database migration preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: "Exact 40-character source commit deployed to Railway production"
+        required: true
+        type: string
+        default: "468bd31b9fdec5a6aa6dd2380cc89aaa08a33896"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-database-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Read-only production preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+    steps:
+      - name: Validate requested release commit
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character lowercase commit SHA."
+            exit 1
+          fi
+
+      - name: Check out exact release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Prepare protected database connection
+        shell: bash
+        env:
+          PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PRODUCTION_DATABASE_URL:-}" ]]; then
+            echo "::error::Configure PRODUCTION_DATABASE_URL as a secret in the protected GitHub production environment."
+            exit 1
+          fi
+
+          # GitHub-hosted runners need Railway's public TCP proxy URL, not
+          # the private *.railway.internal hostname. The app enforces TLS
+          # certificate verification for production connections.
+          umask 077
+          db_file="$RUNNER_TEMP/agent-platform-production-db-url"
+          printf '%s' "$PRODUCTION_DATABASE_URL" > "$db_file"
+          unset PRODUCTION_DATABASE_URL
+          echo "DATABASE_URL_FILE=$db_file" >> "$GITHUB_ENV"
+          echo "ENVIRONMENT=production" >> "$GITHUB_ENV"
+          echo "DEPLOYMENT_REGION_ID=eu-west-1" >> "$GITHUB_ENV"
+          echo "DATABASE_REGION_ID=eu-west-1" >> "$GITHUB_ENV"
+          # Settings requires this value even though migrations do not use it.
+          # Generate an ephemeral value; never persist or print it.
+          echo "WORKSPACE_SESSION_DIGEST_KEY=$(python -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_ENV"
+
+      - name: Verify Alembic graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          heads="$(python -m alembic -c alembic.ini heads)"
+          printf '%s\n' "$heads"
+          if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
+            echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
+            exit 1
+          fi
+          echo "=== Migration history from production revision through 0045 ==="
+          python -m alembic -c alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+
+      - name: Run read-only production data preflight
+        run: python scripts/production_migration_preflight.py
+
+      - name: Remove temporary database credential file
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${RUNNER_TEMP:-}" ]]; then
+            rm -f "$RUNNER_TEMP/agent-platform-production-db-url"
+          fi
