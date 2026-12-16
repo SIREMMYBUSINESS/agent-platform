@@ -79,6 +79,8 @@ jobs:
           umask 077
           db_file="$RUNNER_TEMP/agent-platform-production-db-url"
           printf '%s' "$PRODUCTION_DATABASE_URL" > "$db_file"
+          # app.config requires a non-writable regular file (for example 0400).
+          chmod 0400 "$db_file"
           unset PRODUCTION_DATABASE_URL
           echo "DATABASE_URL_FILE=$db_file" >> "$GITHUB_ENV"
           echo "ENVIRONMENT=production" >> "$GITHUB_ENV"
