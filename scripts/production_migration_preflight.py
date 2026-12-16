@@ -8,6 +8,23 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
+
+# Running this file directly puts scripts/ (not the repository root) first on
+# sys.path. pip install . also installs a top-level "app" package, so without
+# this explicit precedence Python can import that site-packages copy instead
+# of the checked-out Agent Platform source.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+import app
+
+APP_MODULE_PATH = Path(app.__file__).resolve()
+if not APP_MODULE_PATH.is_relative_to(REPOSITORY_ROOT):
+    raise RuntimeError(
+        "Preflight resolved the app package outside the checked-out repository: "
+        f"{APP_MODULE_PATH}"
+    )
 
 import psycopg
 
