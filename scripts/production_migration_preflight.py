@@ -14,6 +14,8 @@ import psycopg
 from app.config import settings
 
 
+EXPECTED_DATABASE = "railway"
+EXPECTED_ROLE = "postgres"
 EXPECTED_REVISION = "0029_single_worker_heartbeat"
 
 
@@ -24,9 +26,7 @@ def main() -> int:
                 cursor.execute("SET TRANSACTION READ ONLY")
 
                 cursor.execute(
-                    """
-                    SELECT current_database(), current_user, current_schema()
-                    """
+                    "SELECT current_database(), current_user, current_schema()"
                 )
                 database_name, database_role, schema_name = cursor.fetchone()
 
@@ -42,8 +42,9 @@ def main() -> int:
                 )
                 cursor.execute(
                     """
-                    SELECT name, to_regclass(format('%I.%I', %s, name)) IS NOT NULL
-                    FROM unnest(%s::text[]) AS name
+                    SELECT t.name,
+                           to_regclass(format('%I.%I', %s, t.name)) IS NOT NULL
+                    FROM unnest(%s::text[]) AS t(name)
                     """,
                     (schema_name, list(required_tables)),
                 )
@@ -59,18 +60,16 @@ def main() -> int:
 
                 cursor.execute(
                     """
-                    SELECT
-                        COUNT(*) FILTER (
-                            WHERE default_region_id IS NULL
-                        ) AS tenants_missing_default_region
+                    SELECT COUNT(*)
                     FROM tenants
+                    WHERE default_region_id IS NULL
                     """
                 )
                 tenants_missing_default_region = cursor.fetchone()[0]
 
                 # Migration 0037 adds both buffer columns with DEFAULT 0.
-                # This query therefore models the exact initial overlap check
-                # performed by that migration before the exclusion constraint.
+                # This query models the initial overlap check performed by
+                # that migration before its exclusion constraint is created.
                 cursor.execute(
                     """
                     SELECT COUNT(*)
@@ -110,8 +109,8 @@ def main() -> int:
                 cursor.execute(
                     """
                     SELECT
-                        COUNT(*) FILTER (WHERE status = 'sending') AS sending_rows,
-                        COUNT(*) FILTER (WHERE status = 'scheduled') AS scheduled_rows
+                        COUNT(*) FILTER (WHERE status = 'sending'),
+                        COUNT(*) FILTER (WHERE status = 'scheduled')
                     FROM outreach_messages
                     """
                 )
@@ -140,9 +139,18 @@ def main() -> int:
                     "btree_gist_installed": btree_gist_installed,
                     "required_tables_present": table_presence,
                 }
-
                 print(json.dumps(report, indent=2, sort_keys=True))
 
+                if database_name != EXPECTED_DATABASE:
+                    raise RuntimeError(
+                        f"Connected to unexpected database {database_name!r}; "
+                        f"expected {EXPECTED_DATABASE!r}."
+                    )
+                if database_role != EXPECTED_ROLE:
+                    raise RuntimeError(
+                        f"Connected as unexpected role {database_role!r}; "
+                        f"expected {EXPECTED_ROLE!r}."
+                    )
                 if schema_name != "public":
                     raise RuntimeError("Production schema is not public.")
                 if revisions != [EXPECTED_REVISION]:
@@ -176,7 +184,10 @@ def main() -> int:
 
     except Exception as exc:
         # Do not print connection objects, DSNs, or environment values.
-        print(f"READ_ONLY_PREFLIGHT=FAIL: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"READ_ONLY_PREFLIGHT=FAIL: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         return 1
 
 
