@@ -74,12 +74,35 @@ jobs:
           fi
 
           # GitHub-hosted runners need Railway's public TCP proxy URL, not
-          # the private *.railway.internal hostname. The app enforces TLS
-          # certificate verification for production connections.
+          # the private *.railway.internal hostname. Keep TLS verification
+          # enabled and explicitly use the runner's trusted CA bundle.
           umask 077
           db_file="$RUNNER_TEMP/agent-platform-production-db-url"
-          printf '%s' "$PRODUCTION_DATABASE_URL" > "$db_file"
-          # app.config requires a non-writable regular file (for example 0400).
+          python - <<'PY'
+          import os
+          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+          raw_url = os.environ["PRODUCTION_DATABASE_URL"]
+          parts = urlsplit(raw_url)
+          query = [
+              (key, value)
+              for key, value in parse_qsl(parts.query, keep_blank_values=True)
+              if key not in {"sslmode", "sslrootcert"}
+          ]
+          query.extend([
+              ("sslmode", "verify-full"),
+              ("sslrootcert", "/etc/ssl/certs/ca-certificates.crt"),
+          ])
+          normalized_url = urlunsplit((
+              parts.scheme,
+              parts.netloc,
+              parts.path,
+              urlencode(query),
+              parts.fragment,
+          ))
+          with open(os.environ["DB_URL_OUTPUT"], "w", encoding="utf-8") as output:
+              output.write(normalized_url)
+          PY
           chmod 0400 "$db_file"
           unset PRODUCTION_DATABASE_URL
           echo "DATABASE_URL_FILE=$db_file" >> "$GITHUB_ENV"
@@ -91,13 +114,15 @@ jobs:
           session_key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           echo "::add-mask::$session_key"
           echo "WORKSPACE_SESSION_DIGEST_KEY=$session_key" >> "$GITHUB_ENV"
+        env:
+          DB_URL_OUTPUT: ${{ runner.temp }}/agent-platform-production-db-url
 
       - name: Verify Alembic graph from deployed release
         shell: bash
         run: |
           set -euo pipefail
           heads="$(python -m alembic -c release-source/alembic.ini heads)"
-          printf '%s\n' "$heads"
+          printf '%s\\n' "$heads"
           if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
             echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
             exit 1
@@ -105,7 +130,14 @@ jobs:
           echo "=== Migration history from production revision through 0045 ==="
           python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
 
-      - name: Run read-only production data preflight
+      - name: Install system CA certificates
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates
+          sudo update-ca-certificates
+          test -f /etc/ssl/certs/ca-certificates.crt
+
+      - name: Run production migration preflight
         run: python scripts/production_migration_preflight.py
 
       - name: Remove temporary database credential file
