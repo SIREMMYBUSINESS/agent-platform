@@ -81,8 +81,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "=== Alembic heads (expected exactly 0045_public_demo_chat) ==="
-          python -m alembic -c alembic.ini heads
+          heads="$(python -m alembic -c alembic.ini heads)"
+          printf '%s\n' "$heads"
+          if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
+            echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
+            exit 1
+          fi
           echo "=== Migration history from production revision through 0045 ==="
           python -m alembic -c alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
 
