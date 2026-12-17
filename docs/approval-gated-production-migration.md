@@ -37,16 +37,20 @@ authorize a migration.
 
 ## Required manual gates
 
-All four dispatch inputs default to false or empty:
+All five dispatch inputs default to false or empty:
 
 1. `production_deployment_id`: the exact current active Railway deployment ID.
    It must be checked against live Railway state immediately before dispatch.
-2. `authorize_app_worker_stop`: explicit authorization to remove the exact
+2. `confirm_upstream_work_drained`: operator confirmation that the maintenance
+   window is active, upstream submissions are paused, and active provider/queue
+   work has been drained. This is an operational precondition, not proof that
+   Railway has stopped the deployment.
+3. `authorize_app_worker_stop`: explicit authorization to remove the exact
    combined production API/worker deployment after ID and commit verification.
-3. `authorize_production_migration`: explicit authorization for the one-shot
+4. `authorize_production_migration`: explicit authorization for the one-shot
    production migration, which runs only after quiescence is independently
    verified.
-4. `accept_existing_backup_gap`: acknowledges the previously accepted
+5. `accept_existing_backup_gap`: acknowledges the previously accepted
    backup gap. The only known backup is dated 2026-12-13 and PITR was disabled;
    this is not described as a fresh backup.
 
@@ -132,6 +136,9 @@ CI tests do not call Railway and do not mutate production.
 Merging this PR does not run any workflow or authorize a production operation.
 Before a future dispatch, independently verify the live deployment ID and SHA,
 the current database revision, and the successful read-only preflight. Schedule
-a maintenance window and stop upstream work submissions before authorizing the
-combined API/worker deployment removal. After a verified migration, separately
+a maintenance window, pause upstream work submissions, and drain active
+provider/queue work before authorizing the combined API/worker deployment
+removal. The application and worker share one deployment, and this gate does
+not claim that SIGTERM will drain work safely; Railway's configured draining
+window must not be treated as a substitute for that pre-stop operational step. After a verified migration, separately
 dispatch the restoration workflow with the recorded deployment ID and SHA.
