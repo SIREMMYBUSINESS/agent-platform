@@ -27,13 +27,13 @@ async function graphql(query, variables, fetchImpl = fetch) {
   const response = await fetchImpl(API, {
     method: "POST",
     headers: {
-      authorization: \`Bearer \${token}\`,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20_000),
   });
-  assert(response.ok, \`Railway GraphQL HTTP request failed: \${response.status}.\`);
+  assert(response.ok, `Railway GraphQL HTTP request failed: ${response.status}.`);
   const payload = await response.json();
   assert(!payload.errors?.length, "Railway GraphQL returned an error.");
   assert(payload.data, "Railway GraphQL response omitted data.");
@@ -50,11 +50,11 @@ export async function stopAndVerify({
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
 
-  const activeQuery = \`query ActiveDeployment($input: DeploymentListInput!) {
+  const activeQuery = `query ActiveDeployment($input: DeploymentListInput!) {
     deployments(input: $input, first: 1) {
       edges { node { id status meta } }
     }
-  }\`;
+  }`;
   const activeData = await graphql(activeQuery, {
     input: {
       projectId: REQUIRED.projectId,
@@ -69,9 +69,9 @@ export async function stopAndVerify({
   assert(active.status === "SUCCESS", "The target deployment is not in SUCCESS state.");
   assert(releaseSha(active.meta) === expectedCommit, "The active deployment commit does not match the explicitly supplied release SHA.");
 
-  const detailQuery = \`query DeploymentBeforeStop($id: String!) {
+  const detailQuery = `query DeploymentBeforeStop($id: String!) {
     deployment(id: $id) { id status canRollback meta }
-  }\`;
+  }`;
   const detailData = await graphql(detailQuery, { id: deploymentId }, fetchImpl);
   const detail = detailData.deployment;
   assert(detail?.id === deploymentId, "Railway did not return the exact target deployment.");
@@ -81,20 +81,20 @@ export async function stopAndVerify({
   // Remove is intentionally used rather than deploymentStop: Railway documents
   // Remove as stopping the active deployment and marking it REMOVED. A stop
   // mutation alone may leave status SUCCESS, so it is not a sufficient gate.
-  const removeMutation = \`mutation RemoveExactDeployment($id: String!) {
+  const removeMutation = `mutation RemoveExactDeployment($id: String!) {
     deploymentRemove(id: $id)
-  }\`;
+  }`;
   const removeData = await graphql(removeMutation, { id: deploymentId }, fetchImpl);
   assert(removeData.deploymentRemove === true, "Railway did not confirm deployment removal.");
 
-  const verifyQuery = \`query VerifyStoppedDeployment($id: String!) {
+  const verifyQuery = `query VerifyStoppedDeployment($id: String!) {
     deployment(id: $id) {
       id
       status
       deploymentStopped
       instances { id status }
     }
-  }\`;
+  }`;
 
   const deadline = Date.now() + timeoutMs;
   let last = null;
@@ -135,11 +135,11 @@ export async function stopAndVerify({
     await wait(5_000);
   }
   throw new Error(
-    \`Timed out waiting for authoritative stop verification (status=\${last?.status ?? "unknown"}).\`,
+    `Timed out waiting for authoritative stop verification (status=${last?.status ?? "unknown"}).`,
   );
 }
 
-if (import.meta.url === \`file://\${process.argv[1]}\`) {
+if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     const report = await stopAndVerify({
       deploymentId: process.env.PRODUCTION_DEPLOYMENT_ID,
@@ -148,7 +148,7 @@ if (import.meta.url === \`file://\${process.argv[1]}\`) {
     console.log(JSON.stringify(report, null, 2));
     console.log("PRODUCTION_QUIESCENCE=PASS");
   } catch (error) {
-    console.error(\`PRODUCTION_QUIESCENCE=FAIL error_type=\${error?.constructor?.name ?? "Error"}\`);
+    console.error(`PRODUCTION_QUIESCENCE=FAIL error_type=${error?.constructor?.name ?? "Error"}`);
     process.exitCode = 1;
   }
 }
