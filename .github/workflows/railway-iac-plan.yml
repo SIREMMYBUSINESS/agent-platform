@@ -43,7 +43,6 @@ jobs:
         with:
           command: plan
           railway-token: ${{ secrets.RAILWAY_TOKEN }}
-          environment: deployment
           cli-version: "5.45.1"
           package-manager: none
           comment: "true"
