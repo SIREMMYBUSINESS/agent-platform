@@ -33,7 +33,15 @@ function mockFetch({ canRollback = true } = {}) {
       }
     }
     if (url === "https://agent-platform-deployment.up.railway.app/health") {
-      return new Response("ok", { status: 200 });
+      return Response.json({ status: "ok" });
+    }
+    if (url === "https://agent-platform-deployment.up.railway.app/ready") {
+      return Response.json({ status: "ready" });
+    }
+    if (url === "https://agent-platform-deployment.up.railway.app/health/components") {
+      return Response.json({ status: "healthy", components: {
+        database: "healthy", worker: "healthy", providers: "not_probed",
+      } });
     }
     throw new Error("Unexpected mocked request");
   };
@@ -42,14 +50,15 @@ function mockFetch({ canRollback = true } = {}) {
 
 test("restores only the exact rollback-eligible deployment and checks health", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  process.env.PRODUCTION_HEALTH_URL = "https://agent-platform-deployment.up.railway.app/health";
+  process.env.PRODUCTION_HEALTH_ORIGIN = "https://agent-platform-deployment.up.railway.app";
   const { fetchImpl, calls } = mockFetch();
   const report = await restoreExactDeployment({
     deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {},
   });
   assert.equal(report.rollback_target_deployment_id, deploymentId);
   assert.equal(report.deployment_status, "SUCCESS");
-  assert.equal(report.health_status, 200);
+  assert.equal(report.health_checks.length, 3);
+  assert.deepEqual(report.health_checks.map((check) => check.path), ["/health", "/ready", "/health/components"]);
   assert.ok(calls.some((query) => query.includes("deploymentRollback")));
 });
 
