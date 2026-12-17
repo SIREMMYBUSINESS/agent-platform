@@ -37,6 +37,7 @@ function mockFetch({ canRollback = true } = {}) {
 
 test("restores only the exact rollback-eligible deployment and checks health", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
+  process.env.PRODUCTION_HEALTH_URL = "https://agent-platform-deployment.up.railway.app/health";
   const { fetchImpl, calls } = mockFetch();
   const report = await restoreExactDeployment({
     deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {},
