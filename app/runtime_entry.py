@@ -9,6 +9,25 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+
+def require_verified_database_tls() -> None:
+    """Require hostname-verified TLS for the isolated production preflight only."""
+    value = os.environ.get("DATABASE_URL")
+    if not value:
+        return
+
+    parsed = urlsplit(value)
+    query = [
+        (key, item)
+        for key, item in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() != "sslmode"
+    ]
+    query.append(("sslmode", "verify-full"))
+    os.environ["DATABASE_URL"] = urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+    )
 
 
 def materialize_database_url() -> None:
@@ -99,10 +118,14 @@ def materialize_database_ssl_root_cert() -> None:
 
 
 def main() -> None:
+    process_type = sys.argv[1] if len(sys.argv) > 1 else "api"
+    if process_type == "preflight":
+        # Railway's injected service URL may omit sslmode. Apply the strictest
+        # libpq mode before moving it into DATABASE_URL_FILE; never relax TLS.
+        require_verified_database_tls()
     materialize_database_url()
     materialize_control_database_url()
     materialize_database_ssl_root_cert()
-    process_type = sys.argv[1] if len(sys.argv) > 1 else "api"
     if process_type == "api":
         import uvicorn
 
