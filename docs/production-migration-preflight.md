@@ -54,7 +54,7 @@ The current named IaC partial owns only
 - no updates or deletions to `Postgres`, its persistent volume, domains, or
   other existing resources.
 
-Inspect the complete plan comment and downloadable plan artifact. If the plan
+Inspect the downloadable plan artifact from the successful workflow run. The official action's default PR comment describes a merge-to-apply pattern, which this repository deliberately does not use, so automatic comments are disabled. If the plan
 is empty, contains more than the one expected service addition, or proposes
 any change to an existing resource, stop and investigate. Do not apply it.
 
