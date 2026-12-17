@@ -45,5 +45,5 @@ jobs:
           railway-token: ${{ secrets.RAILWAY_TOKEN }}
           cli-version: "5.45.1"
           package-manager: none
-          comment: "true"
+          comment: "false"
           confirm-destructive: "false"
