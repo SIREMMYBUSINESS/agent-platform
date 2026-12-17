@@ -1,0 +1,110 @@
+name: Production database read-only preflight (Railway Sandbox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: "Exact 40-character source commit deployed to Railway production"
+        required: true
+        type: string
+        default: "468bd31b9fdec5a6aa6dd2380cc89aaa08a33896"
+      authorize_production_preflight:
+        description: "Explicitly authorize the read-only production database check"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-database-preflight
+  cancel-in-progress: false
+
+jobs:
+  source-graph:
+    name: Verify deployed release Alembic graph
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out workflow tooling
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate requested release commit
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character lowercase commit SHA."
+            exit 1
+          fi
+
+      - name: Check out exact release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install release dependencies
+        run: python -m pip install ./release-source
+
+      - name: Verify deployed release Alembic graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          heads="$(python -m alembic -c release-source/alembic.ini heads)"
+          printf '%s\n' "$heads"
+          if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
+            echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
+            exit 1
+          fi
+          echo "=== Migration history from production revision through 0045 ==="
+          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+
+  database-preflight:
+    name: Run read-only checker in ephemeral Railway Sandbox
+    needs: source-graph
+    if: ${{ inputs.authorize_production_preflight == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    steps:
+      - name: Check out reviewed checker source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pinned Railway Sandbox SDK
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+
+      - name: Create private-network Sandbox and run read-only preflight
+        env:
+          # RAILWAY_TOKEN must be scoped to the LEADCLOSE.AI / deployment environment.
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: node .railway/production-preflight-sandbox.mjs
+
+      - name: Record result and safety boundary
+        if: always()
+        run: |
+          {
+            echo "### Production database preflight"
+            echo "- Runner: ephemeral Railway Sandbox on the production private network"
+            echo "- Database operation: existing read-only checker only"
+            echo "- Migration or schema writes: not invoked"
+            echo "- Persistent Railway service created: no"
+            echo "- Public sandbox domain: none"
+          } >> "$GITHUB_STEP_SUMMARY"
