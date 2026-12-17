@@ -37,7 +37,7 @@ authorize a migration.
 
 ## Required manual gates
 
-All five dispatch inputs default to false or empty:
+All boolean authorization/precondition inputs default to false; the deployment ID defaults to empty.
 
 1. `production_deployment_id`: the exact current active Railway deployment ID.
    It must be checked against live Railway state immediately before dispatch.
