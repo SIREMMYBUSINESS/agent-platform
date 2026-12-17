@@ -7,14 +7,19 @@ on:
         description: "Exact 40-character source commit deployed to Railway production"
         required: true
         type: string
-        default: "10ff683272e549218e84db54dd2627d4f818c6b0"
-      authorize_production_migration:
-        description: "Authorize the one-shot production migration attempt"
+        default: "2145f921b240ef52bf80e5df1aba3a03003b5c57"
+      production_deployment_id:
+        description: "Exact currently active Railway deployment ID to stop; verify against the live deployment before dispatch"
+        required: true
+        type: string
+        default: ""
+      authorize_app_worker_stop:
+        description: "Authorize removal (stop) of the exact production API+worker deployment after ID/SHA verification"
         required: true
         type: boolean
         default: false
-      confirm_app_worker_quiesced:
-        description: "Confirm the combined production API/worker service is already paused"
+      authorize_production_migration:
+        description: "Authorize the one-shot production migration after verified quiescence"
         required: true
         type: boolean
         default: false
@@ -33,25 +38,36 @@ concurrency:
 
 jobs:
   source-graph:
-    name: Validate exact release migration graph
+    name: Validate exact release migration graph and guard tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Validate requested release commit
+      - name: Validate requested release commit and deployment ID
         shell: bash
         env:
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          RELEASE_COMMIT: \${{ inputs.release_commit }}
+          DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
         run: |
           if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::release_commit must be a full 40-character lowercase commit SHA."
+            exit 1
+          fi
+          if [[ ! "$DEPLOYMENT_ID" =~ ^[0-9a-f-]{36}$ ]]; then
+            echo "::error::production_deployment_id must be a canonical deployment UUID."
             exit 1
           fi
 
       - name: Check out exact production release
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_commit }}
+          ref: \${{ inputs.release_commit }}
           path: release-source
+          persist-credentials: false
+
+      - name: Check out reviewed workflow tooling
+        uses: actions/checkout@v4
+        with:
+          path: workflow-tooling
           persist-credentials: false
 
       - name: Set up Python
@@ -74,12 +90,21 @@ jobs:
           }
           python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
 
+      - name: Set up Node.js for guard tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run mocked Railway quiescence guard tests
+        working-directory: workflow-tooling
+        run: node --test .railway/production-quiescence.test.mjs
+
   production-migration:
-    name: Execute once in private ephemeral Railway Sandbox
+    name: Stop and verify exact deployment, then migrate in private Sandbox
     needs: source-graph
-    if: ${{ inputs.authorize_production_migration == true && inputs.confirm_app_worker_quiesced == true && inputs.accept_existing_backup_gap == true }}
+    if: \${{ inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     environment: production
     steps:
       - name: Check out reviewed workflow tooling
@@ -91,7 +116,7 @@ jobs:
       - name: Check out exact production release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_commit }}
+          ref: \${{ inputs.release_commit }}
           path: release-source
           persist-credentials: false
 
@@ -100,6 +125,14 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Stop exact active deployment and independently verify quiescence
+        working-directory: workflow-tooling
+        env:
+          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
+          PRODUCTION_DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: \${{ inputs.release_commit }}
+        run: node .railway/production-quiescence.mjs
+
       - name: Install pinned Railway Sandbox SDK
         working-directory: workflow-tooling
         run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
@@ -107,11 +140,11 @@ jobs:
       - name: Run guarded one-shot migration
         working-directory: workflow-tooling
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
-          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          CONFIRM_APP_WORKER_QUIESCED: ${{ inputs.confirm_app_worker_quiesced }}
-          ACCEPT_EXISTING_BACKUP_GAP: ${{ inputs.accept_existing_backup_gap }}
+          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
+          RELEASE_COMMIT: \${{ inputs.release_commit }}
+          AUTHORIZE_PRODUCTION_MIGRATION: \${{ inputs.authorize_production_migration }}
+          CONFIRM_APP_WORKER_QUIESCED: "true"
+          ACCEPT_EXISTING_BACKUP_GAP: \${{ inputs.accept_existing_backup_gap }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary
@@ -119,10 +152,11 @@ jobs:
         run: |
           {
             echo "### Production migration executor"
+            echo "- Quiescence: exact Railway deployment removed and independently verified before migration"
             echo "- Execution location: private ephemeral Railway Sandbox"
             echo "- Persistent Railway service or volume created: no"
-            echo "- Live app/worker paused or resumed by workflow: no"
+            echo "- Postgres stopped or modified by quiescence step: no"
             echo "- Target: exact Alembic revision 0045_public_demo_chat"
             echo "- Automatic retry or downgrade: no"
-            echo "- Sandbox cleanup: see execution log; cleanup failure is a stop condition"
+            echo "- Restoration: separate protected workflow; no automatic restore"
           } >> "$GITHUB_STEP_SUMMARY"
