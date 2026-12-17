@@ -67,11 +67,12 @@ test("fails closed if active deployment SHA does not match", async () => {
   assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
 });
 
-test("does not pass while any instance remains running", async () => {
+test("does not attempt removal while mocked instances are running and mutation is disabled", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  const { fetchImpl } = mockFetch({ stopped: false, running: true });
+  const { fetchImpl, calls } = mockFetch({ stopped: false, running: true });
   await assert.rejects(
     stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 1 }),
-    /Timed out waiting/,
+    /disabled pending independent validation/,
   );
+  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
 });
