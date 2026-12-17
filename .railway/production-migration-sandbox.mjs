@@ -61,7 +61,7 @@ try {
   const archive = execFileSync(
     "git",
     [
-      "-C", "release-source",
+      "-C", "../release-source",
       "archive", "--format=tar", "HEAD",
       "pyproject.toml", "app", "migrations", "scripts", "alembic.ini",
     ],
