@@ -13,6 +13,11 @@ on:
         required: true
         type: string
         default: ""
+      confirm_upstream_work_drained:
+        description: "Confirm maintenance window is active, upstream submissions are paused, and active provider/queue work has been drained"
+        required: true
+        type: boolean
+        default: false
       authorize_app_worker_stop:
         description: "Authorize removal (stop) of the exact production API+worker deployment after ID/SHA verification"
         required: true
@@ -102,7 +107,7 @@ jobs:
   production-migration:
     name: Stop and verify exact deployment, then migrate in private Sandbox
     needs: source-graph
-    if: ${{ inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
+    if: ${{ inputs.confirm_upstream_work_drained == true && inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: production
