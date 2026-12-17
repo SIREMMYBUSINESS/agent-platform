@@ -22,7 +22,9 @@ The expected Alembic head is exactly
 ## 2. Railway IaC plan workflow — plan only
 
 The **Railway IaC plan (review only)** workflow evaluates
-`.railway/railway.ts` against the Railway `deployment` environment. It uses
+`.railway/railway.ts` against the Railway `deployment` environment. It first
+runs the read-only `railway config partials list --json` command and uploads
+that ownership map as a separate artifact. It uses
 the official `railwayapp/config` GitHub Action with `command: plan` only.
 The workflow deliberately omits the action's `environment` input: the pinned
 Railway CLI version used here does not accept an `--environment` flag for
@@ -46,8 +48,11 @@ only to the plan job after the GitHub environment's protection rules are met.
 
 ### Expected plan and review gate
 
-The current named IaC partial owns only
-`agent-platform-production-preflight`. The expected plan is:
+The named IaC partial declares only
+`agent-platform-production-preflight`, directly (without a conditional that
+could silently produce an empty resource list). Review the ownership artifact
+and confirm that no conflicting partial owns
+`service.agent-platform-production-preflight`. The expected plan is:
 
 - exactly one new service: `agent-platform-production-preflight`;
 - no updates or deletions to the existing `agent-platform` service;
