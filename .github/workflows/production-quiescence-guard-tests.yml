@@ -1,0 +1,34 @@
+name: Production quiescence and restoration guard tests
+
+on:
+  pull_request:
+    paths:
+      - ".railway/production-quiescence.mjs"
+      - ".railway/production-quiescence.test.mjs"
+      - ".railway/production-restoration.mjs"
+      - ".railway/production-restoration.test.mjs"
+      - ".github/workflows/railway-production-db-migration.yml"
+      - ".github/workflows/railway-production-db-restore.yml"
+      - ".github/workflows/production-quiescence-guard-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  guard-tests:
+    name: Test mocked Railway stop and restoration guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run mocked API guard tests
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
