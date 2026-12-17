@@ -39,6 +39,13 @@ EXPECTED_ROLE = "postgres"
 EXPECTED_REVISION = "0029_single_worker_heartbeat"
 
 
+REQUIRED_TABLES_QUERY = """
+SELECT t.name,
+       to_regclass(format('%%I.%%I', %s, t.name)) IS NOT NULL
+FROM unnest(%s::text[]) AS t(name)
+"""
+
+
 def main() -> int:
     try:
         with psycopg.connect(settings.database_url, connect_timeout=10) as connection:
@@ -61,11 +68,7 @@ def main() -> int:
                     "outreach_messages",
                 )
                 cursor.execute(
-                    """
-                    SELECT t.name,
-                           to_regclass(format('%I.%I', %s, t.name)) IS NOT NULL
-                    FROM unnest(%s::text[]) AS t(name)
-                    """,
+                    REQUIRED_TABLES_QUERY,
                     (schema_name, list(required_tables)),
                 )
                 table_presence = dict(cursor.fetchall())
