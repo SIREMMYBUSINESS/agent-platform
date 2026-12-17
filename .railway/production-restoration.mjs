@@ -13,11 +13,11 @@ async function graphql(query, variables, fetchImpl = fetch) {
   assert(token, "RAILWAY_TOKEN is unavailable.");
   const response = await fetchImpl(API, {
     method: "POST",
-    headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20_000),
   });
-  assert(response.ok, \`Railway GraphQL HTTP request failed: \${response.status}.\`);
+  assert(response.ok, `Railway GraphQL HTTP request failed: ${response.status}.`);
   const payload = await response.json();
   assert(!payload.errors?.length && payload.data, "Railway GraphQL request failed.");
   return payload.data;
@@ -27,9 +27,9 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
 
-  const inspect = \`query InspectRollbackTarget($id: String!) {
+  const inspect = `query InspectRollbackTarget($id: String!) {
     deployment(id: $id) { id status canRollback meta }
-  }\`;
+  }`;
   const data = await graphql(inspect, { id: deploymentId }, fetchImpl);
   const target = data.deployment;
   assert(target?.id === deploymentId, "Railway did not return the exact restoration target.");
@@ -42,16 +42,16 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   const sha = meta?.commitHash ?? meta?.commitSha ?? meta?.commit_hash;
   assert(sha === expectedCommit, "Restoration target commit does not match the recorded production release.");
 
-  const mutation = \`mutation RollbackExactDeployment($id: String!) {
+  const mutation = `mutation RollbackExactDeployment($id: String!) {
     deploymentRollback(id: $id) { id status }
-  }\`;
+  }`;
   const result = await graphql(mutation, { id: deploymentId }, fetchImpl);
   const created = result.deploymentRollback;
   assert(created?.id && created.status, "Railway did not return the restoration deployment identity.");
 
-  const poll = \`query RestoredDeployment($id: String!) {
+  const poll = `query RestoredDeployment($id: String!) {
     deployment(id: $id) { id status }
-  }\`;
+  }`;
   const deadline = Date.now() + timeoutMs;
   let status = created.status;
   while (Date.now() < deadline) {
@@ -60,7 +60,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
     status = state.deployment.status;
     if (status === "SUCCESS") break;
     if (["FAILED", "CRASHED", "REMOVED"].includes(status)) {
-      throw new Error(\`Restoration entered terminal failure state: \${status}.\`);
+      throw new Error(`Restoration entered terminal failure state: ${status}.`);
     }
     await wait(5_000);
   }
@@ -69,7 +69,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   const healthUrl = process.env.PRODUCTION_HEALTH_URL;
   assert(healthUrl === "https://agent-platform-deployment.up.railway.app/health", "Production health URL must match the reviewed service origin.");
   const health = await fetchImpl(healthUrl, { signal: AbortSignal.timeout(15_000) });
-  assert(health.ok, \`Restored service health check failed: HTTP \${health.status}.\`);
+  assert(health.ok, `Restored service health check failed: HTTP ${health.status}.`);
 
   return {
     rollback_target_deployment_id: deploymentId,
@@ -80,7 +80,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   };
 }
 
-if (import.meta.url === \`file://\${process.argv[1]}\`) {
+if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.env.AUTHORIZE_PRODUCTION_RESTORATION !== "true") {
     console.error("PRODUCTION_RESTORATION=FAIL authorization gate is false");
     process.exit(1);
@@ -93,7 +93,7 @@ if (import.meta.url === \`file://\${process.argv[1]}\`) {
     console.log(JSON.stringify(report, null, 2));
     console.log("PRODUCTION_RESTORATION=PASS");
   } catch (error) {
-    console.error(\`PRODUCTION_RESTORATION=FAIL error_type=\${error?.constructor?.name ?? "Error"}\`);
+    console.error(`PRODUCTION_RESTORATION=FAIL error_type=${error?.constructor?.name ?? "Error"}`);
     process.exitCode = 1;
   }
 }
