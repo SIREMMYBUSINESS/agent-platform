@@ -1,0 +1,73 @@
+name: Approval-gated production restoration
+
+on:
+  workflow_dispatch:
+    inputs:
+      production_deployment_id:
+        description: "Exact deployment ID recorded before quiescence; must be REMOVED and rollback-eligible"
+        required: true
+        type: string
+      release_commit:
+        description: "Exact full commit SHA recorded for that deployment"
+        required: true
+        type: string
+      authorize_production_restoration:
+        description: "Explicitly authorize rollback of the exact recorded deployment"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-restoration
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    name: Restore exact recorded production deployment
+    if: \${{ inputs.authorize_production_restoration == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Check out reviewed workflow tooling
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate exact restoration target
+        shell: bash
+        env:
+          DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: \${{ inputs.release_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOYMENT_ID" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Invalid deployment UUID."; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid full release SHA."; exit 1; }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Restore and verify exact deployment
+        env:
+          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
+          PRODUCTION_DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: \${{ inputs.release_commit }}
+          AUTHORIZE_PRODUCTION_RESTORATION: \${{ inputs.authorize_production_restoration }}
+          PRODUCTION_HEALTH_URL: https://agent-platform-deployment.up.railway.app/health
+        run: node .railway/production-restoration.mjs
+
+      - name: Record restoration boundary
+        if: always()
+        run: |
+          {
+            echo "### Production restoration"
+            echo "- Exact deployment ID and SHA supplied by operator"
+            echo "- Railway rollback allowed only when canRollback=true"
+            echo "- No database migration, backup restore, or Postgres restart invoked"
+            echo "- Any failed status or health check is a stop condition"
+          } >> "$GITHUB_STEP_SUMMARY"
