@@ -78,17 +78,35 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   }
   assert(status === "SUCCESS", "Timed out waiting for the restored Railway deployment to become SUCCESS.");
 
-  const healthUrl = process.env.PRODUCTION_HEALTH_URL;
-  assert(healthUrl === "https://agent-platform-deployment.up.railway.app/health", "Production health URL must match the reviewed service origin.");
-  const health = await fetchImpl(healthUrl, { signal: AbortSignal.timeout(15_000) });
-  assert(health.ok, `Restored service health check failed: HTTP ${health.status}.`);
+  const origin = process.env.PRODUCTION_HEALTH_ORIGIN;
+  assert(origin === "https://agent-platform-deployment.up.railway.app", "Production health origin must match the reviewed service.");
+  const healthChecks = [
+    { path: "/health", predicate: (body) => body.status === "ok" },
+    { path: "/ready", predicate: (body) => body.status === "ready" },
+    {
+      path: "/health/components",
+      predicate: (body) => body.status === "healthy" &&
+        body.components?.database === "healthy" &&
+        body.components?.worker === "healthy",
+    },
+  ];
+  const healthResults = [];
+  for (const check of healthChecks) {
+    const response = await fetchImpl(`${origin}${check.path}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert(response.ok, `Restored service ${check.path} check failed: HTTP ${response.status}.`);
+    const body = await response.json();
+    assert(check.predicate(body), `Restored service ${check.path} returned an unhealthy response.`);
+    healthResults.push({ path: check.path, status: response.status, healthy: true });
+  }
 
   return {
     rollback_target_deployment_id: deploymentId,
     restored_deployment_id: created.id,
     release_commit: expectedCommit,
     deployment_status: status,
-    health_status: health.status,
+    health_checks: healthResults,
   };
 }
 
