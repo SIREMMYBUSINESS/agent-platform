@@ -217,12 +217,12 @@ def main() -> int:
                         )
                 except Exception:
                     print(
-                        "PRODUCTION_MIGRATION=FAIL stage=advisory-unlock",
+                        "WARNING: advisory unlock failed; closing the PostgreSQL "
+                        "session releases its session-level lock.",
                         file=sys.stderr,
                         flush=True,
                     )
-                    # A lost connection releases a session-level lock server-side.
-                    pass
+                    # Closing the connection below releases the session lock.
             try:
                 lock_connection.close()
             except Exception:
