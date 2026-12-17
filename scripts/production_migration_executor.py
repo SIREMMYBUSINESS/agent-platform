@@ -125,6 +125,42 @@ def main() -> int:
                 "SELECT COUNT(*) FROM tenants WHERE default_region_id IS NULL"
             )
             tenants_missing_default_region = int(cursor.fetchone()[0])
+            required_tables = [
+                "tenant_database_assignment_audits",
+                "voice_call_turns",
+                "outreach_delivery_attempts",
+                "public_demo_sessions",
+                "public_demo_messages",
+                "public_demo_rate_limits",
+            ]
+            cursor.execute(
+                """
+                SELECT t.name,
+                       to_regclass(format('%%I.%%I', %s::text, t.name)) IS NOT NULL
+                FROM unnest(%s::text[]) AS t(name)
+                """,
+                (EXPECTED_SCHEMA, required_tables),
+            )
+            table_presence = dict(cursor.fetchall())
+            missing_tables = sorted(
+                name for name, present in table_presence.items() if not present
+            )
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(*) FILTER (WHERE column_name = 'provider_call_started_at'),
+                    COUNT(*) FILTER (WHERE column_name = 'delivery_lease_expires_at')
+                FROM information_schema.columns
+                WHERE table_schema = %s
+                  AND table_name = 'outreach_messages'
+                """,
+                (EXPECTED_SCHEMA,),
+            )
+            outreach_columns = cursor.fetchone()
+            cursor.execute(
+                "SELECT COUNT(*) FROM outreach_messages WHERE status = 'sending'"
+            )
+            sending_outreach_rows = int(cursor.fetchone()[0])
 
         if after_identity != (EXPECTED_DATABASE, EXPECTED_ROLE, EXPECTED_SCHEMA):
             raise RuntimeError("database identity changed during migration")
@@ -134,6 +170,12 @@ def main() -> int:
             raise RuntimeError("btree_gist extension is missing after migration 0037")
         if tenants_missing_default_region:
             raise RuntimeError("tenant default-region verification failed")
+        if missing_tables:
+            raise RuntimeError("one or more expected post-migration tables are missing")
+        if outreach_columns != (1, 1):
+            raise RuntimeError("outreach provider/lease columns are missing")
+        if sending_outreach_rows:
+            raise RuntimeError("outreach rows remain in sending state after migration")
 
         report = {
             "release_commit": release_commit,
@@ -144,6 +186,9 @@ def main() -> int:
             "final_revision": after_revisions[0],
             "btree_gist_installed": btree_gist_installed,
             "tenants_missing_default_region": tenants_missing_default_region,
+            "required_tables_present": table_presence,
+            "outreach_provider_and_lease_columns_present": outreach_columns == (1, 1),
+            "sending_outreach_rows": sending_outreach_rows,
             "api_worker_paused_by_executor": False,
             "automatic_retry": False,
             "automatic_rollback": False,
