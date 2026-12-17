@@ -27,20 +27,32 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
 
-  const inspect = `query InspectRollbackTarget($id: String!) {
-    deployment(id: $id) { id status canRollback meta }
+  const membershipQuery = `query FindRecordedDeployment($input: DeploymentListInput!) {
+    deployments(input: $input, first: 100) {
+      edges { node { id status meta } }
+    }
   }`;
-  const data = await graphql(inspect, { id: deploymentId }, fetchImpl);
-  const target = data.deployment;
-  assert(target?.id === deploymentId, "Railway did not return the exact restoration target.");
+  const membership = await graphql(membershipQuery, {
+    input: { projectId: PROJECT_ID, environmentId: ENVIRONMENT_ID, serviceId: SERVICE_ID },
+  }, fetchImpl);
+  const target = membership.deployments?.edges?.map((edge) => edge.node)
+    .find((deployment) => deployment.id === deploymentId);
+  assert(target?.id === deploymentId, "The recorded deployment is not in the exact production service history.");
   assert(target.status === "REMOVED", "Restoration target must be the exact removed deployment.");
-  assert(target.canRollback === true, "Railway does not currently permit rollback to this exact deployment.");
   let meta = target.meta;
   if (typeof meta === "string") {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
   const sha = meta?.commitHash ?? meta?.commitSha ?? meta?.commit_hash;
   assert(sha === expectedCommit, "Restoration target commit does not match the recorded production release.");
+
+  const inspect = `query InspectRollbackTarget($id: String!) {
+    deployment(id: $id) { id status canRollback }
+  }`;
+  const data = await graphql(inspect, { id: deploymentId }, fetchImpl);
+  const detail = data.deployment;
+  assert(detail?.id === deploymentId && detail.status === "REMOVED", "Railway did not return the exact removed restoration target.");
+  assert(detail.canRollback === true, "Railway does not currently permit rollback to this exact deployment.");
 
   const mutation = `mutation RollbackExactDeployment($id: String!) {
     deploymentRollback(id: $id) { id status }
