@@ -45,8 +45,8 @@ jobs:
       - name: Validate requested release commit and deployment ID
         shell: bash
         env:
-          RELEASE_COMMIT: \${{ inputs.release_commit }}
-          DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
         run: |
           if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::release_commit must be a full 40-character lowercase commit SHA."
@@ -60,7 +60,7 @@ jobs:
       - name: Check out exact production release
         uses: actions/checkout@v4
         with:
-          ref: \${{ inputs.release_commit }}
+          ref: ${{ inputs.release_commit }}
           path: release-source
           persist-credentials: false
 
@@ -102,7 +102,7 @@ jobs:
   production-migration:
     name: Stop and verify exact deployment, then migrate in private Sandbox
     needs: source-graph
-    if: \${{ inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
+    if: ${{ inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: production
@@ -116,7 +116,7 @@ jobs:
       - name: Check out exact production release source
         uses: actions/checkout@v4
         with:
-          ref: \${{ inputs.release_commit }}
+          ref: ${{ inputs.release_commit }}
           path: release-source
           persist-credentials: false
 
@@ -128,9 +128,9 @@ jobs:
       - name: Stop exact active deployment and independently verify quiescence
         working-directory: workflow-tooling
         env:
-          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
-          PRODUCTION_DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
-          RELEASE_COMMIT: \${{ inputs.release_commit }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: node .railway/production-quiescence.mjs
 
       - name: Install pinned Railway Sandbox SDK
@@ -140,11 +140,11 @@ jobs:
       - name: Run guarded one-shot migration
         working-directory: workflow-tooling
         env:
-          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
-          RELEASE_COMMIT: \${{ inputs.release_commit }}
-          AUTHORIZE_PRODUCTION_MIGRATION: \${{ inputs.authorize_production_migration }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
           CONFIRM_APP_WORKER_QUIESCED: "true"
-          ACCEPT_EXISTING_BACKUP_GAP: \${{ inputs.accept_existing_backup_gap }}
+          ACCEPT_EXISTING_BACKUP_GAP: ${{ inputs.accept_existing_backup_gap }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary
