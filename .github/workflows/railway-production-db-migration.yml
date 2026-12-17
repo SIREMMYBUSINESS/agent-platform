@@ -97,7 +97,7 @@ jobs:
 
       - name: Run mocked Railway quiescence guard tests
         working-directory: workflow-tooling
-        run: node --test .railway/production-quiescence.test.mjs
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
 
   production-migration:
     name: Stop and verify exact deployment, then migrate in private Sandbox
