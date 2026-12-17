@@ -11,9 +11,14 @@ function mockFetch({ canRollback = true } = {}) {
     if (url.endsWith("/graphql/v2")) {
       const body = JSON.parse(options.body);
       calls.push(body.query);
+      if (body.query.includes("query FindRecordedDeployment")) {
+        return Response.json({ data: { deployments: { edges: [{ node: {
+          id: deploymentId, status: "REMOVED", meta: { commitHash: commit },
+        } }] } } });
+      }
       if (body.query.includes("query InspectRollbackTarget")) {
         return Response.json({ data: { deployment: {
-          id: deploymentId, status: "REMOVED", canRollback, meta: { commitHash: commit },
+          id: deploymentId, status: "REMOVED", canRollback,
         } } });
       }
       if (body.query.includes("mutation RollbackExactDeployment")) {
