@@ -100,7 +100,9 @@ GitHub `production` environment. It requires:
 - Railway to report that the exact removed deployment is rollback-eligible
   (`canRollback=true`); and
 - Railway's rollback operation to return a deployment that reaches
-  `SUCCESS`, followed by successful production `/health`, `/ready`, and `/health/components` checks. The component probe must report database and worker healthy.
+  `SUCCESS`, followed by successful production `/health`, `/ready`, and
+  `/health/components` checks. The component probe must report database and
+  worker healthy.
 
 The workflow does not guess a deployment, rebuild from a branch, or fall back
 to a different release. Railway's rollback eligibility depends on its
