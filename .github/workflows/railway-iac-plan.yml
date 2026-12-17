@@ -48,7 +48,8 @@ jobs:
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
-          npx --yes @railway/cli@5.45.1 config partials list --json | tee railway-partials.json
+          set -euo pipefail
+          npx --yes @railway/cli@5.89.4 config partials list --json | tee railway-partials.json
 
       - name: Upload partial ownership report
         uses: actions/upload-artifact@v4
