@@ -1,0 +1,128 @@
+name: Approval-gated production migration (ephemeral Railway Sandbox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: "Exact 40-character source commit deployed to Railway production"
+        required: true
+        type: string
+        default: "10ff683272e549218e84db54dd2627d4f818c6b0"
+      authorize_production_migration:
+        description: "Authorize the one-shot production migration attempt"
+        required: true
+        type: boolean
+        default: false
+      confirm_app_worker_quiesced:
+        description: "Confirm the combined production API/worker service is already paused"
+        required: true
+        type: boolean
+        default: false
+      accept_existing_backup_gap:
+        description: "Acknowledge the existing backup gap under the previously approved plan/billing condition"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-database-migration
+  cancel-in-progress: false
+
+jobs:
+  source-graph:
+    name: Validate exact release migration graph
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate requested release commit
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character lowercase commit SHA."
+            exit 1
+          fi
+
+      - name: Check out exact production release
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install exact release dependencies
+        run: python -m pip install ./release-source
+
+      - name: Verify exact Alembic graph and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          heads="$(python -m alembic -c release-source/alembic.ini heads)"
+          printf '%s\n' "$heads"
+          [[ "$heads" == "0045_public_demo_chat (head)" ]] || {
+            echo "::error::Expected exactly one head: 0045_public_demo_chat."
+            exit 1
+          }
+          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+
+  production-migration:
+    name: Execute once in private ephemeral Railway Sandbox
+    needs: source-graph
+    if: ${{ inputs.authorize_production_migration == true && inputs.confirm_app_worker_quiesced == true && inputs.accept_existing_backup_gap == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
+    steps:
+      - name: Check out reviewed workflow tooling
+        uses: actions/checkout@v4
+        with:
+          path: workflow-tooling
+          persist-credentials: false
+
+      - name: Check out exact production release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pinned Railway Sandbox SDK
+        working-directory: workflow-tooling
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+
+      - name: Run guarded one-shot migration
+        working-directory: workflow-tooling
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
+          CONFIRM_APP_WORKER_QUIESCED: ${{ inputs.confirm_app_worker_quiesced }}
+          ACCEPT_EXISTING_BACKUP_GAP: ${{ inputs.accept_existing_backup_gap }}
+        run: node .railway/production-migration-sandbox.mjs
+
+      - name: Record safety boundary
+        if: always()
+        run: |
+          {
+            echo "### Production migration executor"
+            echo "- Execution location: private ephemeral Railway Sandbox"
+            echo "- Persistent Railway service or volume created: no"
+            echo "- Live app/worker paused or resumed by workflow: no"
+            echo "- Target: exact Alembic revision 0045_public_demo_chat"
+            echo "- Automatic retry or downgrade: no"
+            echo "- Sandbox cleanup: see execution log; cleanup failure is a stop condition"
+          } >> "$GITHUB_STEP_SUMMARY"
