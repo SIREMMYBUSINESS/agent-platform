@@ -12,12 +12,8 @@ import tempfile
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
-def require_verified_database_tls() -> None:
-    """Require hostname-verified TLS for the isolated production preflight only."""
-    value = os.environ.get("DATABASE_URL")
-    if not value:
-        return
-
+def _verified_database_url(value: str) -> str:
+    """Return a URL with exactly one hostname-verifying libpq TLS mode."""
     parsed = urlsplit(value)
     query = [
         (key, item)
@@ -25,9 +21,84 @@ def require_verified_database_tls() -> None:
         if key.lower() != "sslmode"
     ]
     query.append(("sslmode", "verify-full"))
-    os.environ["DATABASE_URL"] = urlunsplit(
+    return urlunsplit(
         (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
     )
+
+
+def _read_database_url_file(path_value: str) -> str:
+    """Read the effective secret file without following symlinks."""
+    path = Path(path_value)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise OSError
+            if os.name != "nt":
+                mode = stat.S_IMODE(metadata.st_mode)
+                group_ids = set(os.getgroups()) | {os.getgid()}
+                if (
+                    mode & 0o007
+                    or mode & 0o222
+                    or not mode & 0o400
+                    and not (mode & 0o040 and metadata.st_gid in group_ids)
+                ):
+                    raise OSError
+            with os.fdopen(fd, "r", encoding="utf-8") as secret_file:
+                fd = -1
+                value = secret_file.read().strip()
+        finally:
+            if fd >= 0:
+                os.close(fd)
+    except OSError:
+        raise RuntimeError("DATABASE_URL_FILE could not be read") from None
+    if not value:
+        raise RuntimeError("DATABASE_URL_FILE is empty")
+    return value
+
+
+def _write_private_database_url(value: str) -> str:
+    """Write a derived database URL to a new owner-readable secret file."""
+    fd, path = tempfile.mkstemp(
+        prefix="agent-platform-preflight-", suffix=".secret",
+        dir=os.environ.get("TMPDIR", "/tmp"),
+    )
+    try:
+        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w", encoding="utf-8") as secret_file:
+            fd = -1
+            secret_file.write(value)
+            secret_file.flush()
+            os.fsync(secret_file.fileno())
+        os.chmod(path, stat.S_IRUSR)
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        Path(path).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def require_verified_database_tls() -> None:
+    """Require hostname-verified TLS for the isolated production preflight only.
+
+    Settings gives DATABASE_URL_FILE precedence over DATABASE_URL. Harden that
+    effective source directly, writing a new private file rather than mutating
+    a Railway-injected secret file in place.
+    """
+    file_value = os.environ.get("DATABASE_URL_FILE")
+    if file_value:
+        value = _read_database_url_file(file_value)
+        hardened_path = _write_private_database_url(_verified_database_url(value))
+        os.environ["DATABASE_URL_FILE"] = hardened_path
+        os.environ.pop("DATABASE_URL", None)
+        return
+
+    value = os.environ.get("DATABASE_URL")
+    if value:
+        os.environ["DATABASE_URL"] = _verified_database_url(value)
 
 
 def materialize_database_url() -> None:
