@@ -8,10 +8,10 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function graphql(query, variables) {
+async function graphql(query, variables, fetchImpl = fetch) {
   const token = process.env.RAILWAY_TOKEN;
   assert(token, "RAILWAY_TOKEN is unavailable.");
-  const response = await fetch(API, {
+  const response = await fetchImpl(API, {
     method: "POST",
     headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" },
     body: JSON.stringify({ query, variables }),
@@ -23,14 +23,14 @@ async function graphql(query, variables) {
   return payload.data;
 }
 
-export async function restoreExactDeployment({ deploymentId, expectedCommit, wait = sleep, timeoutMs = 300_000 }) {
+export async function restoreExactDeployment({ deploymentId, expectedCommit, fetchImpl = fetch, wait = sleep, timeoutMs = 300_000 }) {
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
 
   const inspect = \`query InspectRollbackTarget($id: String!) {
     deployment(id: $id) { id status canRollback meta }
   }\`;
-  const data = await graphql(inspect, { id: deploymentId });
+  const data = await graphql(inspect, { id: deploymentId }, fetchImpl);
   const target = data.deployment;
   assert(target?.id === deploymentId, "Railway did not return the exact restoration target.");
   assert(target.status === "REMOVED", "Restoration target must be the exact removed deployment.");
@@ -45,7 +45,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, wai
   const mutation = \`mutation RollbackExactDeployment($id: String!) {
     deploymentRollback(id: $id) { id status }
   }\`;
-  const result = await graphql(mutation, { id: deploymentId });
+  const result = await graphql(mutation, { id: deploymentId }, fetchImpl);
   const created = result.deploymentRollback;
   assert(created?.id && created.status, "Railway did not return the restoration deployment identity.");
 
@@ -55,7 +55,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, wai
   const deadline = Date.now() + timeoutMs;
   let status = created.status;
   while (Date.now() < deadline) {
-    const state = await graphql(poll, { id: created.id });
+    const state = await graphql(poll, { id: created.id }, fetchImpl);
     assert(state.deployment?.id === created.id, "Restoration verification returned a different deployment.");
     status = state.deployment.status;
     if (status === "SUCCESS") break;
@@ -68,7 +68,7 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, wai
 
   const healthUrl = process.env.PRODUCTION_HEALTH_URL;
   assert(healthUrl === "https://agent-platform-deployment.up.railway.app/health", "Production health URL must match the reviewed service origin.");
-  const health = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) });
+  const health = await fetchImpl(healthUrl, { signal: AbortSignal.timeout(15_000) });
   assert(health.ok, \`Restored service health check failed: HTTP \${health.status}.\`);
 
   return {
