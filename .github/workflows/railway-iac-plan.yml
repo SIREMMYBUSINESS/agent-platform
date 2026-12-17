@@ -1,6 +1,13 @@
 name: Railway IaC plan (review only)
 
 on:
+  push:
+    branches:
+      - "ops/github-actions-railway-iac-plan"
+    paths:
+      - ".railway/**"
+      - ".github/workflows/railway-iac-plan.yml"
+      - "docs/production-migration-preflight.md"
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -11,7 +18,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
   actions: read
 
 concurrency:
@@ -20,7 +26,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: railway-iac-plan
     timeout-minutes: 15
@@ -37,6 +43,19 @@ jobs:
 
       - name: Install pinned Railway IaC SDK
         run: npm install --prefix .railway --ignore-scripts --no-package-lock --no-audit --no-fund
+
+      - name: Inspect named partial ownership (read only)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          npx --yes @railway/cli@5.45.1 config partials list --json | tee railway-partials.json
+
+      - name: Upload partial ownership report
+        uses: actions/upload-artifact@v4
+        with:
+          name: railway-partials
+          path: railway-partials.json
+          if-no-files-found: error
 
       - name: Generate Railway IaC plan only
         uses: railwayapp/config@v1
