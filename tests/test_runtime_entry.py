@@ -65,3 +65,69 @@ def test_preflight_tls_enforcement_leaves_missing_url_for_config_validation(monk
     require_verified_database_tls()
 
     assert "DATABASE_URL" not in os.environ
+
+
+
+def test_preflight_hardens_effective_database_url_file(monkeypatch, tmp_path):
+    from app.runtime_entry import require_verified_database_tls
+
+    original_path = tmp_path / "railway-database-url"
+    original_url = (
+        "postgresql://user:secret@postgres.railway.internal/railway"
+        "?sslmode=require&application_name=preflight"
+    )
+    original_path.write_text(original_url, encoding="utf-8")
+    original_path.chmod(0o400)
+    monkeypatch.setenv("DATABASE_URL_FILE", str(original_path))
+    # The settings loader gives DATABASE_URL_FILE precedence over DATABASE_URL.
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql://ignored:ignored@wrong-host/ignored?sslmode=disable",
+    )
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+
+    require_verified_database_tls()
+
+    hardened_path = Path(os.environ["DATABASE_URL_FILE"])
+    hardened_url = hardened_path.read_text(encoding="utf-8")
+    parsed = urlsplit(hardened_url)
+    query = parse_qs(parsed.query)
+    assert parsed.hostname == "postgres.railway.internal"
+    assert parsed.username == "user"
+    assert parsed.password == "secret"
+    assert parsed.path == "/railway"
+    assert query["sslmode"] == ["verify-full"]
+    assert query["application_name"] == ["preflight"]
+    assert hardened_path != original_path
+    assert original_path.read_text(encoding="utf-8") == original_url
+    assert hardened_path.stat().st_mode & 0o777 == 0o400
+    assert "DATABASE_URL" not in os.environ
+
+
+def test_preflight_rejects_symlinked_database_url_file(monkeypatch, tmp_path):
+    from app.runtime_entry import require_verified_database_tls
+
+    target = tmp_path / "target"
+    target.write_text(
+        "postgresql://user:secret@postgres.railway.internal/railway",
+        encoding="utf-8",
+    )
+    target.chmod(0o400)
+    link = tmp_path / "database-url-link"
+    link.symlink_to(target)
+    monkeypatch.setenv("DATABASE_URL_FILE", str(link))
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL_FILE could not be read"):
+        require_verified_database_tls()
+
+
+def test_preflight_rejects_empty_database_url_file(monkeypatch, tmp_path):
+    from app.runtime_entry import require_verified_database_tls
+
+    secret_file = tmp_path / "empty-url"
+    secret_file.write_text("", encoding="utf-8")
+    secret_file.chmod(0o400)
+    monkeypatch.setenv("DATABASE_URL_FILE", str(secret_file))
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL_FILE is empty"):
+        require_verified_database_tls()
