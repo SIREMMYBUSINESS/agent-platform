@@ -41,7 +41,7 @@ EXPECTED_REVISION = "0029_single_worker_heartbeat"
 
 REQUIRED_TABLES_QUERY = """
 SELECT t.name,
-       to_regclass(format('%%I.%%I', %s, t.name)) IS NOT NULL
+       to_regclass(format('%%I.%%I', %s::text, t.name)) IS NOT NULL
 FROM unnest(%s::text[]) AS t(name)
 """
 
