@@ -10,6 +10,7 @@ on:
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
+      - "docs/approval-gated-production-migration.md"
 
 permissions:
   contents: read
