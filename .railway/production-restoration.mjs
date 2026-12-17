@@ -4,6 +4,10 @@ const ENVIRONMENT_ID = "b5878aaf-6cf0-4c5f-8d50-4c89e485cbed";
 const SERVICE_ID = "b7c54fa2-7baa-41af-a1f4-384f5b4a6355";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Keep production rollback disabled until the Railway mutation contract and
+// live rollback semantics are independently validated.
+const RAILWAY_ROLLBACK_MUTATION_ENABLED = false;
+
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -53,6 +57,11 @@ export async function restoreExactDeployment({ deploymentId, expectedCommit, fet
   const detail = data.deployment;
   assert(detail?.id === deploymentId && detail.status === "REMOVED", "Railway did not return the exact removed restoration target.");
   assert(detail.canRollback === true, "Railway does not currently permit rollback to this exact deployment.");
+
+  assert(
+    RAILWAY_ROLLBACK_MUTATION_ENABLED,
+    "Production rollback is disabled pending independent validation of Railway rollback mutation semantics and recovery eligibility.",
+  );
 
   const mutation = `mutation RollbackExactDeployment($id: String!) {
     deploymentRollback(id: $id) { id status }
