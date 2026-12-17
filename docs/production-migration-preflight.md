@@ -24,6 +24,11 @@ The expected Alembic head is exactly
 The **Railway IaC plan (review only)** workflow evaluates
 `.railway/railway.ts` against the Railway `deployment` environment. It uses
 the official `railwayapp/config` GitHub Action with `command: plan` only.
+The workflow deliberately omits the action's `environment` input: the pinned
+Railway CLI version used here does not accept an `--environment` flag for
+`railway config plan`. The Railway project token must therefore be scoped to
+the intended `deployment` environment; the CLI plans against the token's
+environment.
 
 ### GitHub setup
 
