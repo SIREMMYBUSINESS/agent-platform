@@ -58,7 +58,7 @@ jobs:
           PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_RESTORATION: ${{ inputs.authorize_production_restoration }}
-          PRODUCTION_HEALTH_URL: https://agent-platform-deployment.up.railway.app/health
+          PRODUCTION_HEALTH_ORIGIN: https://agent-platform-deployment.up.railway.app
         run: node .railway/production-restoration.mjs
 
       - name: Record restoration boundary
