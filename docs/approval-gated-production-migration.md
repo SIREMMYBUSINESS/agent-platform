@@ -63,9 +63,10 @@ The executor calls Alembic with the exact target
 `0045_public_demo_chat`. It does not use `head`, the existing generic
 `migrate` process type, or any control-plane migration command.
 
-Afterward it verifies the exact target revision, database identity,
-`btree_gist`, and zero tenants missing `default_region_id`. It emits a
-sanitized JSON report and the exact marker
+Afterward it verifies the exact target revision and database identity,
+`btree_gist`, zero tenants missing `default_region_id`, the key tables from
+migrations 0040, 0041, 0043, and 0045, both outreach provider/lease columns,
+and zero rows still in `sending`. It emits a sanitized JSON report and the exact marker
 `PRODUCTION_MIGRATION=PASS` only after those checks succeed.
 
 ## Failure and recovery behavior
