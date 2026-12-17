@@ -37,14 +37,14 @@ function mockFetch({ activeId = deploymentId, activeSha = commit, stopped = true
   return { fetchImpl, calls };
 }
 
-test("removes exact active deployment and waits for stopped instances", async () => {
+test("fails closed before deployment removal while Railway mutation contract is unverified", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
   const { fetchImpl, calls } = mockFetch();
-  const report = await stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} });
-  assert.equal(report.status, "REMOVED");
-  assert.equal(report.deployment_stopped, true);
-  assert.equal(report.instances[0].status, "STOPPED");
-  assert.ok(calls.some((query) => query.includes("deploymentRemove")));
+  await assert.rejects(
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} }),
+    /disabled pending independent validation/,
+  );
+  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
 });
 
 test("fails closed if deployment ID is not the active deployment", async () => {
@@ -67,11 +67,12 @@ test("fails closed if active deployment SHA does not match", async () => {
   assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
 });
 
-test("does not pass while any instance remains running", async () => {
+test("does not attempt removal while mocked instances are running and mutation is disabled", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  const { fetchImpl } = mockFetch({ stopped: false, running: true });
+  const { fetchImpl, calls } = mockFetch({ stopped: false, running: true });
   await assert.rejects(
     stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 1 }),
-    /Timed out waiting/,
+    /disabled pending independent validation/,
   );
+  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
 });

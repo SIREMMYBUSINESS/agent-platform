@@ -8,6 +8,10 @@ const REQUIRED = {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Keep production mutation disabled until the Railway GraphQL mutation and
+// resulting deployment/instance state contract is validated independently.
+const RAILWAY_DEPLOYMENT_MUTATIONS_ENABLED = false;
+
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -78,9 +82,11 @@ export async function stopAndVerify({
   assert(detail.status === "SUCCESS", "Target deployment changed state before stop authorization.");
   assert(releaseSha(detail.meta) === expectedCommit, "Target deployment metadata changed before stop authorization.");
 
-  // Remove is intentionally used rather than deploymentStop: Railway documents
-  // Remove as stopping the active deployment and marking it REMOVED. A stop
-  // mutation alone may leave status SUCCESS, so it is not a sufficient gate.
+  assert(
+    RAILWAY_DEPLOYMENT_MUTATIONS_ENABLED,
+    "Production deployment removal is disabled pending independent validation of the Railway GraphQL mutation contract and safe drain procedure.",
+  );
+
   const removeMutation = `mutation RemoveExactDeployment($id: String!) {
     deploymentRemove(id: $id)
   }`;

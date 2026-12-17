@@ -48,18 +48,14 @@ function mockFetch({ canRollback = true } = {}) {
   return { fetchImpl, calls };
 }
 
-test("restores only the exact rollback-eligible deployment and checks health", async () => {
+test("fails closed before rollback while Railway mutation semantics are unverified", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  process.env.PRODUCTION_HEALTH_ORIGIN = "https://agent-platform-deployment.up.railway.app";
   const { fetchImpl, calls } = mockFetch();
-  const report = await restoreExactDeployment({
-    deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {},
-  });
-  assert.equal(report.rollback_target_deployment_id, deploymentId);
-  assert.equal(report.deployment_status, "SUCCESS");
-  assert.equal(report.health_checks.length, 3);
-  assert.deepEqual(report.health_checks.map((check) => check.path), ["/health", "/ready", "/health/components"]);
-  assert.ok(calls.some((query) => query.includes("deploymentRollback")));
+  await assert.rejects(
+    restoreExactDeployment({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} }),
+    /rollback is disabled pending independent validation/,
+  );
+  assert.equal(calls.some((query) => query.includes("deploymentRollback")), false);
 });
 
 test("does not invoke rollback when Railway says target is ineligible", async () => {

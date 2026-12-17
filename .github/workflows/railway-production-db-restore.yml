@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   restore:
-    name: Restore exact recorded production deployment
+    name: Production restoration (blocked pending validated Railway rollback contract)
     if: ${{ inputs.authorize_production_restoration == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

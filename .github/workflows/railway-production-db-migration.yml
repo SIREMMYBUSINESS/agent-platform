@@ -7,14 +7,14 @@ on:
         description: "Exact 40-character source commit deployed to Railway production"
         required: true
         type: string
-        default: "2145f921b240ef52bf80e5df1aba3a03003b5c57"
+        default: ""
       production_deployment_id:
         description: "Exact currently active Railway deployment ID to stop; verify against the live deployment before dispatch"
         required: true
         type: string
         default: ""
       confirm_upstream_work_drained:
-        description: "Confirm maintenance window is active, upstream submissions are paused, and active provider/queue work has been drained"
+        description: "Operator attestation only: maintenance window active, upstream submissions paused, and provider/queue work drained; this is not machine-verified"
         required: true
         type: boolean
         default: false
@@ -105,7 +105,7 @@ jobs:
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
 
   production-migration:
-    name: Stop and verify exact deployment, then migrate in private Sandbox
+    name: Blocked pending validated Railway stop contract
     needs: source-graph
     if: ${{ inputs.confirm_upstream_work_drained == true && inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
     runs-on: ubuntu-latest
@@ -130,7 +130,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Stop exact active deployment and independently verify quiescence
+      - name: Read-only deployment checks; mutation remains disabled
         working-directory: workflow-tooling
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -157,8 +157,9 @@ jobs:
         run: |
           {
             echo "### Production migration executor"
-            echo "- Quiescence: exact Railway deployment removed and independently verified before migration"
-            echo "- Execution location: private ephemeral Railway Sandbox"
+            echo "- Deployment removal: intentionally disabled pending independent Railway GraphQL contract validation"
+            echo "- Migration: blocked before Sandbox creation until stop and drain controls are reviewed"
+            echo "- Execution location: private ephemeral Railway Sandbox (not reached)"
             echo "- Persistent Railway service or volume created: no"
             echo "- Postgres stopped or modified by quiescence step: no"
             echo "- Target: exact Alembic revision 0045_public_demo_chat"
