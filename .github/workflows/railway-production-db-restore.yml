@@ -27,7 +27,7 @@ concurrency:
 jobs:
   restore:
     name: Restore exact recorded production deployment
-    if: \${{ inputs.authorize_production_restoration == true }}
+    if: ${{ inputs.authorize_production_restoration == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -40,8 +40,8 @@ jobs:
       - name: Validate exact restoration target
         shell: bash
         env:
-          DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
-          RELEASE_COMMIT: \${{ inputs.release_commit }}
+          DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: |
           set -euo pipefail
           [[ "$DEPLOYMENT_ID" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Invalid deployment UUID."; exit 1; }
@@ -54,10 +54,10 @@ jobs:
 
       - name: Restore and verify exact deployment
         env:
-          RAILWAY_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
-          PRODUCTION_DEPLOYMENT_ID: \${{ inputs.production_deployment_id }}
-          RELEASE_COMMIT: \${{ inputs.release_commit }}
-          AUTHORIZE_PRODUCTION_RESTORATION: \${{ inputs.authorize_production_restoration }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          AUTHORIZE_PRODUCTION_RESTORATION: ${{ inputs.authorize_production_restoration }}
           PRODUCTION_HEALTH_URL: https://agent-platform-deployment.up.railway.app/health
         run: node .railway/production-restoration.mjs
 
