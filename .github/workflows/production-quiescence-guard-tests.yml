@@ -8,6 +8,8 @@ on:
       - ".railway/production-restoration.mjs"
       - ".railway/production-restoration.test.mjs"
       - ".railway/production-migration-sandbox.mjs"
+      - ".railway/production-migration-command.mjs"
+      - ".railway/production-migration-command.test.mjs"
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
@@ -16,6 +18,8 @@ on:
       - "scripts/verify_outreach_quiescence.py"
       - "scripts/production_migration_executor.py"
       - "tests/test_outreach_quiescence.py"
+      - "tests/test_production_migration_executor.py"
+      - "tests/test_runtime_database_url_materialization.py"
 
 permissions:
   contents: read
@@ -38,8 +42,12 @@ jobs:
 
       - name: Run mocked Railway lifecycle guard tests
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
-      - name: Syntax-check guarded migration runner
-        run: node --check .railway/production-migration-sandbox.mjs
+      - name: Syntax-check guarded migration runner and command helper
+        run: |
+          node --check .railway/production-migration-sandbox.mjs
+          node --check .railway/production-migration-command.mjs
+      - name: Test Sandbox command construction
+        run: node --test .railway/production-migration-command.test.mjs
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -49,5 +57,5 @@ jobs:
       - name: Install project and test dependencies
         run: python -m pip install -e ".[test]"
 
-      - name: Run read-only quiescence checker unit tests
-        run: python -m pytest -q tests/test_outreach_quiescence.py
+      - name: Run migration safety unit tests
+        run: python -m pytest -q tests/test_outreach_quiescence.py tests/test_production_migration_executor.py tests/test_runtime_database_url_materialization.py

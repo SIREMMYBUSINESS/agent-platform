@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Sandbox } from "railway";
+import { buildQuiescenceCommand } from "./production-migration-command.mjs";
 
 const fail = (message) => {
   console.error(`PRODUCTION_MIGRATION_SANDBOX=FAIL: ${message}`);
@@ -121,8 +122,12 @@ try {
 
   // Harden TLS and invoke the checker in the same process so the private
   // DATABASE_URL_FILE and PGSSLROOTCERT paths remain in its environment.
+  const quiescenceCommand = buildQuiescenceCommand({
+    workerId: process.env.PRODUCTION_WORKER_SERVICE_ID,
+    apiHealthUrl: process.env.PRODUCTION_API_HEALTH_URL,
+  });
   const quiescence = await sandbox.exec(
-    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
+    quiescenceCommand,
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
   );
   if (quiescence.stdout) process.stdout.write(quiescence.stdout);
@@ -136,7 +141,7 @@ try {
   }
 
   const migration = await sandbox.exec(
-    "OUTREACH_QUIESCENCE_VERIFIED=true python scripts/production_migration_executor.py",
+    "python scripts/production_migration_executor.py",
     { cwd: "/app", timeoutSec: 1200, maxOutputBytes: 131072 },
   );
   if (migration.stdout) process.stdout.write(migration.stdout);
