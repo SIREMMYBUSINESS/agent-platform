@@ -39,7 +39,6 @@ try {
     idleTimeoutMinutes: 10,
     env: {
       DATABASE_URL: "${{Postgres.DATABASE_URL}}",
-      DATABASE_URL_FILE: "/run/secrets/database-url",
       PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
       PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
       DATABASE_SSL_ROOT_CERT_B64:
@@ -110,20 +109,24 @@ try {
     throw new Error("Could not transfer the reviewed read-only quiescence checker.");
   }
 
-  const secretSetup = await sandbox.exec(
-    "python -c 'import os,pathlib; p=pathlib.Path(\"/run/secrets/database-url\"); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(os.environ[\"DATABASE_URL\"]); p.chmod(0o400)'",
-    { cwd: "/tmp", timeoutSec: 30, maxOutputBytes: 8192 },
+  const install = await sandbox.exec(
+    "python -m pip install --no-cache-dir .",
+    { cwd: "/app", timeoutSec: 900, maxOutputBytes: 65536 },
   );
-  if (secretSetup.exitCode !== 0 || secretSetup.timedOut) {
-    throw new Error("Could not prepare the private database URL file.");
+  if (install.stdout) process.stdout.write(install.stdout);
+  if (install.stderr) process.stderr.write(install.stderr);
+  if (install.exitCode !== 0 || install.timedOut) {
+    throw new Error("Installing exact release dependencies failed.");
   }
 
-  const installCheckerDependency = await sandbox.exec(
-    "python -m pip install --no-cache-dir 'psycopg[binary]'",
-    { cwd: "/tmp", timeoutSec: 300, maxOutputBytes: 32768 },
+  // Reuse the application's strict verify-full TLS handling and CA-file
+  // materialization before the checker opens its read-only DB connection.
+  const prepareVerifiedDatabase = await sandbox.exec(
+    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert()'",
+    { cwd: "/app", timeoutSec: 30, maxOutputBytes: 8192 },
   );
-  if (installCheckerDependency.exitCode !== 0 || installCheckerDependency.timedOut) {
-    throw new Error("Could not install the read-only checker database driver.");
+  if (prepareVerifiedDatabase.exitCode !== 0 || prepareVerifiedDatabase.timedOut) {
+    throw new Error("Could not enforce verified TLS for the read-only checker connection.");
   }
 
   const quiescence = await sandbox.exec(
@@ -138,16 +141,6 @@ try {
     !quiescence.stdout.includes("OUTREACH_QUIESCENCE=PASS")
   ) {
     throw new Error("Read-only outreach quiescence checker did not pass; migration is blocked.");
-  }
-
-  const install = await sandbox.exec(
-    "python -m pip install --no-cache-dir .",
-    { cwd: "/app", timeoutSec: 900, maxOutputBytes: 65536 },
-  );
-  if (install.stdout) process.stdout.write(install.stdout);
-  if (install.stderr) process.stderr.write(install.stderr);
-  if (install.exitCode !== 0 || install.timedOut) {
-    throw new Error("Installing exact release dependencies failed.");
   }
 
   const migration = await sandbox.exec(
