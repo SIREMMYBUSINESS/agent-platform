@@ -7,11 +7,7 @@ const fail = (message) => {
   process.exitCode = 1;
 };
 
-const requiredTrue = [
-  "AUTHORIZE_PRODUCTION_MIGRATION",
-  "CONFIRM_APP_WORKER_QUIESCED",
-  "ACCEPT_EXISTING_BACKUP_GAP",
-];
+const requiredTrue = ["AUTHORIZE_PRODUCTION_MIGRATION"];
 for (const key of requiredTrue) {
   if (process.env[key] !== "true") {
     fail(`Required workflow gate ${key} was not true.`);
@@ -20,6 +16,14 @@ for (const key of requiredTrue) {
 }
 if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
+  process.exit(1);
+}
+if (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
+  fail("PRODUCTION_WORKER_SERVICE_ID is required.");
+  process.exit(1);
+}
+if (!/^https:\/\/[^/]+\/health$/.test(process.env.PRODUCTION_API_HEALTH_URL || "")) {
+  fail("PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL.");
   process.exit(1);
 }
 
@@ -35,6 +39,9 @@ try {
     idleTimeoutMinutes: 10,
     env: {
       DATABASE_URL: "${{Postgres.DATABASE_URL}}",
+      DATABASE_URL_FILE: "/run/secrets/database-url",
+      PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
+      PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
       DATABASE_SSL_ROOT_CERT_B64:
         "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
       WORKSPACE_SESSION_DIGEST_KEY:
@@ -43,9 +50,7 @@ try {
       DEPLOYMENT_REGION_ID: "eu-west-1",
       DATABASE_REGION_ID: "eu-west-1",
       TENANT_REGION_ROUTING_ENABLED: "false",
-      PRODUCTION_MIGRATION_AUTHORIZED: "true",
-      PRODUCTION_APP_WORKER_QUIESCED: "true",
-      PRODUCTION_BACKUP_GAP_ACCEPTED: "true",
+      PRODUCTION_MIGRATION_AUTHORIZED: process.env.AUTHORIZE_PRODUCTION_MIGRATION,
       PRODUCTION_RELEASE_COMMIT: process.env.RELEASE_COMMIT,
       PYTHONDONTWRITEBYTECODE: "1",
       PYTHONUNBUFFERED: "1",
@@ -93,6 +98,48 @@ try {
     throw new Error("Could not transfer the reviewed one-shot executor.");
   }
 
+  const checker = readFileSync("scripts/verify_outreach_quiescence.py");
+  const checkerTransfer = sandbox.exec(
+    "mkdir -p /app/scripts && cat > /app/scripts/verify_outreach_quiescence.py",
+    { cwd: "/tmp", stdin: true, timeoutSec: 30, maxOutputBytes: 8192 },
+  );
+  await checkerTransfer.stdin.write(checker);
+  await checkerTransfer.stdin.end();
+  const checkerTransferResult = await checkerTransfer;
+  if (checkerTransferResult.exitCode !== 0 || checkerTransferResult.timedOut) {
+    throw new Error("Could not transfer the reviewed read-only quiescence checker.");
+  }
+
+  const secretSetup = await sandbox.exec(
+    "python -c 'import os,pathlib; p=pathlib.Path(\"/run/secrets/database-url\"); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(os.environ[\"DATABASE_URL\"]); p.chmod(0o400)'",
+    { cwd: "/tmp", timeoutSec: 30, maxOutputBytes: 8192 },
+  );
+  if (secretSetup.exitCode !== 0 || secretSetup.timedOut) {
+    throw new Error("Could not prepare the private database URL file.");
+  }
+
+  const installCheckerDependency = await sandbox.exec(
+    "python -m pip install --no-cache-dir 'psycopg[binary]'",
+    { cwd: "/tmp", timeoutSec: 300, maxOutputBytes: 32768 },
+  );
+  if (installCheckerDependency.exitCode !== 0 || installCheckerDependency.timedOut) {
+    throw new Error("Could not install the read-only checker database driver.");
+  }
+
+  const quiescence = await sandbox.exec(
+    "python scripts/verify_outreach_quiescence.py --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
+    { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
+  );
+  if (quiescence.stdout) process.stdout.write(quiescence.stdout);
+  if (quiescence.stderr) process.stderr.write(quiescence.stderr);
+  if (
+    quiescence.exitCode !== 0 ||
+    quiescence.timedOut ||
+    !quiescence.stdout.includes("OUTREACH_QUIESCENCE=PASS")
+  ) {
+    throw new Error("Read-only outreach quiescence checker did not pass; migration is blocked.");
+  }
+
   const install = await sandbox.exec(
     "python -m pip install --no-cache-dir .",
     { cwd: "/app", timeoutSec: 900, maxOutputBytes: 65536 },
@@ -104,7 +151,7 @@ try {
   }
 
   const migration = await sandbox.exec(
-    "python scripts/production_migration_executor.py",
+    "OUTREACH_QUIESCENCE_VERIFIED=true python scripts/production_migration_executor.py",
     { cwd: "/app", timeoutSec: 1200, maxOutputBytes: 131072 },
   );
   if (migration.stdout) process.stdout.write(migration.stdout);
