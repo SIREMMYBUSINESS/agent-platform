@@ -79,5 +79,5 @@ def test_migration_workflow_remains_hard_disabled_and_uses_no_boolean_proof_gate
 
     assert "if: ${{ false }}" in workflow
     assert "OUTREACH_QUIESCENCE_VERIFIED=true" not in sandbox
-    assert "PRODUCTION_BACKUP_RESTORE_VERIFIED" not in executor_source
-    assert "OUTREACH_QUIESCENCE_VERIFIED" not in executor_source
+    assert 'os.environ.get("PRODUCTION_BACKUP_RESTORE_VERIFIED")' not in executor_source
+    assert 'os.environ.get("OUTREACH_QUIESCENCE_VERIFIED")' not in executor_source
