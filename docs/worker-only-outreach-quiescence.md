@@ -2,88 +2,116 @@
 
 ## Purpose and non-goals
 
-This runbook replaces production deployment removal with a worker-scoped pause.
-It must never scale the API service to zero, remove an API deployment, or stop
-PostgreSQL. The quiescence checker is read-only; it does not pause or resume a
-service and it does not execute migrations.
+This runbook describes the evidence required before a future production
+migration. The checker is read-only: it does not pause producers, stop
+services, change replicas, or execute migrations.
 
-## Mandatory topology prerequisite
+## Mandatory prerequisites — currently NOT SATISFIED
 
-The current production service topology is not independently pausable: the
-live `agent-platform` service start command launches
-`python -m app.runtime_entry worker` in the background and then execs the API
-in the same Railway service replica. Scaling that service to zero stops both
-processes.
+### 1. Dedicated worker topology
 
-The repository already contains a dedicated worker image, `Dockerfile.worker`,
-whose entry point is `app.workers.railway_entry worker`. Before using this
-runbook, a separately managed Railway worker service must be created from that
-image and verified healthy, and the API service must be changed to run only
-`python -m app.runtime_entry api`. Those are separate, explicitly authorized
-infrastructure/deployment actions; this PR does not perform them.
+Production currently starts the worker in the background and the API in the
+foreground inside the same `agent-platform` Railway service replica. Scaling
+that service to zero stops both processes. The existing `Dockerfile.worker`
+does not mean a dedicated production worker service exists.
 
-Do not attempt a worker-only pause while the API and worker still share a
-Railway service. Do not use `deploymentRemove` as a substitute.
+A separately managed Railway worker service must be created from
+`Dockerfile.worker`, and the API service must be changed to run only
+`python -m app.runtime_entry api`. This requires separate infrastructure and
+deployment authorization. Do not use this runbook until the split is verified.
 
-## Pause sequence (after topology split is separately approved)
+### 2. Global producer pause — NOT IMPLEMENTED
 
-1. Pause upstream outreach submissions and any producer that can create
-   `outreach_messages` rows. Keep the API service running and healthy.
-2. Record the exact API and worker Railway service IDs, deployment IDs, commit
-   SHAs, and replica counts. Confirm the API has at least one healthy instance.
-3. Scale only the dedicated worker service to zero replicas using the reviewed
-   Railway control-plane operation. Do not change the API service.
-4. Allow graceful worker shutdown. The worker's existing scheduler shutdown
-   path calls `SQLWorkerHeartbeatRepository.stop()`, recording
-   `worker_heartbeats.status='stopped'` and a final `heartbeat_at`.
-5. Confirm the dedicated worker service has zero running instances and the API
-   service still has at least one healthy instance. This is a separate
-   Railway-control-plane observation; the SQL checker does not infer replica
-   counts from database state.
-6. Run `scripts/verify_outreach_quiescence.py` with the exact worker service ID,
-   API `/health` URL, and a read-only `DATABASE_URL_FILE`. The checker takes
-   repeated database snapshots over 20 seconds by default. It requires:
-   - expected database identity;
-   - a fresh heartbeat row for the exact worker ID with status `stopped`;
-   - zero rows in `outreach_messages` with status `sending`;
-   - stable total row count and latest `created_at` across every sample;
-   - unchanged worker `heartbeat_at` across every sample;
-   - API `/health` returns HTTP 200 and `{"status":"ok"}` before and after.
-7. Keep upstream submissions paused for the entire migration window. A PASS
-   is time-bounded evidence, not a permanent lock; rerun the checker immediately
-   before migration if any pause or producer state changes.
+There is currently no verified platform-wide outreach intake switch. The
+campaign API exposes multiple producer operations, including campaign
+creation, activation, message scheduling, execution, enrollment, triggering,
+and retry/reconciliation paths. Pausing one campaign is not a global pause.
 
-## Read-only execution
+The required application control should be a fail-closed feature flag named
+`OUTREACH_SUBMISSIONS_ENABLED`, set to `false` for the maintenance window.
+It must gate every API path and background producer that can create or enqueue
+outreach work, and have tests proving each path is rejected while disabled.
+**That flag and its complete producer coverage do not exist yet.** Do not treat
+setting an arbitrary environment variable or pausing selected campaigns as
+sufficient. A separate application PR must implement and test the control
+before a production pause can be claimed.
 
-The checker requires `DATABASE_URL_FILE` and does not accept a DSN as a command
-argument. It starts every sample transaction with `SET TRANSACTION READ ONLY`.
-It never updates heartbeat rows, changes outreach rows, alters service
-replicas, or invokes an Alembic command.
+### 3. Backup and control-plane evidence
 
-Example (run only after the topology prerequisite and separate operational
-authorization are satisfied):
+The known backup gap must be closed by a successful restore rehearsal and
+independent verification before migration authorization. An operator
+acknowledgement is not a substitute for a restorable backup.
+
+The Railway control plane must independently show zero running replicas for
+the dedicated worker service and at least one healthy API replica. The SQL
+checker cannot prove replica counts.
+
+## Required sequence after all prerequisites are separately approved
+
+1. Set the implemented `OUTREACH_SUBMISSIONS_ENABLED=false` control and verify
+   the API rejects every outreach producer path. Confirm no background
+   producer bypasses the same gate.
+2. Record exact API and worker Railway service IDs, deployment IDs, release
+   SHAs, and replica counts. Confirm the API has a healthy instance.
+3. Scale only the dedicated worker service to zero. Do not change the API
+   service or PostgreSQL.
+4. Allow graceful worker shutdown. Verify the exact worker service ID's
+   heartbeat becomes `stopped`.
+5. Independently verify the dedicated worker has zero running instances and
+   the API still has at least one healthy instance.
+6. Run the checker with:
+   - `DATABASE_URL_FILE` pointing to a read-only database credential file;
+   - `PRODUCTION_WORKER_SERVICE_ID` set to the exact dedicated worker's
+     Railway service ID (the value used by `RAILWAY_SERVICE_ID` in the worker);
+   - `PRODUCTION_API_HEALTH_URL` set as protected production environment
+     configuration, not embedded in this runbook.
+7. Require a fresh successful checker result immediately before migration.
+   Keep the producer pause in place for the entire migration window.
+
+## Checker behavior
+
+The checker takes repeated database snapshots over 20 seconds by default. It
+requires:
+
+- the expected database identity;
+- the exact worker ID to have a recent `stopped` heartbeat;
+- **zero fresh `running` heartbeat rows across the entire
+  `worker_heartbeats` table**, including rows with different worker IDs;
+- zero `outreach_messages` rows in `sending` state;
+- unchanged total outreach row count and latest `created_at` across samples;
+- unchanged target worker `heartbeat_at` across samples;
+- the configured API health endpoint to return HTTP 200 and
+  `{"status":"ok"}` before and after observation.
+
+Migration must also have separate Railway control-plane evidence for replica
+counts and a verified producer pause. A SQL PASS alone is insufficient.
+
+## Read-only invocation
+
+After all prerequisites and separate operational authorization are satisfied:
 
 ```bash
+: "${PRODUCTION_WORKER_SERVICE_ID:?set protected worker service ID}"
+: "${PRODUCTION_API_HEALTH_URL:?set protected API health URL}"
 python scripts/verify_outreach_quiescence.py \
   --worker-id "$PRODUCTION_WORKER_SERVICE_ID" \
-  --api-health-url "https://agent-platform-deployment.up.railway.app/health"
+  --api-health-url "$PRODUCTION_API_HEALTH_URL"
 ```
 
-Do not print, echo, or paste database URLs or credentials into logs or chat.
+The checker requires `DATABASE_URL_FILE`; it does not accept a DSN on the
+command line. It starts every sample transaction with
+`SET TRANSACTION READ ONLY`. Never print or paste credentials into logs or
+chat.
 
 ## Failure handling
 
-Any non-zero result blocks migration. In particular:
-- `sending` rows require reconciliation of provider outcomes; do not reset them
-  or retry ambiguous sends merely to obtain a PASS.
-- A missing, stale, or `running` heartbeat means graceful worker shutdown was
-  not proven.
-- A changed outreach row count or `created_at` means intake is not quiescent.
-- An unhealthy API means the API-preservation condition failed.
-- A worker replica still running blocks migration even if the database checks
-  happen to pass.
+Any non-zero result blocks migration. Ambiguous `sending` rows require
+provider-outcome reconciliation; do not reset them or retry ambiguous sends
+merely to obtain a PASS. A missing, stale, or running heartbeat, any other
+fresh running heartbeat, changed outreach rows, an unhealthy API, a live
+worker replica, or an unverified producer pause blocks migration.
 
-Do not automatically resume the worker or retry a migration after a failed
+Do not automatically resume the worker or retry a migration after failed
 verification. Investigate and obtain separate authorization.
 
 ## Explicit exclusions
