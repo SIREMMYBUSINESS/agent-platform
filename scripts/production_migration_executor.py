@@ -78,8 +78,7 @@ def main() -> int:
 
     try:
         require_gate("PRODUCTION_MIGRATION_AUTHORIZED")
-        # Do not accept OUTREACH_QUIESCENCE_VERIFIED or
-        # PRODUCTION_BACKUP_RESTORE_VERIFIED as self-asserted env flags.
+        # Legacy caller-provided Boolean claims are intentionally ignored.
 
         if os.environ.get("ENVIRONMENT") != "production":
             raise RuntimeError("environment is not production")
