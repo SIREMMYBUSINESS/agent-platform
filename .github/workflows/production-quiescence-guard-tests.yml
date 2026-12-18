@@ -7,12 +7,14 @@ on:
       - ".railway/production-quiescence.test.mjs"
       - ".railway/production-restoration.mjs"
       - ".railway/production-restoration.test.mjs"
+      - ".railway/production-migration-sandbox.mjs"
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
       - "docs/approval-gated-production-migration.md"
       - "docs/worker-only-outreach-quiescence.md"
       - "scripts/verify_outreach_quiescence.py"
+      - "scripts/production_migration_executor.py"
       - "tests/test_outreach_quiescence.py"
 
 permissions:
