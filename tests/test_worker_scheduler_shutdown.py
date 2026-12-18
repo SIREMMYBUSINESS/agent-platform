@@ -4,8 +4,6 @@ import signal
 import threading
 import time
 
-import pytest
-
 import app.workers.scheduler as scheduler_module
 from app.workers.scheduler import SingleProcessWorker
 
@@ -23,7 +21,7 @@ def make_worker():
     return worker
 
 
-def test_sigterm_drains_inflight_job_before_stopped_heartbeat(monkeypatch):
+def test_sigterm_drains_inflight_job_before_stopped_heartbeat():
     job_started = threading.Event()
     release_job = threading.Event()
     job_finished = threading.Event()
