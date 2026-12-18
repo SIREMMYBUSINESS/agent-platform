@@ -38,6 +38,8 @@ jobs:
 
       - name: Run mocked Railway lifecycle guard tests
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
+      - name: Syntax-check guarded migration runner
+        run: node --check .railway/production-migration-sandbox.mjs
 
       - name: Set up Python
         uses: actions/setup-python@v5
