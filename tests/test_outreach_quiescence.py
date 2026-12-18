@@ -11,7 +11,7 @@ NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 class FakeConnection:
     def __init__(self, *, status="stopped", sending=0, total=7,
                  created_at=None, heartbeat_at=None, database="railway",
-                 advance_heartbeat=False, add_row_at=None):
+                 advance_heartbeat=False, add_row_at=None, other_running=0):
         self.status = status
         self.sending = sending
         self.total = total
@@ -20,6 +20,7 @@ class FakeConnection:
         self.database = database
         self.advance_heartbeat = advance_heartbeat
         self.add_row_at = add_row_at
+        self.other_running = other_running
         self.sample = 0
         self.statements = []
 
@@ -39,7 +40,8 @@ class FakeConnection:
             heartbeat_at = self.heartbeat_at
             if self.advance_heartbeat and self.sample > 1:
                 heartbeat_at += timedelta(seconds=self.sample)
-            return _Result((self.status, heartbeat_at))
+            fresh_running = self.other_running + (1 if self.status == "running" else 0)
+            return _Result((self.status, heartbeat_at, fresh_running))
         raise AssertionError(f"Unexpected SQL: {normalized}")
 
     def commit(self):
@@ -79,6 +81,11 @@ def test_passes_only_after_three_stable_read_only_snapshots():
 def test_fails_closed_unless_worker_gracefully_stopped(status):
     with pytest.raises(RuntimeError, match="not 'stopped'"):
         run(FakeConnection(status=status))
+
+
+def test_fails_when_another_worker_id_has_a_fresh_running_heartbeat():
+    with pytest.raises(RuntimeError, match="fresh running worker heartbeat"):
+        run(FakeConnection(other_running=1))
 
 
 def test_fails_when_sending_rows_remain():
