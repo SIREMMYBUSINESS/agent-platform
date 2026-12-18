@@ -119,18 +119,10 @@ try {
     throw new Error("Installing exact release dependencies failed.");
   }
 
-  // Reuse the application's strict verify-full TLS handling and CA-file
-  // materialization before the checker opens its read-only DB connection.
-  const prepareVerifiedDatabase = await sandbox.exec(
-    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert()'",
-    { cwd: "/app", timeoutSec: 30, maxOutputBytes: 8192 },
-  );
-  if (prepareVerifiedDatabase.exitCode !== 0 || prepareVerifiedDatabase.timedOut) {
-    throw new Error("Could not enforce verified TLS for the read-only checker connection.");
-  }
-
+  // Harden TLS and invoke the checker in the same process so the private
+  // DATABASE_URL_FILE and PGSSLROOTCERT paths remain in its environment.
   const quiescence = await sandbox.exec(
-    "python scripts/verify_outreach_quiescence.py --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
+    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
   );
   if (quiescence.stdout) process.stdout.write(quiescence.stdout);
