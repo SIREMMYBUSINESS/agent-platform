@@ -34,7 +34,7 @@ def test_sigterm_drains_inflight_job_before_stopped_heartbeat():
         job_finished.set()
 
     worker._poll = poll
-    worker._heartbeat = lambda started_at=None: heartbeat_events.append("started")
+    worker._heartbeat = lambda started_at=None: heartbeat_events.append("started") if started_at is not None else None
 
     def stop_heartbeat():
         assert job_finished.is_set(), "heartbeat stopped before scheduled work drained"
