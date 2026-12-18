@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Sandbox } from "railway";
-
-const shellQuote = (value) => "'" + String(value).replaceAll("'", "'\\''") + "'";
+import { buildQuiescenceCommand } from "./production-migration-command.mjs";
 
 const fail = (message) => {
   console.error(`PRODUCTION_MIGRATION_SANDBOX=FAIL: ${message}`);
@@ -123,8 +122,10 @@ try {
 
   // Harden TLS and invoke the checker in the same process so the private
   // DATABASE_URL_FILE and PGSSLROOTCERT paths remain in its environment.
-  const checkerCode = "from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())";
-  const quiescenceCommand = `python -c ${shellQuote(checkerCode)} --worker-id ${shellQuote(process.env.PRODUCTION_WORKER_SERVICE_ID)} --api-health-url ${shellQuote(process.env.PRODUCTION_API_HEALTH_URL)}`;
+  const quiescenceCommand = buildQuiescenceCommand({
+    workerId: process.env.PRODUCTION_WORKER_SERVICE_ID,
+    apiHealthUrl: process.env.PRODUCTION_API_HEALTH_URL,
+  });
   const quiescence = await sandbox.exec(
     quiescenceCommand,
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
