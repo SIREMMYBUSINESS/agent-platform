@@ -80,7 +80,6 @@ def main() -> int:
         require_gate("PRODUCTION_MIGRATION_AUTHORIZED")
         # Do not accept OUTREACH_QUIESCENCE_VERIFIED or
         # PRODUCTION_BACKUP_RESTORE_VERIFIED as self-asserted env flags.
-        require_backup_restore_attestation()
 
         if os.environ.get("ENVIRONMENT") != "production":
             raise RuntimeError("environment is not production")
@@ -136,6 +135,9 @@ def main() -> int:
         stage = "executor-side-quiescence"
         with psycopg.connect(settings.database_url, connect_timeout=10) as check_connection:
             quiescence_report = verify_live_quiescence(check_connection)
+
+        stage = "backup-restore-attestation"
+        require_backup_restore_attestation()
 
         stage = "immediate-read-only-preflight"
         if run_preflight() != 0:
