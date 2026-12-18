@@ -149,6 +149,7 @@ class SingleProcessWorker:
             scheduler.start()
             shutdown_requested.wait()
         finally:
+            shutdown_error = None
             try:
                 if scheduler is not None and scheduler.running:
                     # wait=True drains in-flight jobs; this call is deliberately
@@ -156,8 +157,16 @@ class SingleProcessWorker:
                     scheduler.shutdown(wait=True)
             except SchedulerNotRunningError:
                 pass
+            except Exception as exc:
+                shutdown_error = exc
+                logger.error("worker scheduler shutdown failed; leaving heartbeat running", extra={
+                    "component": "workflow", "operation": "shutdown",
+                    "outcome": "failed", "error_type": type(exc).__name__,
+                })
             try:
-                if heartbeat_started:
+                # A stopped heartbeat is proof of a completed drain. Never
+                # publish it if APScheduler shutdown itself failed.
+                if heartbeat_started and shutdown_error is None:
                     self._stop_heartbeat()
             except Exception as exc:
                 logger.error("worker heartbeat shutdown failed", extra={
@@ -166,6 +175,8 @@ class SingleProcessWorker:
                 })
             finally:
                 signal.signal(signal.SIGTERM, previous_sigterm_handler)
+            if shutdown_error is not None:
+                raise RuntimeError("worker scheduler shutdown failed; heartbeat left running") from shutdown_error
 
 
 def run_worker() -> None:
