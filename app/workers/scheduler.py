@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import logging
 import os
+import signal
 
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.executors.pool import ThreadPoolExecutor
@@ -116,12 +117,30 @@ class SingleProcessWorker:
             }) if event.exception else None,
             EVENT_JOB_ERROR,
         )
+        shutdown_requested = False
+        previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+
+        def request_graceful_shutdown(_signum, _frame) -> None:
+            nonlocal shutdown_requested
+            shutdown_requested = True
+            logger.info("worker termination requested; draining scheduled jobs", extra={
+                "component": "workflow", "operation": "shutdown",
+                "outcome": "requested",
+            })
+            if scheduler.running:
+                scheduler.shutdown(wait=True)
+
+        # Railway sends SIGTERM when the dedicated worker service is scaled to
+        # zero. Convert it into an orderly APScheduler shutdown so in-flight
+        # jobs drain and the finally block can persist status='stopped'.
+        signal.signal(signal.SIGTERM, request_graceful_shutdown)
         try:
             logger.info("PostgreSQL worker starting", extra={
                 "component": "workflow", "operation": "startup", "outcome": "started",
                 "region_id": self._region_id,
             })
-            scheduler.start()
+            if not shutdown_requested:
+                scheduler.start()
         finally:
             try:
                 scheduler.shutdown(wait=True)
@@ -134,6 +153,8 @@ class SingleProcessWorker:
                     "component": "workflow", "operation": "shutdown",
                     "outcome": "failed", "error_type": type(exc).__name__,
                 })
+            finally:
+                signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
 
 def run_worker() -> None:
