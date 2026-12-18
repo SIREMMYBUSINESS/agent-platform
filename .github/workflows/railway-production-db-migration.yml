@@ -9,7 +9,7 @@ on:
         type: string
         default: ""
       production_deployment_id:
-        description: "Exact currently active Railway deployment ID to stop; verify against the live deployment before dispatch"
+        description: "Exact currently active Railway deployment ID for read-only identity verification"
         required: true
         type: string
         default: ""
@@ -90,7 +90,7 @@ jobs:
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
 
   production-migration:
-    name: Blocked pending validated Railway stop contract
+    name: Blocked pending dedicated-worker, producer-pause, and backup proof
     needs: source-graph
     # Hard-disabled until the dedicated worker topology, global producer
     # pause, and independently restored backup are all proven in a later review.
@@ -117,7 +117,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Read-only deployment checks; mutation remains disabled
+      - name: Read-only deployment identity check; mutation remains disabled
         working-directory: workflow-tooling
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
