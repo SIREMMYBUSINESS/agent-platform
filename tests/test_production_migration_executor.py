@@ -67,3 +67,17 @@ def test_executor_rejects_failed_quiescence_report(monkeypatch):
 
     with pytest.raises(RuntimeError, match="executor-side outreach quiescence"):
         executor.verify_live_quiescence(object())
+
+
+
+def test_migration_workflow_remains_hard_disabled_and_uses_no_boolean_proof_gates():
+    from pathlib import Path
+
+    workflow = Path(".github/workflows/railway-production-db-migration.yml").read_text()
+    sandbox = Path(".railway/production-migration-sandbox.mjs").read_text()
+    executor_source = Path("scripts/production_migration_executor.py").read_text()
+
+    assert "if: ${{ false }}" in workflow
+    assert "OUTREACH_QUIESCENCE_VERIFIED=true" not in sandbox
+    assert "PRODUCTION_BACKUP_RESTORE_VERIFIED" not in executor_source
+    assert "OUTREACH_QUIESCENCE_VERIFIED" not in executor_source
