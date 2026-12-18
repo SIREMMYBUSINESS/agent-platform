@@ -36,8 +36,11 @@ def main() -> int:
 
     try:
         require_gate("PRODUCTION_MIGRATION_AUTHORIZED")
-        require_gate("PRODUCTION_APP_WORKER_QUIESCED")
-        require_gate("PRODUCTION_BACKUP_GAP_ACCEPTED")
+        require_gate("OUTREACH_QUIESCENCE_VERIFIED")
+        # This is a positive restore-rehearsal proof, never an acceptance of a gap.
+        # The migration workflow remains disabled until a verified proof source
+        # is wired into the protected production environment.
+        require_gate("PRODUCTION_BACKUP_RESTORE_VERIFIED")
 
         if os.environ.get("ENVIRONMENT") != "production":
             raise RuntimeError("environment is not production")

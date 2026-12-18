@@ -9,27 +9,12 @@ on:
         type: string
         default: ""
       production_deployment_id:
-        description: "Exact currently active Railway deployment ID to stop; verify against the live deployment before dispatch"
+        description: "Exact currently active Railway deployment ID for read-only identity verification"
         required: true
         type: string
         default: ""
-      confirm_upstream_work_drained:
-        description: "Operator attestation only: maintenance window active, upstream submissions paused, and provider/queue work drained; this is not machine-verified"
-        required: true
-        type: boolean
-        default: false
-      authorize_app_worker_stop:
-        description: "Authorize removal (stop) of the exact production API+worker deployment after ID/SHA verification"
-        required: true
-        type: boolean
-        default: false
       authorize_production_migration:
         description: "Authorize the one-shot production migration after verified quiescence"
-        required: true
-        type: boolean
-        default: false
-      accept_existing_backup_gap:
-        description: "Acknowledge the existing backup gap under the previously approved plan/billing condition"
         required: true
         type: boolean
         default: false
@@ -105,9 +90,11 @@ jobs:
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
 
   production-migration:
-    name: Blocked pending validated Railway stop contract
+    name: Blocked pending dedicated-worker, producer-pause, and backup proof
     needs: source-graph
-    if: ${{ inputs.confirm_upstream_work_drained == true && inputs.authorize_app_worker_stop == true && inputs.authorize_production_migration == true && inputs.accept_existing_backup_gap == true }}
+    # Hard-disabled until the dedicated worker topology, global producer
+    # pause, and independently restored backup are all proven in a later review.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: production
@@ -130,13 +117,23 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Read-only deployment checks; mutation remains disabled
+      - name: Read-only deployment identity check; mutation remains disabled
         working-directory: workflow-tooling
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: node .railway/production-quiescence.mjs
+
+      - name: Validate dedicated worker and API health configuration
+        shell: bash
+        env:
+          WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
+          API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          [[ -n "$WORKER_SERVICE_ID" ]] || { echo "::error::PRODUCTION_WORKER_SERVICE_ID is not configured."; exit 1; }
+          [[ "$API_HEALTH_URL" =~ ^https://[^/]+/health$ ]] || { echo "::error::PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL."; exit 1; }
 
       - name: Install pinned Railway Sandbox SDK
         working-directory: workflow-tooling
@@ -148,8 +145,8 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          CONFIRM_APP_WORKER_QUIESCED: "true"
-          ACCEPT_EXISTING_BACKUP_GAP: ${{ inputs.accept_existing_backup_gap }}
+          PRODUCTION_WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
+          PRODUCTION_API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary
