@@ -157,13 +157,13 @@ def verify_quiescence(
                 f"Connected to unexpected database {snapshot.database!r}; "
                 f"expected {expected_database!r}"
             )
-        if snapshot.fresh_running_heartbeats:
-            raise RuntimeError(
-                f"{snapshot.fresh_running_heartbeats} fresh running worker heartbeat(s) exist"
-            )
         if snapshot.heartbeat_status != "stopped":
             raise RuntimeError(
                 f"Worker heartbeat status is {snapshot.heartbeat_status!r}, not 'stopped'"
+            )
+        if snapshot.fresh_running_heartbeats:
+            raise RuntimeError(
+                f"{snapshot.fresh_running_heartbeats} fresh running worker heartbeat(s) exist"
             )
         if snapshot.heartbeat_age_seconds < 0:
             raise RuntimeError("Worker heartbeat timestamp is in the future")
