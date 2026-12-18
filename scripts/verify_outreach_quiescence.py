@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -31,6 +31,7 @@ class Snapshot:
     heartbeat_status: str
     heartbeat_at: str
     heartbeat_age_seconds: float
+    fresh_running_heartbeats: int
 
 
 def _read_database_url_file(path_value: str) -> str:
@@ -63,7 +64,7 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def read_snapshot(connection, worker_id: str, now: datetime) -> Snapshot:
+def read_snapshot(connection, worker_id: str, now: datetime, max_heartbeat_age_seconds: int) -> Snapshot:
     """Read one committed, read-only snapshot; no SQL mutation is permitted."""
     connection.execute("SET TRANSACTION READ ONLY")
     identity = connection.execute(
@@ -79,11 +80,14 @@ def read_snapshot(connection, worker_id: str, now: datetime) -> Snapshot:
     ).fetchone()
     heartbeat = connection.execute(
         """
-        SELECT status, heartbeat_at
-        FROM worker_heartbeats
-        WHERE worker_id = %s
+        SELECT target.status, target.heartbeat_at,
+               (SELECT COUNT(*)
+                FROM worker_heartbeats
+                WHERE status = 'running' AND heartbeat_at >= %s) AS fresh_running
+        FROM worker_heartbeats AS target
+        WHERE target.worker_id = %s
         """,
-        (worker_id,),
+        (_utc(now) - timedelta(seconds=max_heartbeat_age_seconds), worker_id),
     ).fetchone()
     connection.commit()
 
@@ -105,6 +109,7 @@ def read_snapshot(connection, worker_id: str, now: datetime) -> Snapshot:
         heartbeat_status=str(heartbeat[0]),
         heartbeat_at=heartbeat_at.isoformat(),
         heartbeat_age_seconds=age,
+        fresh_running_heartbeats=int(heartbeat[2]),
     )
 
 
@@ -146,11 +151,15 @@ def verify_quiescence(
     sample_count = observation_seconds // sample_interval_seconds + 1
     snapshots: list[Snapshot] = []
     for index in range(sample_count):
-        snapshot = read_snapshot(connection, worker_id, now_provider())
+        snapshot = read_snapshot(connection, worker_id, now_provider(), max_heartbeat_age_seconds)
         if snapshot.database != expected_database:
             raise RuntimeError(
                 f"Connected to unexpected database {snapshot.database!r}; "
                 f"expected {expected_database!r}"
+            )
+        if snapshot.fresh_running_heartbeats:
+            raise RuntimeError(
+                f"{snapshot.fresh_running_heartbeats} fresh running worker heartbeat(s) exist"
             )
         if snapshot.heartbeat_status != "stopped":
             raise RuntimeError(
