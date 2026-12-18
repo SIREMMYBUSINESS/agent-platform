@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import logging
 import os
+import signal
+from threading import Event, current_thread, main_thread
 
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.executors.pool import ThreadPoolExecutor
-from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import settings
 from app.persistence.session import session_factory
@@ -85,55 +87,85 @@ class SingleProcessWorker:
         from apscheduler.schedulers.base import SchedulerNotRunningError
         from app.regions.catalog import get_region
 
+        # Python only permits installing process signal handlers on the main
+        # thread. Fail explicitly before touching the heartbeat or starting
+        # jobs if an embedding caller violates that contract.
+        if current_thread() is not main_thread():
+            raise RuntimeError("the PostgreSQL worker must run on the main thread to handle SIGTERM")
+
         get_region(self._region_id)
-        started_at = self._now()
-        self._heartbeat(started_at=started_at)
-        scheduler = BlockingScheduler(
-            timezone="UTC",
-            executors={"default": ThreadPoolExecutor(max_workers=3)},
-            job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 30},
-        )
-        scheduler.add_job(
-            lambda: self._guarded("queue_poll", self._poll),
-            "interval", seconds=5, id="postgres_queue_poll", next_run_time=started_at,
-        )
-        scheduler.add_job(
-            lambda: self._guarded("outreach_lease_recovery", self._recover_outreach_leases),
-            "interval", seconds=5, id="outreach_lease_recovery", next_run_time=started_at,
-        )
-        scheduler.add_job(
-            lambda: self._guarded("worker_heartbeat", self._heartbeat),
-            "interval", seconds=10, id="worker_heartbeat", next_run_time=started_at,
-        )
-        scheduler.add_job(
-            lambda: self._guarded("daily_optimization", self._daily_optimization),
-            "cron", hour=3, minute=0, id="daily_optimization",
-        )
-        scheduler.add_listener(
-            lambda event: logger.error("scheduler job raised an error", extra={
-                "component": "workflow", "operation": "scheduler",
-                "outcome": "failed", "error_type": type(event.exception).__name__,
-            }) if event.exception else None,
-            EVENT_JOB_ERROR,
-        )
+        shutdown_requested = Event()
+        previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+
+        def request_graceful_shutdown(_signum, _frame) -> None:
+            # Signal handlers must not acquire APScheduler locks, wait for jobs,
+            # or perform database/logging work. The main thread owns shutdown.
+            shutdown_requested.set()
+
+        signal.signal(signal.SIGTERM, request_graceful_shutdown)
+        scheduler = None
+        heartbeat_started = False
         try:
+            started_at = self._now()
+            self._heartbeat(started_at=started_at)
+            heartbeat_started = True
+            scheduler = BackgroundScheduler(
+                timezone="UTC",
+                executors={"default": ThreadPoolExecutor(max_workers=3)},
+                job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 30},
+            )
+            scheduler.add_job(
+                lambda: self._guarded("queue_poll", self._poll),
+                "interval", seconds=5, id="postgres_queue_poll", next_run_time=started_at,
+            )
+            scheduler.add_job(
+                lambda: self._guarded("outreach_lease_recovery", self._recover_outreach_leases),
+                "interval", seconds=5, id="outreach_lease_recovery", next_run_time=started_at,
+            )
+            scheduler.add_job(
+                lambda: self._guarded("worker_heartbeat", self._heartbeat),
+                "interval", seconds=10, id="worker_heartbeat", next_run_time=started_at,
+            )
+            scheduler.add_job(
+                lambda: self._guarded("daily_optimization", self._daily_optimization),
+                "cron", hour=3, minute=0, id="daily_optimization",
+            )
+            scheduler.add_listener(
+                lambda event: logger.error("scheduler job raised an error", extra={
+                    "component": "workflow", "operation": "scheduler",
+                    "outcome": "failed", "error_type": type(event.exception).__name__,
+                }) if event.exception else None,
+                EVENT_JOB_ERROR,
+            )
             logger.info("PostgreSQL worker starting", extra={
                 "component": "workflow", "operation": "startup", "outcome": "started",
                 "region_id": self._region_id,
             })
+
+            # BackgroundScheduler.start() returns to this main thread. If
+            # SIGTERM arrived before or during start(), Event.wait() returns
+            # immediately and shutdown is still performed here, closing the
+            # former check/start race.
             scheduler.start()
+            shutdown_requested.wait()
         finally:
             try:
-                scheduler.shutdown(wait=True)
+                if scheduler is not None and scheduler.running:
+                    # wait=True drains in-flight jobs; this call is deliberately
+                    # outside the signal handler to avoid scheduler-lock deadlock.
+                    scheduler.shutdown(wait=True)
             except SchedulerNotRunningError:
                 pass
             try:
-                self._stop_heartbeat()
+                if heartbeat_started:
+                    self._stop_heartbeat()
             except Exception as exc:
                 logger.error("worker heartbeat shutdown failed", extra={
                     "component": "workflow", "operation": "shutdown",
                     "outcome": "failed", "error_type": type(exc).__name__,
                 })
+            finally:
+                signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
 
 def run_worker() -> None:
