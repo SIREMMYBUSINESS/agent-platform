@@ -3,6 +3,10 @@ name: Production quiescence and restoration guard tests
 on:
   pull_request:
     paths:
+      - "Dockerfile"
+      - "Dockerfile.worker"
+      - "requirements.txt"
+      - "pyproject.toml"
       - ".railway/production-quiescence.mjs"
       - ".railway/production-quiescence.test.mjs"
       - ".railway/production-restoration.mjs"
@@ -22,9 +26,9 @@ permissions:
 
 jobs:
   guard-tests:
-    name: Test mocked Railway and database quiescence guards
+    name: Test mocked Railway, database guards, and Docker images
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out pull request
         uses: actions/checkout@v4
@@ -51,3 +55,9 @@ jobs:
 
       - name: Run read-only quiescence checker unit tests
         run: python -m pytest -q tests/test_outreach_quiescence.py
+
+      - name: Build staging API image and verify non-root virtualenv
+        run: docker build --file Dockerfile --tag agent-platform-staging-ci .
+
+      - name: Build worker image and verify non-root virtualenv
+        run: docker build --file Dockerfile.worker --tag agent-platform-worker-ci .
