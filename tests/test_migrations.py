@@ -317,7 +317,9 @@ def test_postgres_duplicate_index_cleanup_uses_concurrent_drops_and_is_reversibl
         config, "0046_redundant_index_cleanup:0045_public_demo_chat", sql=True,
     )
     downgrade_sql = capsys.readouterr().out.lower()
-    assert "create index concurrently ix_businesses_tenant_id" in downgrade_sql
-    assert "create index concurrently ix_contact_channel_consents_lookup" in downgrade_sql
+    assert "create index concurrently if not exists ix_businesses_tenant_id" in downgrade_sql
+    assert "on public.businesses (tenant_id, id)" in downgrade_sql
+    assert "create index concurrently if not exists ix_contact_channel_consents_lookup" in downgrade_sql
+    assert "on public.contact_channel_consents (tenant_id, business_id, contact_id, channel)" in downgrade_sql
 
 
