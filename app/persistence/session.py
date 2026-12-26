@@ -53,6 +53,9 @@ class SessionFactory:
                         database_url,
                         echo=False,
                         pool_pre_ping=True,
+                        # Recycle aged idle connections on checkout; Railway audit observed
+                        # application connections remaining idle for more than eight days.
+                        pool_recycle=1800,
                     )
         return self._engine
 

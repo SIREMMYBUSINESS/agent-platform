@@ -46,7 +46,7 @@ def test_engine_creation_is_lazy_cached_and_replaceable():
     assert calls == [
         (
             "postgresql+psycopg://db.example/agent_platform",
-            {"echo": False, "pool_pre_ping": True},
+            {"echo": False, "pool_pre_ping": True, "pool_recycle": 1800},
         )
     ]
 
