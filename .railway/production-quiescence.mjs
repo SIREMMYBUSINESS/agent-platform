@@ -21,6 +21,16 @@ function releaseSha(meta) {
   return value.commitHash ?? value.commitSha ?? value.commit_hash ?? null;
 }
 
+function safeDiagnostic(value) {
+  let text = String(value ?? "");
+  const token = process.env.RAILWAY_TOKEN;
+  if (token) text = text.split(token).join("[REDACTED]");
+  return text
+    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/(token|secret|password|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+    .slice(0, 1_200);
+}
+
 async function graphql(query, variables, fetchImpl = fetch) {
   const token = process.env.RAILWAY_TOKEN;
   assert(token, "RAILWAY_TOKEN is unavailable.");
@@ -33,10 +43,35 @@ async function graphql(query, variables, fetchImpl = fetch) {
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20_000),
   });
-  assert(response.ok, `Railway GraphQL HTTP request failed: ${response.status}.`);
-  const payload = await response.json();
-  assert(!payload.errors?.length, "Railway GraphQL returned an error.");
-  assert(payload.data, "Railway GraphQL response omitted data.");
+  const requestId =
+    response.headers?.get?.("x-railway-request-id") ??
+    response.headers?.get?.("x-request-id") ??
+    response.headers?.get?.("traceparent") ??
+    null;
+  const trace = requestId ? ` request_id=${safeDiagnostic(requestId)}` : "";
+  if (!response.ok) {
+    let body = "";
+    try { body = await response.text(); } catch {}
+    throw new Error(
+      `Railway GraphQL HTTP failure status=${response.status}${trace} body=${safeDiagnostic(body) || "[empty]"}`,
+    );
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new Error(`Railway GraphQL returned invalid JSON${trace}: ${safeDiagnostic(error?.message)}`);
+  }
+  if (payload.errors?.length) {
+    const details = payload.errors.map((item) => {
+      const code = item.extensions?.code ?? item.extensions?.errorCode ?? "unspecified";
+      return `code=${safeDiagnostic(code)} message=${safeDiagnostic(item.message)}`;
+    }).join(" | ");
+    throw new Error(`Railway GraphQL error(s)${trace}: ${details}`);
+  }
+  if (!payload.data) {
+    throw new Error(`Railway GraphQL response omitted data${trace}.`);
+  }
   return payload.data;
 }
 
@@ -147,7 +182,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(JSON.stringify(report, null, 2));
     console.log("PRODUCTION_QUIESCENCE=PASS");
   } catch (error) {
-    console.error(`PRODUCTION_QUIESCENCE=FAIL error_type=${error?.constructor?.name ?? "Error"}`);
+    // Preserve actionable Railway diagnostics while redacting credentials.
+    console.error(
+      `PRODUCTION_QUIESCENCE=FAIL error_type=${error?.constructor?.name ?? "Error"} message=${safeDiagnostic(error?.message ?? "unknown failure")}`,
+    );
     process.exitCode = 1;
   }
 }
