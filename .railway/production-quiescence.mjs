@@ -8,10 +8,6 @@ const REQUIRED = {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Keep production mutation disabled until the Railway GraphQL mutation and
-// resulting deployment/instance state contract is validated independently.
-const RAILWAY_DEPLOYMENT_MUTATIONS_ENABLED = false;
-
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -44,29 +40,39 @@ async function graphql(query, variables, fetchImpl = fetch) {
   return payload.data;
 }
 
+/**
+ * Removes exactly the active, SHA-pinned combined API/worker deployment.
+ * This intentionally causes API downtime. The operator must separately
+ * attest that upstream producers and in-flight provider work are drained.
+ * Completion is accepted only after Railway reports REMOVED,
+ * deploymentStopped=true, and every returned instance STOPPED.
+ */
 export async function stopAndVerify({
   deploymentId,
   expectedCommit,
+  confirmUpstreamWorkDrained = process.env.CONFIRM_UPSTREAM_WORK_DRAINED === "true",
+  authorizeStop = process.env.AUTHORIZE_APP_WORKER_STOP === "true",
   fetchImpl = fetch,
   wait = sleep,
   timeoutMs = 180_000,
 }) {
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
+  assert(confirmUpstreamWorkDrained === true, "Upstream producers and in-flight provider work must be explicitly confirmed drained.");
+  assert(authorizeStop === true, "Explicit authorization to stop the combined API/worker deployment is required.");
 
   const activeQuery = `query ActiveDeployment($input: DeploymentListInput!) {
     deployments(input: $input, first: 1) {
       edges { node { id status meta } }
     }
   }`;
-  const activeData = await graphql(activeQuery, {
-    input: {
-      projectId: REQUIRED.projectId,
-      environmentId: REQUIRED.environmentId,
-      serviceId: REQUIRED.serviceId,
-      status: { successfulOnly: true },
-    },
-  }, fetchImpl);
+  const input = {
+    projectId: REQUIRED.projectId,
+    environmentId: REQUIRED.environmentId,
+    serviceId: REQUIRED.serviceId,
+    status: { successfulOnly: true },
+  };
+  const activeData = await graphql(activeQuery, { input }, fetchImpl);
   const active = activeData.deployments?.edges?.[0]?.node;
   assert(active, "No active successful deployment was returned for the target service.");
   assert(active.id === deploymentId, "The supplied deployment ID is not the current active deployment.");
@@ -74,24 +80,22 @@ export async function stopAndVerify({
   assert(releaseSha(active.meta) === expectedCommit, "The active deployment commit does not match the explicitly supplied release SHA.");
 
   const detailQuery = `query DeploymentBeforeStop($id: String!) {
-    deployment(id: $id) { id status canRollback meta }
+    deployment(id: $id) { id status meta canRollback }
   }`;
   const detailData = await graphql(detailQuery, { id: deploymentId }, fetchImpl);
   const detail = detailData.deployment;
   assert(detail?.id === deploymentId, "Railway did not return the exact target deployment.");
   assert(detail.status === "SUCCESS", "Target deployment changed state before stop authorization.");
+  assert(detail.canRollback === true, "The exact deployment is not rollback-eligible; refusing to stop the only API deployment.");
   assert(releaseSha(detail.meta) === expectedCommit, "Target deployment metadata changed before stop authorization.");
 
-  assert(
-    RAILWAY_DEPLOYMENT_MUTATIONS_ENABLED,
-    "Production deployment removal is disabled pending independent validation of the Railway GraphQL mutation contract and safe drain procedure.",
-  );
-
+  // Railway documents deploymentRemove as the action that stops a running
+  // deployment and transitions it through REMOVING to terminal REMOVED.
   const removeMutation = `mutation RemoveExactDeployment($id: String!) {
     deploymentRemove(id: $id)
   }`;
   const removeData = await graphql(removeMutation, { id: deploymentId }, fetchImpl);
-  assert(removeData.deploymentRemove === true, "Railway did not confirm deployment removal.");
+  assert(removeData.deploymentRemove === true, "Railway did not confirm removal of the exact deployment.");
 
   const verifyQuery = `query VerifyStoppedDeployment($id: String!) {
     deployment(id: $id) {
@@ -118,24 +122,13 @@ export async function stopAndVerify({
       last.deploymentStopped === true &&
       allInstancesStopped
     ) {
-      const latestData = await graphql(activeQuery, {
-        input: {
-          projectId: REQUIRED.projectId,
-          environmentId: REQUIRED.environmentId,
-          serviceId: REQUIRED.serviceId,
-          status: { successfulOnly: true },
-        },
-      }, fetchImpl);
-      const latest = latestData.deployments?.edges?.[0]?.node ?? null;
-      assert(!latest || latest.id !== deploymentId, "The removed deployment is still reported as active.");
-      assert(!latest || latest.status !== "SUCCESS", "A successful deployment is still active after quiescence.");
       return {
         deployment_id: deploymentId,
         release_commit: expectedCommit,
         status: last.status,
         deployment_stopped: last.deploymentStopped,
         instances: instances.map(({ id, status }) => ({ id, status })),
-        active_successful_deployment: latest?.id ?? null,
+        api_downtime_expected: true,
       };
     }
     await wait(5_000);

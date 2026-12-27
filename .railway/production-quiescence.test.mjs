@@ -5,19 +5,29 @@ import { stopAndVerify } from "./production-quiescence.mjs";
 const deploymentId = "853adefc-72e1-405d-aa27-9e362faca6b5";
 const commit = "2145f921b240ef52bf80e5df1aba3a03003b5c57";
 
-function mockFetch({ activeId = deploymentId, activeSha = commit, stopped = true, running = false } = {}) {
+function mockFetch({
+  activeId = deploymentId,
+  activeSha = commit,
+  canRollback = true,
+  deploymentStates = [{
+    status: "REMOVED",
+    deploymentStopped: true,
+    instances: [{ id: "instance-1", status: "STOPPED" }],
+  }],
+} = {}) {
   const calls = [];
   let removed = false;
+  let verifyIndex = 0;
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
     calls.push(body.query);
     if (body.query.includes("query ActiveDeployment")) {
-      const node = removed ? null : { id: activeId, status: "SUCCESS", meta: { commitHash: activeSha } };
-      return Response.json({ data: { deployments: { edges: node ? [{ node }] : [] } } });
+      const node = { id: activeId, status: "SUCCESS", meta: { commitHash: activeSha } };
+      return Response.json({ data: { deployments: { edges: [{ node }] } } });
     }
     if (body.query.includes("query DeploymentBeforeStop")) {
       return Response.json({ data: { deployment: {
-        id: deploymentId, status: "SUCCESS", canRollback: true, meta: { commitHash: commit },
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback,
       } } });
     }
     if (body.query.includes("mutation RemoveExactDeployment")) {
@@ -25,54 +35,111 @@ function mockFetch({ activeId = deploymentId, activeSha = commit, stopped = true
       return Response.json({ data: { deploymentRemove: true } });
     }
     if (body.query.includes("query VerifyStoppedDeployment")) {
-      return Response.json({ data: { deployment: {
-        id: deploymentId,
-        status: stopped && !running ? "REMOVED" : "REMOVING",
-        deploymentStopped: stopped && !running,
-        instances: [{ id: "instance-1", status: stopped && !running ? "STOPPED" : "RUNNING" }],
-      } } });
+      assert.equal(removed, true, "stop state must only be queried after removal");
+      const state = deploymentStates[Math.min(verifyIndex++, deploymentStates.length - 1)];
+      return Response.json({ data: { deployment: { id: deploymentId, ...state } } });
     }
     throw new Error("Unexpected GraphQL query");
   };
   return { fetchImpl, calls };
 }
 
-test("fails closed before deployment removal while Railway mutation contract is unverified", async () => {
+const approved = {
+  confirmUpstreamWorkDrained: true,
+  authorizeStop: true,
+};
+
+test("requires explicit drain and stop authorization before any Railway query", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
   const { fetchImpl, calls } = mockFetch();
   await assert.rejects(
-    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} }),
-    /disabled pending independent validation/,
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl }),
+    /must be explicitly confirmed drained/,
   );
-  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
+  await assert.rejects(
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, confirmUpstreamWorkDrained: true }),
+    /Explicit authorization/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("removes only the exact active deployment and waits for terminal stopped state", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl, calls } = mockFetch({
+    deploymentStates: [
+      { status: "REMOVING", deploymentStopped: false, instances: [{ id: "instance-1", status: "REMOVING" }] },
+      { status: "REMOVED", deploymentStopped: true, instances: [{ id: "instance-1", status: "STOPPED" }] },
+    ],
+  });
+  const result = await stopAndVerify({
+    deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, ...approved,
+  });
+  assert.equal(result.status, "REMOVED");
+  assert.equal(result.deployment_stopped, true);
+  assert.equal(result.api_downtime_expected, true);
+  assert.equal(calls.filter((query) => query.includes("mutation RemoveExactDeployment")).length, 1);
+  assert.equal(calls.filter((query) => query.includes("query VerifyStoppedDeployment")).length, 2);
 });
 
 test("fails closed if deployment ID is not the active deployment", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
   const { fetchImpl, calls } = mockFetch({ activeId: "11111111-1111-4111-8111-111111111111" });
   await assert.rejects(
-    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} }),
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, ...approved }),
     /not the current active deployment/,
   );
-  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
+  assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
 });
 
 test("fails closed if active deployment SHA does not match", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
   const { fetchImpl, calls } = mockFetch({ activeSha: "0000000000000000000000000000000000000000" });
   await assert.rejects(
-    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {} }),
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, ...approved }),
     /commit does not match/,
   );
-  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
+  assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
 });
 
-test("does not attempt removal while mocked instances are running and mutation is disabled", async () => {
+test("does not accept REMOVED without deploymentStopped and every instance STOPPED", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  const { fetchImpl, calls } = mockFetch({ stopped: false, running: true });
+  const { fetchImpl } = mockFetch({
+    deploymentStates: [{
+      status: "REMOVED",
+      deploymentStopped: true,
+      instances: [
+        { id: "instance-1", status: "STOPPED" },
+        { id: "instance-2", status: "RUNNING" },
+      ],
+    }],
+  });
   await assert.rejects(
-    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 1 }),
-    /disabled pending independent validation/,
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 1, ...approved,
+    }),
+    /Timed out waiting for authoritative stop verification/,
   );
-  assert.equal(calls.some((query) => query.includes("deploymentRemove")), false);
+});
+
+test("does not accept an empty instance list as proof of stop", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl } = mockFetch({
+    deploymentStates: [{ status: "REMOVED", deploymentStopped: true, instances: [] }],
+  });
+  await assert.rejects(
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 1, ...approved,
+    }),
+    /Timed out waiting for authoritative stop verification/,
+  );
+});
+
+test("refuses downtime when exact deployment is not rollback-eligible", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl, calls } = mockFetch({ canRollback: false });
+  await assert.rejects(
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, ...approved }),
+    /not rollback-eligible/,
+  );
+  assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
 });

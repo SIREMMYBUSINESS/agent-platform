@@ -198,7 +198,7 @@ def verify_quiescence(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker-id", required=True)
-    parser.add_argument("--api-health-url", required=True)
+    parser.add_argument("--api-health-url", default=None)
     parser.add_argument("--expected-database", default="railway")
     parser.add_argument("--observation-seconds", type=int, default=20)
     parser.add_argument("--sample-interval-seconds", type=int, default=5)
@@ -213,7 +213,8 @@ def main() -> int:
 
         import psycopg
 
-        check_api_health(args.api_health_url)
+        if args.api_health_url:
+            check_api_health(args.api_health_url)
         with psycopg.connect(database_url, connect_timeout=10) as connection:
             report = verify_quiescence(
                 connection,
@@ -223,9 +224,12 @@ def main() -> int:
                 observation_seconds=args.observation_seconds,
                 sample_interval_seconds=args.sample_interval_seconds,
             )
-        check_api_health(args.api_health_url)
+        if args.api_health_url:
+            check_api_health(args.api_health_url)
+            print("API_HEALTH=PASS")
+        else:
+            print("API_HEALTH=SKIPPED_EXPECTED_COMBINED_SERVICE_DOWNTIME")
         print(json.dumps(report, indent=2, sort_keys=True))
-        print("API_HEALTH=PASS")
         return 0
     except Exception as exc:
         print(

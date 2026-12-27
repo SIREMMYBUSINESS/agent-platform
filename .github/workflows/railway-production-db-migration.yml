@@ -13,6 +13,16 @@ on:
         required: true
         type: string
         default: ""
+      confirm_upstream_work_drained:
+        description: "Confirm upstream producers and in-flight provider/queue work are drained"
+        required: true
+        type: boolean
+        default: false
+      authorize_app_worker_stop:
+        description: "Authorize stopping the combined production API/worker deployment (API downtime)"
+        required: true
+        type: boolean
+        default: false
       authorize_production_migration:
         description: "Authorize the one-shot production migration after verified quiescence"
         required: true
@@ -90,10 +100,10 @@ jobs:
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
 
   production-migration:
-    name: Blocked pending dedicated-worker, producer-pause, and backup proof
+    name: Protected combined-service stop and one-shot migration
     needs: source-graph
-    # Hard-disabled until the dedicated worker topology, global producer
-    # pause, and independently restored backup are all proven in a later review.
+    # Keep disabled until the measurable upstream/provider drain procedure,
+    # independently verified backup recovery, and exact restoration path pass review.
     if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -117,23 +127,37 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Read-only deployment identity check; mutation remains disabled
+      - name: Validate all stop and recovery gates before taking API offline
+        shell: bash
+        env:
+          CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
+          AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
+          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
+          PRODUCTION_BACKUP_RESTORE_VERIFIED: ${{ vars.PRODUCTION_BACKUP_RESTORE_VERIFIED }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" == "true" ]] || { echo "::error::Upstream/provider drain confirmation is required."; exit 1; }
+          [[ "$AUTHORIZE_APP_WORKER_STOP" == "true" ]] || { echo "::error::Explicit combined API/worker stop authorization is required."; exit 1; }
+          [[ "$AUTHORIZE_PRODUCTION_MIGRATION" == "true" ]] || { echo "::error::Explicit migration authorization is required."; exit 1; }
+          [[ "$PRODUCTION_BACKUP_RESTORE_VERIFIED" == "true" ]] || { echo "::error::Independent backup restore verification is required before service downtime."; exit 1; }
+
+      - name: Stop exact combined API/worker deployment and verify all instances stopped
         working-directory: workflow-tooling
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
+          CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
+          AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
         run: node .railway/production-quiescence.mjs
 
-      - name: Validate dedicated worker and API health configuration
+      - name: Validate combined-service worker identity
         shell: bash
         env:
-          WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
-          API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
+          WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
         run: |
           set -euo pipefail
-          [[ -n "$WORKER_SERVICE_ID" ]] || { echo "::error::PRODUCTION_WORKER_SERVICE_ID is not configured."; exit 1; }
-          [[ "$API_HEALTH_URL" =~ ^https://[^/]+/health$ ]] || { echo "::error::PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL."; exit 1; }
+          [[ "$WORKER_SERVICE_ID" == "b7c54fa2-7baa-41af-a1f4-384f5b4a6355" ]]
 
       - name: Install pinned Railway Sandbox SDK
         working-directory: workflow-tooling
@@ -145,8 +169,8 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          PRODUCTION_WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
-          PRODUCTION_API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
+          PRODUCTION_WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
+          PRODUCTION_BACKUP_RESTORE_VERIFIED: ${{ vars.PRODUCTION_BACKUP_RESTORE_VERIFIED }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary

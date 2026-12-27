@@ -15,12 +15,12 @@ if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
   process.exit(1);
 }
-if (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
-  fail("PRODUCTION_WORKER_SERVICE_ID is required.");
+if (process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED !== "true") {
+  fail("PRODUCTION_BACKUP_RESTORE_VERIFIED must be true before the production service is stopped.");
   process.exit(1);
 }
-if (!/^https:\/\/[^/]+\/health$/.test(process.env.PRODUCTION_API_HEALTH_URL || "")) {
-  fail("PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL.");
+if (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
+  fail("PRODUCTION_WORKER_SERVICE_ID is required.");
   process.exit(1);
 }
 
@@ -35,7 +35,6 @@ try {
     env: {
       DATABASE_URL: "${{Postgres.DATABASE_URL}}",
       PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
-      PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
       DATABASE_SSL_ROOT_CERT_B64: "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
       WORKSPACE_SESSION_DIGEST_KEY: "${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
       ENVIRONMENT: "production",
@@ -43,6 +42,7 @@ try {
       DATABASE_REGION_ID: "eu-west-1",
       TENANT_REGION_ROUTING_ENABLED: "false",
       PRODUCTION_MIGRATION_AUTHORIZED: process.env.AUTHORIZE_PRODUCTION_MIGRATION,
+      PRODUCTION_BACKUP_RESTORE_VERIFIED: process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED,
       PRODUCTION_RELEASE_COMMIT: process.env.RELEASE_COMMIT,
       PYTHONDONTWRITEBYTECODE: "1",
       PYTHONUNBUFFERED: "1",
@@ -124,7 +124,7 @@ try {
   }
 
   const quiescence = await sandbox.exec(
-    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
+    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\"",
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
   );
   if (quiescence.stdout) process.stdout.write(quiescence.stdout);

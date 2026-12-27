@@ -18,12 +18,21 @@ authorize a migration.
   release SHA. It queries the project, environment, and service-scoped active
   deployment list and refuses to stop a different deployment or a deployment
   whose commit metadata does not match.
-- **Deployment removal is currently disabled.** The previous implementation
-  called `deploymentRemove`, but its live Railway GraphQL contract and actual
-  stop/instance semantics have not been independently validated. The workflow
-  now fails closed before issuing that mutation. Mocked tests are not evidence
-  that the live API accepts the mutation or that it safely drains the combined
-  API/worker service.
+- The stop controller targets only the exact combined API/worker deployment
+  after checking its service-scoped active deployment ID, status, release SHA,
+  and `canRollback=true`. It requires explicit dispatch attestations that
+  upstream producers and in-flight provider work are drained and that stopping
+  the combined service (including API downtime) is authorized. It then calls
+  Railway's documented `deploymentRemove(id)` mutation exactly once and polls
+  the same deployment until `status=REMOVED`, `deploymentStopped=true`, and
+  every returned instance is `STOPPED`. Empty instance lists, partial stops,
+  timeouts, and unexpected states fail closed. The pre-stop rollback eligibility
+  check prevents taking the API offline when Railway says the exact deployment
+  cannot be rolled back. Railway's public docs describe Remove as stopping the
+  running deployment and marking it `REMOVED`; the public API schema is
+  introspectable. See the Railway [Public API](https://docs.railway.com/integrations/api),
+  [Manage Deployments](https://docs.railway.com/integrations/api/manage-deployments),
+  and [Deployment reference](https://docs.railway.com/deployments/reference).
 - Only after the stop-and-verify gate passes does the workflow create a private,
   ephemeral Railway Sandbox for the migration.
 - Railway resolves the Postgres URL, PostgreSQL CA, and workspace digest key
@@ -48,7 +57,8 @@ All boolean authorization/precondition inputs default to false; the deployment I
    measurable drain protocol is still required before deployment removal can
    be enabled.
 3. `authorize_app_worker_stop`: explicit authorization to remove the exact
-   combined production API/worker deployment after ID and commit verification.
+   combined production API/worker deployment after ID, commit, and rollback-
+   eligibility verification. This includes planned API downtime.
 4. `authorize_production_migration`: explicit authorization for the one-shot
    production migration, which runs only after quiescence is independently
    verified.
@@ -61,11 +71,13 @@ additional approval gate. Never weaken or bypass those protection rules.
 
 ## Runtime guard rails
 
-The read-only prechecks verify the deployment ID and commit SHA, but the
-mutation gate is deliberately hard-disabled. The current code does not claim
-that Railway has stopped the deployment or drained provider/queue work. It
-must not proceed to migration until the live GraphQL contract, instance-state
-semantics, and operational drain procedure have been independently validated.
+The stop controller now implements Railway's documented deployment-removal
+mutation and polls the documented deployment/instance state fields. This code
+is covered by mocked contract tests, not a live production mutation. The
+workflow's migration job remains hard-disabled until the measured upstream
+producer/provider drain procedure, backup-recovery gate, and restoration path
+are independently proven. A dispatch attestation alone is not sufficient to
+remove that workflow-level block.
 
 The migration executor additionally refuses to proceed unless:
 - `ENVIRONMENT=production`;
@@ -133,19 +145,45 @@ GraphQL responses. Tests cover exact deployment ID and SHA matching,
 successful removal and stopped-instance verification, fail-closed behavior
 when an unexpected deployment is active, fail-closed SHA mismatch, a running
 instance timeout, rollback eligibility, and post-rollback health verification.
-CI tests do not call Railway and do not mutate production. They explicitly
-assert that deployment removal and rollback stop before their respective
-mutations while the live API contracts remain unverified.
+CI tests do not call Railway and do not mutate production. They verify that
+missing drain/stop attestations, an unexpected active deployment ID, a commit
+mismatch, missing rollback eligibility, an incomplete instance stop, or an
+empty instance list prevents the stop from being accepted. Live production
+operations remain separately protected and are not exercised by CI.
 
 ## Still outside this PR
 
 Merging this PR does not run any workflow or authorize a production operation.
-Before any future migration dispatch, first validate Railway GraphQL read
-and mutation schemas without changing production, establish observable
-provider/queue drain evidence, and prove restoration semantics in a non-
-production environment or an explicitly approved isolated test. Then update
-these hard-disabled guards in a separate reviewed change. Also supply the exact
+Before enabling the production migration job, establish observable
+provider/queue drain evidence, prove the exact deployment restoration path in a
+non-production environment or an explicitly approved isolated test, and
+resolve the backup-recovery gate. The current workflow remains hard-disabled
+until those separate prerequisites are satisfied. Also supply the exact
 live deployment SHA explicitly: the migration workflow intentionally has no
 stale default. The application and worker share one deployment; SIGTERM and a
 configured draining window are not accepted as proof that in-flight work has
 finished.
+
+
+## Combined-service downtime stop control
+
+The current production topology runs API and worker in one Railway deployment.
+The approved maintenance path therefore removes that exact deployment and
+accepts API downtime; it does not pretend that a separate worker replica exists.
+Before the mutation, the guard requires both explicit operator attestations
+(`CONFIRM_UPSTREAM_WORK_DRAINED=true` and
+`AUTHORIZE_APP_WORKER_STOP=true`) and a rollback-eligible exact deployment.
+After the mutation, only Railway's terminal deployment state plus per-instance
+STOPPED status constitutes control-plane stop evidence. SQL heartbeat and
+outreach snapshots remain an independent second gate.
+
+The executor must not infer that queued jobs or provider requests drained merely
+because the API/worker container stopped. The upstream drain attestation is a
+separate operational prerequisite. A successful stop does not itself authorize
+migration: the production producer pause, read-only quiescence checker, backup
+recovery gate, exact Alembic graph, database identity, and protected environment
+approval must all pass before DDL.
+
+Railway's deployment removal API is not a graceful worker-only pause. It stops
+the whole combined deployment, so API downtime is expected. Do not run this
+control while a user-facing maintenance window has not been announced.
