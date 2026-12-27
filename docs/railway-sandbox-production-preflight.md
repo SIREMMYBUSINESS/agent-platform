@@ -15,7 +15,7 @@ This runbook describes the manual, read-only production database check implement
 - The protected GitHub secret remains named `RAILWAY_TOKEN` for the existing
   GraphQL scripts, which send it as an HTTP Bearer token. For this workspace-token
   configuration, the preflight workflow maps that secret to the SDK's documented
-  `RAILWAY_API_TOKEN` variable and supplies the exact `RAILWAY_ENVIRONMENT_ID`.
+  `RAILWAY_API_TOKEN` variable and supplies the exact `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID`.
   It deliberately leaves the SDK's `RAILWAY_TOKEN` variable unset because that
   variable is interpreted as a project token and takes precedence.
 - The pinned Railway Sandbox SDK (`railway@3.23.1`) supports account/workspace
@@ -44,7 +44,7 @@ This runbook describes the manual, read-only production database check implement
 - GraphQL deployment stop, restoration, and token-diagnostic scripts keep using
   the protected `RAILWAY_TOKEN` secret as a Bearer token. No token value is logged.
 - Railway CLI workspace-level operations receive the same protected secret under
-  `RAILWAY_API_TOKEN`, with `RAILWAY_ENVIRONMENT_ID` set explicitly. Do not set
+  `RAILWAY_API_TOKEN`, with both `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` set explicitly. Do not set
   both CLI token variables in one process.
 - The `railwayapp/config` GitHub Action explicitly requires a project token.
   Its read-only IaC plan therefore uses a separate `RAILWAY_PROJECT_TOKEN` secret
@@ -60,7 +60,7 @@ This runbook describes the manual, read-only production database check implement
    approval.
 2. Confirm `RAILWAY_TOKEN` is present as a secret available to that environment
    and is the intended workspace token.
-3. Confirm the protected `RAILWAY_ENVIRONMENT_ID` constant in the workflow matches
+3. Confirm the protected `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` constants in the workflow match
    the exact `LEADCLOSE.AI / deployment` environment.
 4. Confirm the existing Railway service names and variable references remain
    `Postgres.DATABASE_URL`, `agent-platform.DATABASE_SSL_ROOT_CERT_B64`, and
