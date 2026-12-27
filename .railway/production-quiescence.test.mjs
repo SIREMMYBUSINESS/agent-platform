@@ -143,3 +143,53 @@ test("refuses downtime when exact deployment is not rollback-eligible", async ()
   );
   assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
 });
+
+
+test("surfaces sanitized Railway GraphQL diagnostics and trace ID before any stop mutation", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const calls = [];
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push(body.query);
+    return Response.json({
+      errors: [{
+        message: "Permission denied for deploymentRemove",
+        extensions: { code: "FORBIDDEN", token: "must-not-be-logged" },
+      }],
+    }, { headers: { "x-railway-request-id": "req-test-123" } });
+  };
+  await assert.rejects(
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl, ...approved,
+    }),
+    (error) => {
+      assert.match(error.message, /FORBIDDEN/);
+      assert.match(error.message, /Permission denied for deploymentRemove/);
+      assert.match(error.message, /req-test-123/);
+      assert.doesNotMatch(error.message, /unit-test-token|must-not-be-logged/);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
+});
+
+test("includes bounded HTTP failure detail and request ID without exposing bearer credentials", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const fetchImpl = async () => new Response(
+    "Bearer unit-test-token rejected by gateway",
+    { status: 403, headers: { "x-request-id": "http-req-403" } },
+  );
+  await assert.rejects(
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl, ...approved,
+    }),
+    (error) => {
+      assert.match(error.message, /status=403/);
+      assert.match(error.message, /http-req-403/);
+      assert.match(error.message, /Bearer \[REDACTED\]/);
+      assert.doesNotMatch(error.message, /unit-test-token/);
+      return true;
+    },
+  );
+});
