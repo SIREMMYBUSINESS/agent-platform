@@ -57,7 +57,8 @@ All boolean authorization/precondition inputs default to false; the deployment I
    measurable drain protocol is still required before deployment removal can
    be enabled.
 3. `authorize_app_worker_stop`: explicit authorization to remove the exact
-   combined production API/worker deployment after ID and commit verification.
+   combined production API/worker deployment after ID, commit, and rollback-
+   eligibility verification. This includes planned API downtime.
 4. `authorize_production_migration`: explicit authorization for the one-shot
    production migration, which runs only after quiescence is independently
    verified.
@@ -70,11 +71,13 @@ additional approval gate. Never weaken or bypass those protection rules.
 
 ## Runtime guard rails
 
-The read-only prechecks verify the deployment ID and commit SHA, but the
-mutation gate is deliberately hard-disabled. The current code does not claim
-that Railway has stopped the deployment or drained provider/queue work. It
-must not proceed to migration until the live GraphQL contract, instance-state
-semantics, and operational drain procedure have been independently validated.
+The stop controller now implements Railway's documented deployment-removal
+mutation and polls the documented deployment/instance state fields. This code
+is covered by mocked contract tests, not a live production mutation. The
+workflow's migration job remains hard-disabled until the measured upstream
+producer/provider drain procedure, backup-recovery gate, and restoration path
+are independently proven. A dispatch attestation alone is not sufficient to
+remove that workflow-level block.
 
 The migration executor additionally refuses to proceed unless:
 - `ENVIRONMENT=production`;
@@ -151,11 +154,11 @@ operations remain separately protected and are not exercised by CI.
 ## Still outside this PR
 
 Merging this PR does not run any workflow or authorize a production operation.
-Before any future migration dispatch, first validate Railway GraphQL read
-and mutation schemas without changing production, establish observable
-provider/queue drain evidence, and prove restoration semantics in a non-
-production environment or an explicitly approved isolated test. Then update
-these hard-disabled guards in a separate reviewed change. Also supply the exact
+Before enabling the production migration job, establish observable
+provider/queue drain evidence, prove the exact deployment restoration path in a
+non-production environment or an explicitly approved isolated test, and
+resolve the backup-recovery gate. The current workflow remains hard-disabled
+until those separate prerequisites are satisfied. Also supply the exact
 live deployment SHA explicitly: the migration workflow intentionally has no
 stale default. The application and worker share one deployment; SIGTERM and a
 configured draining window are not accepted as proof that in-flight work has
