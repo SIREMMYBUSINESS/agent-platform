@@ -26,6 +26,9 @@ from app.services.outreach_execution import (
     OutreachConflict, OutreachNotEligible, OutreachNotFound, RateLimitExceeded,
 )
 from app.services.recipient_selection import RecipientSelectionError
+from app.services.outreach_submission_gate import (
+    OutreachSubmissionsPaused, is_outreach_producer_request, submissions_enabled,
+)
 
 from app.config import settings
 from app.schemas import InboundRequest, InboundResponse, QueuedInboundRequest, RuntimeConfigurationResponse
@@ -67,6 +70,19 @@ from uuid import uuid4
 configure_structured_logging(settings.log_level)
 app = FastAPI(title=settings.app_name)
 app.add_middleware(ObservabilityMiddleware)
+
+
+@app.middleware("http")
+async def outreach_submission_pause(request: Request, call_next):
+    """Reject every classified outreach producer path while the global switch is off."""
+    if (not submissions_enabled()
+            and is_outreach_producer_request(request.method, request.url.path)):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Outreach submissions are temporarily paused"},
+            headers={"Retry-After": "300", "Cache-Control": "no-store"},
+        )
+    return await call_next(request)
 
 
 def combined_cors_origins(
