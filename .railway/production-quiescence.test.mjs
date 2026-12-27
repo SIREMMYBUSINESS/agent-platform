@@ -26,7 +26,7 @@ function mockFetch({
     }
     if (body.query.includes("query DeploymentBeforeStop")) {
       return Response.json({ data: { deployment: {
-        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit },
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback: true,
       } } });
     }
     if (body.query.includes("mutation RemoveExactDeployment")) {
