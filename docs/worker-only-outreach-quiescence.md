@@ -26,7 +26,8 @@ The application now has a fail-closed `OUTREACH_SUBMISSIONS_ENABLED` setting.
 It defaults to `false` when absent. The HTTP gate rejects write requests for
 campaign creation/activation, recipient selection, message scheduling and
 execution, enrollment, triggering, replies, retry/reconciliation, outbound
-voice calls, and vertical overdue-outreach enrollment. It returns HTTP 503 with
+voice calls, human outbound SMS composition, and vertical overdue-outreach
+enrollment. It returns HTTP 503 with
 `Retry-After: 300`; read paths, campaign pause/archive, and delivery-state
 callbacks remain available. The durable queue service independently rejects
 new `outreach` domain enqueue operations before database access. Regression
