@@ -187,7 +187,7 @@ test("includes bounded HTTP failure detail and request ID without exposing beare
     (error) => {
       assert.match(error.message, /status=403/);
       assert.match(error.message, /http-req-403/);
-      assert.match(error.message, /Bearer \\[REDACTED\\]/);
+      assert.match(error.message, /Bearer \[REDACTED\]/);
       assert.doesNotMatch(error.message, /unit-test-token/);
       return true;
     },
