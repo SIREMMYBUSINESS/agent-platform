@@ -3,15 +3,13 @@ import { readFileSync } from "node:fs";
 import { Sandbox } from "railway";
 
 const fail = (message) => {
-  console.error(\`PRODUCTION_MIGRATION_SANDBOX=FAIL: \${message}\`);
+  console.error("PRODUCTION_MIGRATION_SANDBOX=FAIL: " + message);
   process.exitCode = 1;
 };
 
-for (const key of ["AUTHORIZE_PRODUCTION_MIGRATION"]) {
-  if (process.env[key] !== "true") {
-    fail(\`Required workflow gate \${key} was not true.\`);
-    process.exit(1);
-  }
+if (process.env.AUTHORIZE_PRODUCTION_MIGRATION !== "true") {
+  fail("Required workflow gate AUTHORIZE_PRODUCTION_MIGRATION was not true.");
+  process.exit(1);
 }
 if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
@@ -35,11 +33,11 @@ try {
     networkIsolation: "PRIVATE",
     idleTimeoutMinutes: 10,
     env: {
-      DATABASE_URL: "\${{Postgres.DATABASE_URL}}",
+      DATABASE_URL: "${{Postgres.DATABASE_URL}}",
       PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
       PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
-      DATABASE_SSL_ROOT_CERT_B64: "\${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
-      WORKSPACE_SESSION_DIGEST_KEY: "\${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
+      DATABASE_SSL_ROOT_CERT_B64: "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
+      WORKSPACE_SESSION_DIGEST_KEY: "${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
       ENVIRONMENT: "production",
       DEPLOYMENT_REGION_ID: "eu-west-1",
       DATABASE_REGION_ID: "eu-west-1",
@@ -77,8 +75,8 @@ try {
     throw new Error("Could not transfer exact production release source.");
   }
 
-  // Use the reviewed workflow-tooling executor AND preflight checker, not
-  // stale copies from the deployed release commit.
+  // The checker and executor must come from this reviewed workflow branch,
+  // not stale copies of the same files in the deployed release.
   const checker = readFileSync("scripts/production_migration_preflight.py");
   const checkerTransfer = sandbox.exec(
     "mkdir -p /app/scripts && cat > /app/scripts/production_migration_preflight.py",
@@ -162,7 +160,7 @@ try {
   if (sandbox) {
     try {
       await sandbox.destroy();
-      console.log("Railway sandbox destroyed.");
+      console.log("Railway Sandbox destroyed.");
     } catch {
       failed = true;
       fail("Sandbox cleanup could not be confirmed; inspect Railway Sandboxes before any retry.");
