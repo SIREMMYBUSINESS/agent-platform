@@ -93,6 +93,7 @@ jobs:
       - name: Validate workspace-token environment contract
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
 
@@ -101,6 +102,7 @@ jobs:
           # Map the protected workspace-token secret to the SDK's documented
           # account/workspace variable; do not set RAILWAY_TOKEN in this process.
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: node .railway/production-preflight-sandbox.mjs
 
