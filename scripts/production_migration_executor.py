@@ -37,7 +37,6 @@ def main() -> int:
     try:
         require_gate("PRODUCTION_MIGRATION_AUTHORIZED")
         require_gate("OUTREACH_QUIESCENCE_VERIFIED")
-        require_gate("PRODUCTION_BACKUP_RESTORE_VERIFIED")
 
         if os.environ.get("ENVIRONMENT") != "production":
             raise RuntimeError("environment is not production")

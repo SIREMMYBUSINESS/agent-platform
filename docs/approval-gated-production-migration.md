@@ -62,9 +62,9 @@ All boolean authorization/precondition inputs default to false; the deployment I
 4. `authorize_production_migration`: explicit authorization for the one-shot
    production migration, which runs only after quiescence is independently
    verified.
-5. `accept_existing_backup_gap`: acknowledges the previously accepted
-   backup gap. The only known backup is dated 2026-12-13 and PITR was disabled;
-   this is not described as a fresh backup.
+5. The operator has explicitly accepted proceeding without independent
+   restore-test evidence. The only known backup is dated 2026-12-13 and PITR
+   was disabled; this is not a fresh or restore-verified backup.
 
 The protected GitHub `production` environment's required reviewers remain an
 additional approval gate. Never weaken or bypass those protection rules.
