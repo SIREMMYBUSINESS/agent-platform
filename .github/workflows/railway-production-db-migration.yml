@@ -164,6 +164,7 @@ jobs:
         working-directory: workflow-tooling
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
