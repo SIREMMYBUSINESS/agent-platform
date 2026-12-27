@@ -97,7 +97,7 @@ jobs:
 
       - name: Run mocked Railway quiescence guard tests
         working-directory: workflow-tooling
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
 
   production-migration:
     name: Protected combined-service stop and one-shot migration
