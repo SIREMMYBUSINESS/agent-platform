@@ -17,6 +17,8 @@ on:
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
+      - ".github/workflows/railway-credential-verification.yml"
+      - "docs/environment-and-railway-credentials.md"
       - "docs/approval-gated-production-migration.md"
       - "docs/worker-only-outreach-quiescence.md"
       - "scripts/verify_outreach_quiescence.py"
