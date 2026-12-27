@@ -308,8 +308,8 @@ def test_postgres_duplicate_index_cleanup_uses_concurrent_drops_and_is_reversibl
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(config, "0046_redundant_index_cleanup", sql=True)
     upgrade_sql = capsys.readouterr().out.lower()
-    assert "drop index concurrently if exists public.ix_businesses_tenant_id" in upgrade_sql
-    assert "drop index concurrently if exists public.ix_contact_channel_consents_lookup" in upgrade_sql
+    assert "drop index concurrently if exists ix_businesses_tenant_id" in upgrade_sql
+    assert "drop index concurrently if exists ix_contact_channel_consents_lookup" in upgrade_sql
     assert "drop constraint uq_businesses_tenant_id" not in upgrade_sql
     assert "drop constraint uq_contact_channel_consent_scope" not in upgrade_sql
 
@@ -318,8 +318,8 @@ def test_postgres_duplicate_index_cleanup_uses_concurrent_drops_and_is_reversibl
     )
     downgrade_sql = capsys.readouterr().out.lower()
     assert "create index concurrently if not exists ix_businesses_tenant_id" in downgrade_sql
-    assert "on public.businesses (tenant_id, id)" in downgrade_sql
+    assert "on businesses (tenant_id, id)" in downgrade_sql
     assert "create index concurrently if not exists ix_contact_channel_consents_lookup" in downgrade_sql
-    assert "on public.contact_channel_consents (tenant_id, business_id, contact_id, channel)" in downgrade_sql
+    assert "on contact_channel_consents (tenant_id, business_id, contact_id, channel)" in downgrade_sql
 
 
