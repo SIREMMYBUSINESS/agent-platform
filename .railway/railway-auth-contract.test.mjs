@@ -31,6 +31,17 @@ test("rejects RAILWAY_TOKEN ambiguity because CLI and SDK prioritize it", () => 
   );
 });
 
+test("rejects missing or incorrect project ID", () => {
+  assert.throws(
+    () => assertWorkspaceTokenEnvironment({ ...valid, RAILWAY_PROJECT_ID: "" }),
+    /RAILWAY_PROJECT_ID must identify/,
+  );
+  assert.throws(
+    () => assertWorkspaceTokenEnvironment({ ...valid, RAILWAY_PROJECT_ID: "wrong" }),
+    /RAILWAY_PROJECT_ID must identify/,
+  );
+});
+
 test("rejects missing or incorrect environment ID", () => {
   assert.throws(
     () => assertWorkspaceTokenEnvironment({ ...valid, RAILWAY_ENVIRONMENT_ID: "" }),
