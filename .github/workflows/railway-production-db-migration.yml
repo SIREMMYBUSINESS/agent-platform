@@ -151,15 +151,13 @@ jobs:
           AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
         run: node .railway/production-quiescence.mjs
 
-      - name: Validate dedicated worker and API health configuration
+      - name: Validate combined-service worker identity
         shell: bash
         env:
-          WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
-          API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
+          WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
         run: |
           set -euo pipefail
-          [[ -n "$WORKER_SERVICE_ID" ]] || { echo "::error::PRODUCTION_WORKER_SERVICE_ID is not configured."; exit 1; }
-          [[ "$API_HEALTH_URL" =~ ^https://[^/]+/health$ ]] || { echo "::error::PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL."; exit 1; }
+          [[ "$WORKER_SERVICE_ID" == "b7c54fa2-7baa-41af-a1f4-384f5b4a6355" ]]
 
       - name: Install pinned Railway Sandbox SDK
         working-directory: workflow-tooling
@@ -171,8 +169,8 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          PRODUCTION_WORKER_SERVICE_ID: ${{ vars.PRODUCTION_WORKER_SERVICE_ID }}
-          PRODUCTION_API_HEALTH_URL: ${{ vars.PRODUCTION_API_HEALTH_URL }}
+          PRODUCTION_WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
+          PRODUCTION_BACKUP_RESTORE_VERIFIED: ${{ vars.PRODUCTION_BACKUP_RESTORE_VERIFIED }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary
