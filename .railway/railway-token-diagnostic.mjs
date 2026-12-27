@@ -29,9 +29,9 @@ function assert(condition, message) {
 function safeText(value, token) {
   return String(value ?? "")
     .split(token || "\u0000").join("[REDACTED]")
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
-    .replace(/(token|secret|password|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
-    .replace(/[\\r\\n]+/g, " ")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/(token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
+    .replace(/[\r\n]+/g, " ")
     .slice(0, 500);
 }
 
