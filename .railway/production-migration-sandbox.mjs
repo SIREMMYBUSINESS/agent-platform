@@ -15,12 +15,12 @@ if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
   process.exit(1);
 }
-if (process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED !== "true") {\n  fail("PRODUCTION_BACKUP_RESTORE_VERIFIED must be true before the production service is stopped.");\n  process.exit(1);\n}\nif (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
-  fail("PRODUCTION_WORKER_SERVICE_ID is required.");
+if (process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED !== "true") {
+  fail("PRODUCTION_BACKUP_RESTORE_VERIFIED must be true before the production service is stopped.");
   process.exit(1);
 }
-if (!/^https:\/\/[^/]+\/health$/.test(process.env.PRODUCTION_API_HEALTH_URL || "")) {
-  fail("PRODUCTION_API_HEALTH_URL must be a configured HTTPS /health URL.");
+if (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
+  fail("PRODUCTION_WORKER_SERVICE_ID is required.");
   process.exit(1);
 }
 
@@ -35,14 +35,14 @@ try {
     env: {
       DATABASE_URL: "${{Postgres.DATABASE_URL}}",
       PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
-      PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
       DATABASE_SSL_ROOT_CERT_B64: "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
       WORKSPACE_SESSION_DIGEST_KEY: "${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
       ENVIRONMENT: "production",
       DEPLOYMENT_REGION_ID: "eu-west-1",
       DATABASE_REGION_ID: "eu-west-1",
       TENANT_REGION_ROUTING_ENABLED: "false",
-      PRODUCTION_MIGRATION_AUTHORIZED: process.env.AUTHORIZE_PRODUCTION_MIGRATION,\n      PRODUCTION_BACKUP_RESTORE_VERIFIED: process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED,
+      PRODUCTION_MIGRATION_AUTHORIZED: process.env.AUTHORIZE_PRODUCTION_MIGRATION,
+      PRODUCTION_BACKUP_RESTORE_VERIFIED: process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED,
       PRODUCTION_RELEASE_COMMIT: process.env.RELEASE_COMMIT,
       PYTHONDONTWRITEBYTECODE: "1",
       PYTHONUNBUFFERED: "1",
