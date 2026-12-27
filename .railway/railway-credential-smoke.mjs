@@ -18,7 +18,7 @@ export async function runSandboxCredentialSmoke({ SandboxClass = Sandbox, env = 
       networkIsolation: "PRIVATE",
       idleTimeoutMinutes: 5,
     });
-    const result = await sandbox.exec("sh -lc 'printf "RAILWAY_SANDBOX_SMOKE=PASS\\n"'", {
+    const result = await sandbox.exec("sh -lc 'echo RAILWAY_SANDBOX_SMOKE=PASS'", {
       timeoutSec: 30,
       maxOutputBytes: 1024,
     });
