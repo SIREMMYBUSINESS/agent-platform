@@ -102,9 +102,8 @@ jobs:
   production-migration:
     name: Protected combined-service stop and one-shot migration
     needs: source-graph
-    # Keep disabled until the measurable upstream/provider drain procedure,
-    # independently verified backup recovery, and exact restoration path pass review.
-    if: ${{ false }}
+    # Manual dispatch plus protected production-environment approval. The
+    # operator has explicitly accepted the existing backup-recovery gap.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: production
@@ -133,13 +132,11 @@ jobs:
           CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
           AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          PRODUCTION_BACKUP_RESTORE_VERIFIED: ${{ vars.PRODUCTION_BACKUP_RESTORE_VERIFIED }}
         run: |
           set -euo pipefail
           [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" == "true" ]] || { echo "::error::Upstream/provider drain confirmation is required."; exit 1; }
           [[ "$AUTHORIZE_APP_WORKER_STOP" == "true" ]] || { echo "::error::Explicit combined API/worker stop authorization is required."; exit 1; }
           [[ "$AUTHORIZE_PRODUCTION_MIGRATION" == "true" ]] || { echo "::error::Explicit migration authorization is required."; exit 1; }
-          [[ "$PRODUCTION_BACKUP_RESTORE_VERIFIED" == "true" ]] || { echo "::error::Independent backup restore verification is required before service downtime."; exit 1; }
 
       - name: Stop exact combined API/worker deployment and verify all instances stopped
         working-directory: workflow-tooling
@@ -170,7 +167,6 @@ jobs:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
           PRODUCTION_WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
-          PRODUCTION_BACKUP_RESTORE_VERIFIED: ${{ vars.PRODUCTION_BACKUP_RESTORE_VERIFIED }}
         run: node .railway/production-migration-sandbox.mjs
 
       - name: Record safety boundary
@@ -178,11 +174,11 @@ jobs:
         run: |
           {
             echo "### Production migration executor"
-            echo "- Deployment removal: intentionally disabled pending independent Railway GraphQL contract validation"
-            echo "- Migration: blocked before Sandbox creation until stop and drain controls are reviewed"
-            echo "- Execution location: private ephemeral Railway Sandbox (not reached)"
+            echo "- Deployment removal: attempted only for the exact SHA-pinned deployment after operator drain/stop attestations"
+            echo "- Migration: attempted only after Railway confirms all deployment instances STOPPED and read-only outreach quiescence passes"
+            echo "- Execution location: private ephemeral Railway Sandbox"
             echo "- Persistent Railway service or volume created: no"
-            echo "- Postgres stopped or modified by quiescence step: no"
+            echo "- Postgres stopped by quiescence step: no; migration modifies Postgres only after preflight"
             echo "- Target: exact Alembic revision 0046_redundant_index_cleanup"
             echo "- Automatic retry or downgrade: no"
             echo "- Restoration: separate protected workflow; no automatic restore"
