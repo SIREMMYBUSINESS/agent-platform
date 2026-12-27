@@ -67,6 +67,23 @@ prove worker/provider health. Use `/ready` and `/health/components` for those
 dependency checks. Saved Railway variables take effect in a new deployment;
 editing them with `--skip-deploys` does not change an already running process.
 
+## Outreach producer pause
+
+Both API and worker services must receive the same explicit
+`OUTREACH_SUBMISSIONS_ENABLED` value. The setting defaults to `false` when
+missing. Use `true` only during normal operations; set it to `false` on both
+services before a maintenance drain. The API rejects known campaign, outbound
+voice, and vertical-outreach producer writes with HTTP 503 and a retry hint.
+The PostgreSQL-backed queue boundary independently refuses new outreach-domain
+enqueue operations. Reads, campaign pause/archive operations, and provider
+delivery-state callbacks remain available.
+
+The flag does not cancel queued tasks or interrupt an in-flight provider call.
+After verifying the pause, stop only the dedicated worker service and prove
+its zero-replica state while the API remains healthy. Never use the flag alone
+as evidence of worker quiescence. Missing flag configuration blocks submissions;
+there is no implicit production allow.
+
 ## Separate API and worker services
 
 After the Regional safety checks pass and an isolated Railway staging
