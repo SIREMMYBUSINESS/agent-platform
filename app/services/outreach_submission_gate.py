@@ -33,6 +33,8 @@ def is_outreach_producer_request(method: str, path: str) -> bool:
         return True
     if normalized == "/voice/calls":
         return True
+    if "/conversations/" in normalized and normalized.endswith("/sms"):
+        return True
     if normalized.endswith("/vertical-outreach/enroll-overdue"):
         return True
     return False
