@@ -14,5 +14,6 @@ os.environ.update(
         "DATABASE_URL": "postgresql://localhost:5432/agent_platform",
         "WORKSPACE_SESSION_DIGEST_KEY": "11" * 32,
         "REDIS_URL": "redis://localhost:6379/0",
+        "OUTREACH_SUBMISSIONS_ENABLED": "true",
     }
 )
