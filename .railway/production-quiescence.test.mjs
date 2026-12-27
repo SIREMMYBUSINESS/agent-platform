@@ -16,11 +16,13 @@ function mockFetch({
   }],
 } = {}) {
   const calls = [];
+  const requests = [];
   let removed = false;
   let verifyIndex = 0;
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
     calls.push(body.query);
+    requests.push(body);
     if (body.query.includes("query ActiveDeployment")) {
       const node = { id: activeId, status: "SUCCESS", meta: { commitHash: activeSha } };
       return Response.json({ data: { deployments: { edges: [{ node }] } } });
@@ -41,7 +43,7 @@ function mockFetch({
     }
     throw new Error("Unexpected GraphQL query");
   };
-  return { fetchImpl, calls };
+  return { fetchImpl, calls, requests };
 }
 
 const approved = {
@@ -65,7 +67,7 @@ test("requires explicit drain and stop authorization before any Railway query", 
 
 test("removes only the exact active deployment and waits for terminal stopped state", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
-  const { fetchImpl, calls } = mockFetch({
+  const { fetchImpl, calls, requests } = mockFetch({
     deploymentStates: [
       { status: "REMOVING", deploymentStopped: false, instances: [{ id: "instance-1", status: "REMOVING" }] },
       { status: "REMOVED", deploymentStopped: true, instances: [{ id: "instance-1", status: "STOPPED" }] },
@@ -74,6 +76,10 @@ test("removes only the exact active deployment and waits for terminal stopped st
   const result = await stopAndVerify({
     deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, ...approved,
   });
+  assert.equal(requests[0].variables.input.projectId, "0f05f0c4-d65b-4241-ae61-9df34932f86c");
+  assert.equal(requests[0].variables.input.environmentId, "b5878aaf-6cf0-4c5f-8d50-4c89e485cbed");
+  assert.equal(requests[0].variables.input.serviceId, "b7c54fa2-7baa-41af-a1f4-384f5b4a6355");
+  assert.equal("status" in requests[0].variables.input, false);
   assert.equal(result.status, "REMOVED");
   assert.equal(result.deployment_stopped, true);
   assert.equal(result.api_downtime_expected, true);
