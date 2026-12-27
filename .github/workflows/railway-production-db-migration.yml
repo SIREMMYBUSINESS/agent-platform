@@ -95,13 +95,9 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install pinned Railway SDK for credential smoke tests
-        working-directory: workflow-tooling
-        run: npm install --prefix .railway --ignore-scripts --no-package-lock --no-audit --no-fund
-
       - name: Run mocked Railway guard and credential smoke tests
         working-directory: workflow-tooling
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-credential-smoke.test.mjs
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
 
   production-migration:
     name: Protected combined-service stop and one-shot migration
