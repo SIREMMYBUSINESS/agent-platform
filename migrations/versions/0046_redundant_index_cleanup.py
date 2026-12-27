@@ -19,10 +19,10 @@ def upgrade() -> None:
     # autocommit_block commits the migration transaction around this DDL.
     with op.get_context().autocommit_block():
         op.execute(
-            "DROP INDEX CONCURRENTLY IF EXISTS public.ix_businesses_tenant_id"
+            "DROP INDEX CONCURRENTLY IF EXISTS ix_businesses_tenant_id"
         )
         op.execute(
-            "DROP INDEX CONCURRENTLY IF EXISTS public.ix_contact_channel_consents_lookup"
+            "DROP INDEX CONCURRENTLY IF EXISTS ix_contact_channel_consents_lookup"
         )
 
 
@@ -31,9 +31,9 @@ def downgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute(
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_businesses_tenant_id "
-            "ON public.businesses (tenant_id, id)"
+            "ON businesses (tenant_id, id)"
         )
         op.execute(
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_contact_channel_consents_lookup "
-            "ON public.contact_channel_consents (tenant_id, business_id, contact_id, channel)"
+            "ON contact_channel_consents (tenant_id, business_id, contact_id, channel)"
         )
