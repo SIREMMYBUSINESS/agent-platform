@@ -26,6 +26,7 @@ from app.services.outreach_submission_gate import (
         ("POST", "/campaigns/123/trigger"),
         ("POST", "/campaigns/123/replies"),
         ("POST", "/voice/calls"),
+        ("POST", "/businesses/biz/conversations/conv/sms"),
         ("POST", "/businesses/biz/vertical-outreach/enroll-overdue"),
     ],
 )
