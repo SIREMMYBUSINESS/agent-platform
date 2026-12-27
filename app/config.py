@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     worker_bootstrap_module: str | None = None
     cors_allowed_origins: list[str] = Field(default_factory=list)
     workflow_dry_run: bool = False
+    # Global maintenance switch; absent configuration blocks new outreach submissions.
+    outreach_submissions_enabled: bool = False
     # Staging-only human SMS composer; remains disabled unless explicitly enabled.
     conversation_sms_composer_enabled: bool = False
     optimization_min_sample_size: int = Field(default=30, ge=2, le=100000)
