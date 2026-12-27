@@ -129,6 +129,15 @@ app.include_router(staff_availability_router)
 app.include_router(public_demo_chat_router)
 
 
+@app.exception_handler(OutreachSubmissionsPaused)
+async def outreach_submissions_paused_handler(request: Request, exc: OutreachSubmissionsPaused) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Outreach submissions are temporarily paused"},
+        headers={"Retry-After": "300", "Cache-Control": "no-store"},
+    )
+
+
 @app.exception_handler(AuthorizationError)
 async def authorization_error_handler(request: Request, exc: AuthorizationError) -> JSONResponse:
     return JSONResponse(status_code=403, content={"detail": "Access denied"})
