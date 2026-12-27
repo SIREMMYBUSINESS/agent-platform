@@ -2,7 +2,7 @@
 
 This command is only intended to run inside the ephemeral, private Railway
 Sandbox created by the protected GitHub Actions workflow. It never pauses or
-resumes the application service and never performs automatic rollback/retry.
+resumes the application service and it never performs automatic rollback/retry.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 START_REVISION = "0029_single_worker_heartbeat"
-TARGET_REVISION = "0045_public_demo_chat"
+TARGET_REVISION = "0046_redundant_index_cleanup"
 EXPECTED_DATABASE = "railway"
 EXPECTED_ROLE = "postgres"
 EXPECTED_SCHEMA = "public"
-LOCK_KEY = (17012026, 45)
+LOCK_KEY = (17012026, 46)
 
 
 def require_gate(name: str) -> None:
@@ -37,9 +37,6 @@ def main() -> int:
     try:
         require_gate("PRODUCTION_MIGRATION_AUTHORIZED")
         require_gate("OUTREACH_QUIESCENCE_VERIFIED")
-        # This is a positive restore-rehearsal proof, never an acceptance of a gap.
-        # The migration workflow remains disabled until a verified proof source
-        # is wired into the protected production environment.
         require_gate("PRODUCTION_BACKUP_RESTORE_VERIFIED")
 
         if os.environ.get("ENVIRONMENT") != "production":
@@ -55,8 +52,6 @@ def main() -> int:
         if not re.fullmatch(r"[0-9a-f]{40}", release_commit):
             raise RuntimeError("release commit must be a full lowercase SHA")
 
-        # Apply the same strict TLS and secret-file handling as the existing
-        # read-only preflight before importing application settings.
         from app.runtime_entry import (
             materialize_database_ssl_root_cert,
             materialize_database_url,
@@ -78,9 +73,7 @@ def main() -> int:
             settings.database_url, connect_timeout=10, autocommit=True
         )
         with lock_connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_try_advisory_lock(%s, %s)", LOCK_KEY
-            )
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", LOCK_KEY)
             lock_acquired = bool(cursor.fetchone()[0])
         if not lock_acquired:
             raise RuntimeError("another guarded production migration holds the advisory lock")
@@ -107,7 +100,6 @@ def main() -> int:
 
         stage = "alembic-upgrade"
         config = Config(str(ROOT / "alembic.ini"))
-        # Deliberately name the exact reviewed target; never use "head".
         command.upgrade(config, TARGET_REVISION)
 
         stage = "post-migration-verification"
@@ -128,9 +120,24 @@ def main() -> int:
                 "SELECT COUNT(*) FROM tenants WHERE default_region_id IS NULL"
             )
             tenants_missing_default_region = int(cursor.fetchone()[0])
+
             required_tables = [
-                "tenant_database_assignment_audits",
+                "tenant_database_assignments",
+                "voice_number_routes",
+                "workspace_users",
+                "tenant_memberships",
+                "magic_link_challenges",
+                "auth_login_tickets",
+                "workspace_sessions",
+                "workspace_staff_mappings",
+                "workspace_staff_mapping_events",
+                "staff_weekly_schedules",
+                "staff_time_off",
+                "business_holidays",
+                "voice_transcription_consents",
+                "voice_call_captures",
                 "voice_call_turns",
+                "tenant_database_assignment_audits",
                 "outreach_delivery_attempts",
                 "public_demo_sessions",
                 "public_demo_messages",
@@ -148,6 +155,7 @@ def main() -> int:
             missing_tables = sorted(
                 name for name, present in table_presence.items() if not present
             )
+
             cursor.execute(
                 """
                 SELECT
@@ -160,10 +168,63 @@ def main() -> int:
                 (EXPECTED_SCHEMA,),
             )
             outreach_columns = cursor.fetchone()
+
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_index AS i
+                    JOIN pg_class AS idx ON idx.oid = i.indexrelid
+                    JOIN pg_namespace AS ns ON ns.oid = idx.relnamespace
+                    WHERE ns.nspname = %s
+                      AND idx.relname = 'ix_outreach_messages_delivery_lease'
+                      AND i.indisvalid AND i.indisready
+                )
+                """,
+                (EXPECTED_SCHEMA,),
+            )
+            outreach_lease_index_valid = bool(cursor.fetchone()[0])
+
             cursor.execute(
                 "SELECT COUNT(*) FROM outreach_messages WHERE status = 'sending'"
             )
             sending_outreach_rows = int(cursor.fetchone()[0])
+
+            cursor.execute(
+                """
+                SELECT idx.relname
+                FROM pg_class AS idx
+                JOIN pg_namespace AS ns ON ns.oid = idx.relnamespace
+                WHERE ns.nspname = %s
+                  AND idx.relname = ANY(%s)
+                """,
+                (
+                    EXPECTED_SCHEMA,
+                    ["ix_businesses_tenant_id", "ix_contact_channel_consents_lookup"],
+                ),
+            )
+            remaining_duplicate_indexes = sorted(row[0] for row in cursor.fetchall())
+
+            cursor.execute(
+                """
+                SELECT c.conname, c.contype, c.convalidated,
+                       COALESCE(i.indisvalid, false), COALESCE(i.indisready, false)
+                FROM pg_constraint AS c
+                JOIN pg_namespace AS ns ON ns.oid = c.connamespace
+                LEFT JOIN pg_index AS i ON i.indexrelid = c.conindid
+                WHERE ns.nspname = %s
+                  AND c.conname = ANY(%s)
+                """,
+                (
+                    EXPECTED_SCHEMA,
+                    ["uq_businesses_tenant_id", "uq_contact_channel_consent_scope"],
+                ),
+            )
+            unique_constraints = {
+                name: (kind, bool(validated), bool(index_valid), bool(index_ready))
+                for name, kind, validated, index_valid, index_ready
+                in cursor.fetchall()
+            }
 
         if after_identity != (EXPECTED_DATABASE, EXPECTED_ROLE, EXPECTED_SCHEMA):
             raise RuntimeError("database identity changed during migration")
@@ -175,10 +236,27 @@ def main() -> int:
             raise RuntimeError("tenant default-region verification failed")
         if missing_tables:
             raise RuntimeError("one or more expected post-migration tables are missing")
-        if outreach_columns != (1, 1):
-            raise RuntimeError("outreach provider/lease columns are missing")
+        if outreach_columns != (1, 1) or not outreach_lease_index_valid:
+            raise RuntimeError("outreach provider/lease columns or lease index are missing")
         if sending_outreach_rows:
             raise RuntimeError("outreach rows remain in sending state after migration")
+        if remaining_duplicate_indexes:
+            raise RuntimeError(
+                "redundant indexes remain after migration 0046: "
+                + ", ".join(remaining_duplicate_indexes)
+            )
+        for name in ("uq_businesses_tenant_id", "uq_contact_channel_consent_scope"):
+            state = unique_constraints.get(name)
+            if (
+                not state
+                or state[0] != "u"
+                or not state[1]
+                or not state[2]
+                or not state[3]
+            ):
+                raise RuntimeError(
+                    f"required unique constraint/backing index is missing or invalid: {name}"
+                )
 
         report = {
             "release_commit": release_commit,
@@ -191,7 +269,10 @@ def main() -> int:
             "tenants_missing_default_region": tenants_missing_default_region,
             "required_tables_present": table_presence,
             "outreach_provider_and_lease_columns_present": outreach_columns == (1, 1),
+            "outreach_lease_index_valid": outreach_lease_index_valid,
             "sending_outreach_rows": sending_outreach_rows,
+            "redundant_indexes_removed": not remaining_duplicate_indexes,
+            "unique_constraints_retained_and_valid": unique_constraints,
             "api_worker_paused_by_executor": False,
             "automatic_retry": False,
             "automatic_rollback": False,
@@ -201,8 +282,6 @@ def main() -> int:
         return 0
 
     except Exception as exc:
-        # Do not print exception text: DB/client exceptions can contain
-        # connection metadata. A failure is a stop condition, not a retry.
         print(
             f"PRODUCTION_MIGRATION=FAIL stage={stage} error_type={type(exc).__name__}",
             file=sys.stderr,
@@ -215,9 +294,7 @@ def main() -> int:
             if lock_acquired:
                 try:
                     with lock_connection.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT pg_advisory_unlock(%s, %s)", LOCK_KEY
-                        )
+                        cursor.execute("SELECT pg_advisory_unlock(%s, %s)", LOCK_KEY)
                 except Exception:
                     print(
                         "WARNING: advisory unlock failed; closing the PostgreSQL "
@@ -225,7 +302,6 @@ def main() -> int:
                         file=sys.stderr,
                         flush=True,
                     )
-                    # Closing the connection below releases the session lock.
             try:
                 lock_connection.close()
             except Exception:

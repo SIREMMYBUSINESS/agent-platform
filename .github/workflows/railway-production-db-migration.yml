@@ -74,11 +74,11 @@ jobs:
           set -euo pipefail
           heads="$(python -m alembic -c release-source/alembic.ini heads)"
           printf '%s\n' "$heads"
-          [[ "$heads" == "0045_public_demo_chat (head)" ]] || {
-            echo "::error::Expected exactly one head: 0045_public_demo_chat."
+          [[ "$heads" == "0046_redundant_index_cleanup (head)" ]] || {
+            echo "::error::Expected exactly one head: 0046_redundant_index_cleanup."
             exit 1
           }
-          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0046_redundant_index_cleanup
 
       - name: Set up Node.js for guard tests
         uses: actions/setup-node@v4
@@ -159,7 +159,7 @@ jobs:
             echo "- Execution location: private ephemeral Railway Sandbox (not reached)"
             echo "- Persistent Railway service or volume created: no"
             echo "- Postgres stopped or modified by quiescence step: no"
-            echo "- Target: exact Alembic revision 0045_public_demo_chat"
+            echo "- Target: exact Alembic revision 0046_redundant_index_cleanup"
             echo "- Automatic retry or downgrade: no"
             echo "- Restoration: separate protected workflow; no automatic restore"
           } >> "$GITHUB_STEP_SUMMARY"

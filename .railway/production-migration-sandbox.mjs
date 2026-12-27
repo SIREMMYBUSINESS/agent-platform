@@ -3,16 +3,13 @@ import { readFileSync } from "node:fs";
 import { Sandbox } from "railway";
 
 const fail = (message) => {
-  console.error(`PRODUCTION_MIGRATION_SANDBOX=FAIL: ${message}`);
+  console.error("PRODUCTION_MIGRATION_SANDBOX=FAIL: " + message);
   process.exitCode = 1;
 };
 
-const requiredTrue = ["AUTHORIZE_PRODUCTION_MIGRATION"];
-for (const key of requiredTrue) {
-  if (process.env[key] !== "true") {
-    fail(`Required workflow gate ${key} was not true.`);
-    process.exit(1);
-  }
+if (process.env.AUTHORIZE_PRODUCTION_MIGRATION !== "true") {
+  fail("Required workflow gate AUTHORIZE_PRODUCTION_MIGRATION was not true.");
+  process.exit(1);
 }
 if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
@@ -31,8 +28,6 @@ let sandbox;
 let failed = false;
 
 try {
-  // Secrets are resolved by Railway inside the Sandbox. They are never
-  // exported to the GitHub runner or printed in workflow logs.
   sandbox = await Sandbox.create({
     image: "python:3.12-slim",
     networkIsolation: "PRIVATE",
@@ -41,10 +36,8 @@ try {
       DATABASE_URL: "${{Postgres.DATABASE_URL}}",
       PRODUCTION_WORKER_SERVICE_ID: process.env.PRODUCTION_WORKER_SERVICE_ID,
       PRODUCTION_API_HEALTH_URL: process.env.PRODUCTION_API_HEALTH_URL,
-      DATABASE_SSL_ROOT_CERT_B64:
-        "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
-      WORKSPACE_SESSION_DIGEST_KEY:
-        "${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
+      DATABASE_SSL_ROOT_CERT_B64: "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
+      WORKSPACE_SESSION_DIGEST_KEY: "${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}",
       ENVIRONMENT: "production",
       DEPLOYMENT_REGION_ID: "eu-west-1",
       DATABASE_REGION_ID: "eu-west-1",
@@ -61,7 +54,6 @@ try {
   }
   console.log("Private Railway Sandbox created for one-shot migration.");
 
-  // Application code and migrations come from the exact deployed release SHA.
   const archive = execFileSync(
     "git",
     [
@@ -83,8 +75,20 @@ try {
     throw new Error("Could not transfer exact production release source.");
   }
 
-  // The executor itself is the reviewed workflow-tooling change in this PR,
-  // intentionally kept separate from the deployed application commit.
+  // The checker and executor must come from this reviewed workflow branch,
+  // not stale copies of the same files in the deployed release.
+  const checker = readFileSync("scripts/production_migration_preflight.py");
+  const checkerTransfer = sandbox.exec(
+    "mkdir -p /app/scripts && cat > /app/scripts/production_migration_preflight.py",
+    { cwd: "/tmp", stdin: true, timeoutSec: 30, maxOutputBytes: 8192 },
+  );
+  await checkerTransfer.stdin.write(checker);
+  await checkerTransfer.stdin.end();
+  const checkerResult = await checkerTransfer;
+  if (checkerResult.exitCode !== 0 || checkerResult.timedOut) {
+    throw new Error("Could not transfer the reviewed read-only migration checker.");
+  }
+
   const executor = readFileSync("scripts/production_migration_executor.py");
   const executorTransfer = sandbox.exec(
     "mkdir -p /app/scripts && cat > /app/scripts/production_migration_executor.py",
@@ -97,15 +101,15 @@ try {
     throw new Error("Could not transfer the reviewed one-shot executor.");
   }
 
-  const checker = readFileSync("scripts/verify_outreach_quiescence.py");
-  const checkerTransfer = sandbox.exec(
+  const quiescenceChecker = readFileSync("scripts/verify_outreach_quiescence.py");
+  const quiescenceTransfer = sandbox.exec(
     "mkdir -p /app/scripts && cat > /app/scripts/verify_outreach_quiescence.py",
     { cwd: "/tmp", stdin: true, timeoutSec: 30, maxOutputBytes: 8192 },
   );
-  await checkerTransfer.stdin.write(checker);
-  await checkerTransfer.stdin.end();
-  const checkerTransferResult = await checkerTransfer;
-  if (checkerTransferResult.exitCode !== 0 || checkerTransferResult.timedOut) {
+  await quiescenceTransfer.stdin.write(quiescenceChecker);
+  await quiescenceTransfer.stdin.end();
+  const quiescenceTransferResult = await quiescenceTransfer;
+  if (quiescenceTransferResult.exitCode !== 0 || quiescenceTransferResult.timedOut) {
     throw new Error("Could not transfer the reviewed read-only quiescence checker.");
   }
 
@@ -119,8 +123,6 @@ try {
     throw new Error("Installing exact release dependencies failed.");
   }
 
-  // Harden TLS and invoke the checker in the same process so the private
-  // DATABASE_URL_FILE and PGSSLROOTCERT paths remain in its environment.
   const quiescence = await sandbox.exec(
     "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
