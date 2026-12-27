@@ -60,7 +60,7 @@ try {
   );
 
   const transfer = sandbox.exec(
-    "mkdir -p /app && python -c 'import pathlib,sys,tarfile; pathlib.Path(\\"/app\\").mkdir(exist_ok=True); tarfile.open(fileobj=sys.stdin.buffer, mode=\\"r|\\").extractall(\\"/app\\")'",
+    "mkdir -p /app && python -c 'import pathlib,sys,tarfile; pathlib.Path(\"/app\").mkdir(exist_ok=True); tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(\"/app\")'",
     { cwd: "/tmp", stdin: true, timeoutSec: 60, maxOutputBytes: 16384 },
   );
   await transfer.stdin.write(archive);
