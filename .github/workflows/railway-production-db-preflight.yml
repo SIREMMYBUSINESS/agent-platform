@@ -7,7 +7,6 @@ on:
         description: "Exact 40-character source commit deployed to Railway production"
         required: true
         type: string
-        default: "468bd31b9fdec5a6aa6dd2380cc89aaa08a33896"
       authorize_production_preflight:
         description: "Explicitly authorize the read-only production database check"
         required: true
@@ -63,12 +62,12 @@ jobs:
           set -euo pipefail
           heads="$(python -m alembic -c release-source/alembic.ini heads)"
           printf '%s\n' "$heads"
-          if [[ "$heads" != "0045_public_demo_chat (head)" ]]; then
-            echo "::error::Expected exactly one Alembic head: 0045_public_demo_chat."
+          if [[ "$heads" != "0046_redundant_index_cleanup (head)" ]]; then
+            echo "::error::Expected exactly one Alembic head: 0046_redundant_index_cleanup."
             exit 1
           fi
-          echo "=== Migration history from production revision through 0045 ==="
-          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0045_public_demo_chat
+          echo "=== Migration history from production revision through 0046 ==="
+          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0046_redundant_index_cleanup
 
   database-preflight:
     name: Run read-only checker in ephemeral Railway Sandbox

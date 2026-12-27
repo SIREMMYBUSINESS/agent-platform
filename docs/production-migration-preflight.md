@@ -1,121 +1,106 @@
-# Production migration and Railway IaC preflight
+# Production migration preflight: 0029 to 0046
 
-This document separates repository validation, Railway infrastructure planning,
-read-only database inspection, and any eventual production migration. Passing
-one gate does not authorize the next.
+This runbook separates source-graph validation, read-only production inspection,
+recovery readiness, and any eventual migration. Passing one gate never
+authorizes the next.
 
-## 1. Repository source-graph check
+## 1. Exact migration target
 
-The **Production migration source graph preflight** workflow is a GitHub-hosted,
-read-only source check. It checks out the exact release commit and verifies the
-Alembic head and migration history. It does not connect to Railway or access a
-database.
+The reviewed chain starts at `0029_single_worker_heartbeat` and ends at
+`0046_redundant_index_cleanup`. The source-graph workflows require exactly one
+Alembic head, `0046_redundant_index_cleanup`, and inspect the complete history
+from the recorded production starting revision.
 
-Run it manually with the exact 40-character commit SHA deployed to Railway
-production. The currently reviewed release commit is
-`468bd31b9fdec5a6aa6dd2380cc89aaa08a33896`.
+The operator must supply the exact 40-character release commit currently
+deployed to Railway. There is intentionally no stale default SHA in the
+manual workflows.
 
-The expected Alembic head is exactly
-`0045_public_demo_chat (head)`, with a continuous history from
-`0029_single_worker_heartbeat`.
+## 2. Read-only production checker
 
-## 2. Railway IaC plan workflow — plan only
+`scripts/production_migration_preflight.py` runs only in the short-lived,
+private Railway Sandbox. It begins a transaction with `SET TRANSACTION READ
+ONLY` and emits `READ_ONLY_PREFLIGHT=PASS` only if all blocking checks pass.
 
-The **Railway IaC plan (review only)** workflow evaluates
-`.railway/railway.ts` against the Railway `deployment` environment. It first
-runs the read-only `railway config partials list --json` command and uploads
-that ownership map as a separate artifact. It uses
-the official `railwayapp/config` GitHub Action with `command: plan` only.
-The workflow deliberately omits the action's `environment` input: the pinned
-Railway CLI version used here does not accept an `--environment` flag for
-`railway config plan`. The Railway project token must therefore be scoped to
-the intended `deployment` environment; the CLI plans against the token's
-environment.
+It verifies:
 
-### GitHub setup
+- Database identity is exactly `railway / postgres / public`.
+- The only Alembic revision is exactly `0029_single_worker_heartbeat`.
+- All baseline tables needed for checks exist.
+- Tables and columns introduced by migrations 0030–0045 are absent at the
+  expected starting revision; unexpected objects indicate partial/manual drift.
+- Every tenant has a non-null `default_region_id` for migration 0030.
+- Tenant/business cardinality is reported for migration 0042. Zero-business
+  and multi-business tenants are valid outcomes and remain unset by that
+  migration; the checker reports them rather than selecting a default.
+- Reserved/booked appointment overlaps and unsupported slot statuses are
+  zero before migration 0037.
+- `event_logs.conversation_id` retains its pre-0036 NOT NULL contract, and
+  composer audit rows that would be removed by a downgrade are counted.
+- Outreach statuses match the pre-0043 schema, and no rows remain in `sending`.
+  Any `sending` rows are a stop condition for operator review; the migration
+  must not cause an automatic resend.
+- `btree_gist` is installed or the database role has CREATE privilege to
+  install it during migration 0037.
+- Both ordinary indexes targeted by migration 0046 exist and are valid.
+- Their backing unique constraints and indexes remain present, validated,
+  valid, and ready.
 
-1. Create a GitHub Actions environment named `railway-iac-plan`.
-2. Configure required reviewers on that environment before adding the secret.
-3. Add `RAILWAY_TOKEN` as an environment secret. It must be a Railway
-   project token scoped to the `LEADCLOSE.AI` project and the `deployment`
-   environment. Do not use an account-wide `RAILWAY_API_TOKEN`.
-4. Do not add `PRODUCTION_DATABASE_URL` or database credentials to this
-   environment. This workflow does not connect to PostgreSQL.
+The checker reports row counts and schema facts only. It does not normalize
+statuses, update tenants, install extensions, create indexes, run Alembic, or
+change any database object.
 
-The job runs only for same-repository pull requests (or a manual
-`workflow_dispatch`). Fork pull requests are skipped. The token is supplied
-only to the plan job after the GitHub environment's protection rules are met.
+## 3. Outreach compatibility and at-most-once safety
 
-### Expected plan and review gate
+Migration 0043 adds `provider_call_started_at` and
+`outreach_delivery_attempts`, then conservatively moves legacy `sending` rows
+to `outcome_unknown`. Migration 0044 adds
+`delivery_lease_expires_at` and its index.
 
-The named IaC partial declares only
-`agent-platform-production-preflight`, directly (without a conditional that
-could silently produce an empty resource list). Review the ownership artifact
-and confirm that no conflicting partial owns
-`service.agent-platform-production-preflight`. The expected plan is:
+At revision 0029, those columns and the attempt table are expected to be absent.
+If any are already present, the checker treats that as schema drift and stops.
+The preflight also requires zero `sending` rows before the migration window.
+The separate protected outreach-quiescence check remains required; a clean
+database count is not proof that the worker or upstream producers are paused.
 
-- exactly one new service: `agent-platform-production-preflight`;
-- no updates or deletions to the existing `agent-platform` service;
-- no updates or deletions to `Postgres`, its persistent volume, domains, or
-  other existing resources.
+The migration sandbox explicitly transfers the reviewed checker and executor
+from the workflow-tooling checkout. It does not silently import a stale checker
+from the deployed application release.
 
-Inspect the downloadable plan artifact from the successful workflow run. The official action's default PR comment describes a merge-to-apply pattern, which this repository deliberately does not use, so automatic comments are disabled. If the plan
-is empty, contains more than the one expected service addition, or proposes
-any change to an existing resource, stop and investigate. Do not apply it.
+## 4. Compatibility constraints
 
-### Deliberately absent
+- Migration 0032 creates workspace identity and magic-link schema objects.
+  This does not enable passwordless login. Workspace authentication remains
+  API-key-only unless separately authorized and implemented.
+- Migration 0045 creates public-demo persistence tables. The feature remains
+  staging-only and disabled by default in production.
+- Migration 0046 removes only the two redundant ordinary indexes. Its unique
+  constraints and backing indexes must remain intact.
+- The executor targets the exact revision `0046_redundant_index_cleanup`;
+  it never uses Alembic `head`.
 
-This workflow contains no apply job, no `railway config apply` command, and
-no merge-triggered infrastructure mutation. Merging a pull request is not
-authorization to apply Railway changes. A later apply, if ever needed, must
-be a separate operation after the plan has been reviewed and explicit approval
-has been obtained.
+## 5. CI and authorization boundaries
 
-The Railway project token is capable of project-scoped Railway operations;
-therefore the workflow must remain plan-only, protected by the
-`railway-iac-plan` GitHub environment, and restricted to trusted
-same-repository pull requests.
+The PR CI validates the read-only report gates, query construction, Python
+tests, migration graph, and guarded migration-runner syntax. It does not
+connect to production.
 
-## 3. Isolated Railway database preflight service
+The Railway database preflight remains manual-only. Its
+`authorize_production_preflight` input defaults to `false`, and the job also
+requires approval by the protected GitHub `production` environment before it
+accesses the Railway token. Do not dispatch it as part of PR validation.
 
-After a separately approved Railway IaC apply creates the service, use the
-dedicated one-shot service in the same Railway project and `deployment`
-environment as PostgreSQL. Do not use the live combined API/worker service or
-a GitHub-hosted runner for the database connection.
+The migration workflow remains hard-disabled pending independently proven
+worker quiescence, producer pause, and a verified restore. Merging this PR,
+passing CI, or receiving `READ_ONLY_PREFLIGHT=PASS` does not authorize a
+production migration.
 
-The service must build from `Dockerfile.preflight` and run only
-`python -m app.runtime_entry preflight`. Its variables must use Railway
-references, not copied secret values:
+## 6. Recovery gate
 
-- `DATABASE_URL=${{Postgres.DATABASE_URL}}`
-- `DATABASE_SSL_ROOT_CERT_B64=${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}`
-- `WORKSPACE_SESSION_DIGEST_KEY=${{agent-platform.WORKSPACE_SESSION_DIGEST_KEY}}`
-- `ENVIRONMENT=production`
-- `DEPLOYMENT_REGION_ID=eu-west-1`
-- `DATABASE_REGION_ID=eu-west-1`
-- `TENANT_REGION_ROUTING_ENABLED=false`
+Before any migration is separately considered, require a fresh recoverable
+backup or export, an isolated restore rehearsal, and recorded evidence that
+the restored data and schema are usable. The historical December 13 backup is
+not a fresh pre-migration recovery point. PITR and scheduled backups were
+previously unavailable; do not assume either is enabled.
 
-The service must have no public domain, volume, API process, worker process,
-migration command, or restart loop. Run it once, inspect its logs, and require
-`READ_ONLY_PREFLIGHT=PASS`. A pass is only a read-only data preflight; it is
-not authorization to run migrations.
-
-## 4. Production migration gates
-
-Before any production migration:
-
-1. Resolve the fresh-backup gap. The previously observed backup dated
-   2026-12-13 is not a fresh pre-migration backup; point-in-time recovery was
-   previously disabled.
-2. Reconfirm the exact production Alembic revision and the release image.
-3. Review the read-only preflight output and all failed or ambiguous checks.
-4. Coordinate the combined API/worker service so no outreach worker can claim
-   or process work during the migration. The API and worker share one Railway
-   service, so pausing it interrupts both.
-5. Review the outreach backlog and ambiguous provider outcomes.
-6. Prepare the exact migration command, verification queries, and recovery
-   decision points.
-
-The migration must be a separate, explicitly authorized production operation.
-Neither the source-graph check, the Railway IaC plan, nor
-`READ_ONLY_PREFLIGHT=PASS` grants that authorization.
+No downgrade, automatic retry, database restore, application restart, or
+production migration is performed by this preflight.

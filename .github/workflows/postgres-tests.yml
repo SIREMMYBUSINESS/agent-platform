@@ -46,6 +46,7 @@ jobs:
           tests/test_business_scope_resolution.py
           tests/test_tenant_default_business_migration.py
           tests/test_migrations.py
+          tests/test_production_migration_preflight_query.py
       - name: Run voice language unit tests
         run: >-
           python -m pytest -v -p no:cacheprovider

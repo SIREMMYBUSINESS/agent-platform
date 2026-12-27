@@ -43,7 +43,7 @@ This runbook describes the manual, read-only production database check implement
    `Postgres.DATABASE_URL`, `agent-platform.DATABASE_SSL_ROOT_CERT_B64`, and
    `agent-platform.WORKSPACE_SESSION_DIGEST_KEY`.
 4. Review the exact `release_commit` being checked. The source-graph job requires
-   exactly one head, `0045_public_demo_chat`, and verifies the history from
+   exactly one head, `0046_redundant_index_cleanup`, and verifies the history from
    `0029_single_worker_heartbeat`.
 
 ## Dispatch behavior
