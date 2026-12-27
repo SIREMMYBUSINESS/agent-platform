@@ -73,7 +73,7 @@ Both API and worker services must receive the same explicit
 `OUTREACH_SUBMISSIONS_ENABLED` value. The setting defaults to `false` when
 missing. Use `true` only during normal operations; set it to `false` on both
 services before a maintenance drain. The API rejects known campaign, outbound
-voice, and vertical-outreach producer writes with HTTP 503 and a retry hint.
+voice, human outbound SMS, and vertical-outreach producer writes with HTTP 503 and a retry hint.
 The PostgreSQL-backed queue boundary independently refuses new outreach-domain
 enqueue operations. Reads, campaign pause/archive operations, and provider
 delivery-state callbacks remain available.
