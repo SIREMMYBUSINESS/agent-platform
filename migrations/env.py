@@ -37,6 +37,10 @@ def run_migrations_online() -> None:
             connection=supplied_connection,
             target_metadata=target_metadata,
             compare_type=True,
+            # Isolate each revision's transaction. Revisions using
+            # autocommit_block() (for PostgreSQL CONCURRENTLY DDL) must not
+            # leave the caller's outer migration transaction inconsistent.
+            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()
@@ -54,6 +58,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()

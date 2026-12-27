@@ -356,7 +356,6 @@ class Business(SQLModel, table=True):
             ["tenant_id"], ["tenants.id"], name="fk_businesses_tenant_id_tenants"
         ),
         UniqueConstraint("tenant_id", "id", name="uq_businesses_tenant_id"),
-        Index("ix_businesses_tenant_id", "tenant_id", "id"),
         CheckConstraint("voice_calls_per_minute >= 1 AND voice_calls_per_minute <= 60",
                         name="ck_businesses_voice_calls_per_minute"),
     )
@@ -486,7 +485,6 @@ class ContactChannelConsent(SQLModel, table=True):
         ForeignKeyConstraint(["tenant_id", "contact_id", "business_id"], ["contacts.tenant_id", "contacts.id", "contacts.business_id"], name="fk_contact_channel_consents_contact"),
         CheckConstraint("channel IN ('email', 'sms', 'whatsapp')", name="ck_contact_channel_consents_channel"),
         CheckConstraint("status IN ('granted', 'revoked')", name="ck_contact_channel_consents_status"),
-        Index("ix_contact_channel_consents_lookup", "tenant_id", "business_id", "contact_id", "channel"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     tenant_id: str

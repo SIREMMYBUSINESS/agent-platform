@@ -99,8 +99,14 @@ def migrated_postgres_schema():
             alembic_config.attributes["connection"] = connection
             command.upgrade(alembic_config, "head")
             assert "appointments" in inspect(connection).get_table_names()
+            # SQLAlchemy inspection autobegins a transaction on the supplied
+            # connection. End it before Alembic starts the next command: the
+            # migration chain contains PostgreSQL CONCURRENTLY DDL, whose
+            # autocommit block must own the connection transaction lifecycle.
+            connection.commit()
             command.downgrade(alembic_config, "0001_initial")
             assert "appointments" not in inspect(connection).get_table_names()
+            connection.commit()
             command.upgrade(alembic_config, "head")
 
         yield target_engine
