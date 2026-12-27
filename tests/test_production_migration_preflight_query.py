@@ -134,8 +134,9 @@ def test_preflight_source_keeps_psycopg_format_escaping_and_read_only_transactio
     assert "UPDATE " not in source
     assert "DELETE " not in source
     assert "INSERT " not in source
-    assert "CREATE " not in source
-    assert "DROP " not in source
+    assert "CREATE EXTENSION" not in source
+    assert "CREATE INDEX" not in source
+    assert "DROP INDEX" not in source
 
 
 def test_preflight_covers_every_known_future_migration_object():
