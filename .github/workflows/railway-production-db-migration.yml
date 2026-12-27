@@ -95,7 +95,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run mocked Railway quiescence guard tests
+      - name: Run mocked Railway guard and credential contract tests
         working-directory: workflow-tooling
         run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
 

@@ -12,9 +12,13 @@ on:
       - ".railway/production-restoration.mjs"
       - ".railway/production-restoration.test.mjs"
       - ".railway/production-migration-sandbox.mjs"
+      - ".railway/railway-auth-contract.mjs"
+      - ".railway/railway-auth-contract.test.mjs"
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
+      - ".github/workflows/railway-credential-verification.yml"
+      - "docs/environment-and-railway-credentials.md"
       - "docs/approval-gated-production-migration.md"
       - "docs/worker-only-outreach-quiescence.md"
       - "scripts/verify_outreach_quiescence.py"
@@ -42,8 +46,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run mocked Railway lifecycle guard tests
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs
+      - name: Run mocked Railway lifecycle and credential contract tests
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
       - name: Syntax-check guarded migration runner
         run: node --check .railway/production-migration-sandbox.mjs
 
