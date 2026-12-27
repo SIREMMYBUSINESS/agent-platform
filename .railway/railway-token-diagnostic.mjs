@@ -1,3 +1,6 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
 const API = "https://backboard.railway.com/graphql/v2";
 
 export const TARGET = Object.freeze({
@@ -114,7 +117,7 @@ export async function runDiagnostic({
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const report = await runDiagnostic();
     console.log(JSON.stringify(report, null, 2));
