@@ -20,21 +20,25 @@ A separately managed Railway worker service must be created from
 `python -m app.runtime_entry api`. This requires separate infrastructure and
 deployment authorization. Do not use this runbook until the split is verified.
 
-### 2. Global producer pause — NOT IMPLEMENTED
+### 2. Global producer pause — IMPLEMENTED IN APPLICATION CODE
 
-There is currently no verified platform-wide outreach intake switch. The
-campaign API exposes multiple producer operations, including campaign
-creation, activation, message scheduling, execution, enrollment, triggering,
-and retry/reconciliation paths. Pausing one campaign is not a global pause.
+The application now has a fail-closed `OUTREACH_SUBMISSIONS_ENABLED` setting.
+It defaults to `false` when absent. The HTTP gate rejects write requests for
+campaign creation/activation, recipient selection, message scheduling and
+execution, enrollment, triggering, replies, retry/reconciliation, outbound
+voice calls, and vertical overdue-outreach enrollment. It returns HTTP 503 with
+`Retry-After: 300`; read paths, campaign pause/archive, and delivery-state
+callbacks remain available. The durable queue service independently rejects
+new `outreach` domain enqueue operations before database access. Regression
+tests cover each known HTTP producer family and the durable queue boundary.
 
-The required application control should be a fail-closed feature flag named
-`OUTREACH_SUBMISSIONS_ENABLED`, set to `false` for the maintenance window.
-It must gate every API path and background producer that can create or enqueue
-outreach work, and have tests proving each path is rejected while disabled.
-**That flag and its complete producer coverage do not exist yet.** Do not treat
-setting an arbitrary environment variable or pausing selected campaigns as
-sufficient. A separate application PR must implement and test the control
-before a production pause can be claimed.
+Set the flag explicitly to `true` on both API and worker only when normal
+outreach submissions are intended. Set it to `false` on both services for the
+maintenance window. Missing configuration is a pause, not an implicit allow.
+This is an application-level producer gate; it does not stop already queued
+work or an in-flight provider call. The dedicated worker must still be drained
+and scaled to zero under the separately approved operational sequence below.
+Do not claim quiescence from the flag alone.
 
 ### 3. Backup and control-plane evidence
 
