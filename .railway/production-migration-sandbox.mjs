@@ -124,7 +124,7 @@ try {
   }
 
   const quiescence = await sandbox.exec(
-    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\" --api-health-url \"$PRODUCTION_API_HEALTH_URL\"",
+    "python -c 'from app.runtime_entry import require_verified_database_tls, materialize_database_url, materialize_database_ssl_root_cert; require_verified_database_tls(); materialize_database_url(); materialize_database_ssl_root_cert(); from scripts.verify_outreach_quiescence import main; raise SystemExit(main())' --worker-id \"$PRODUCTION_WORKER_SERVICE_ID\"",
     { cwd: "/app", timeoutSec: 120, maxOutputBytes: 65536 },
   );
   if (quiescence.stdout) process.stdout.write(quiescence.stdout);
