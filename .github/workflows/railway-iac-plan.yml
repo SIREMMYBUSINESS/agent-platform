@@ -44,9 +44,18 @@ jobs:
       - name: Install pinned Railway IaC SDK
         run: npm install --prefix .railway --ignore-scripts --no-package-lock --no-audit --no-fund
 
+      - name: Validate workspace-token environment contract
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
+
       - name: Inspect named partial ownership (read only)
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: |
           set -euo pipefail
           npx --yes @railway/cli@5.89.4 config partials list --json | tee railway-partials.json
@@ -58,11 +67,24 @@ jobs:
           path: railway-partials.json
           if-no-files-found: error
 
+      - name: Check whether the separate IaC project token is configured
+        id: project-token
+        env:
+          RAILWAY_PROJECT_TOKEN: ${{ secrets.RAILWAY_PROJECT_TOKEN }}
+        run: |
+          if [[ -n "$RAILWAY_PROJECT_TOKEN" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::IaC plan skipped: add RAILWAY_PROJECT_TOKEN (a project token for LEADCLOSE.AI / deployment) to the railway-iac-plan environment."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate Railway IaC plan only
+        if: steps.project-token.outputs.available == 'true'
         uses: railwayapp/config@v1
         with:
           command: plan
-          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          railway-token: ${{ secrets.RAILWAY_PROJECT_TOKEN }}
           cli-version: "5.45.1"
           package-manager: none
           comment: "false"

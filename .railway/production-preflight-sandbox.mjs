@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { Sandbox } from "railway";
+import { assertWorkspaceTokenEnvironment } from "./railway-auth-contract.mjs";
 
 const fail = (message) => {
   console.error(`PRODUCTION_SANDBOX_PREFLIGHT=FAIL: ${message}`);
@@ -10,9 +11,11 @@ let sandbox;
 let failure;
 
 try {
-  // The token is scoped to the deployment environment. Railway resolves these
-  // service-variable references server-side; database credentials never enter
-  // the GitHub runner's process environment.
+  // Workspace tokens must use RAILWAY_API_TOKEN and an explicit environment ID.
+  // RAILWAY_TOKEN is deliberately not passed to this process: the SDK gives it
+  // precedence and interprets it as a project token.
+  assertWorkspaceTokenEnvironment();
+
   sandbox = await Sandbox.create({
     image: "python:3.12-slim",
     networkIsolation: "PRIVATE",

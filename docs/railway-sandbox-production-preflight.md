@@ -12,9 +12,16 @@ This runbook describes the manual, read-only production database check implement
 - Setting that input to `true` is an explicit request to run the read-only check.
   The job then enters the protected GitHub `production` environment and waits for
   its configured reviewer approval before accessing the Railway token.
-- The Railway token must be a **project token scoped only to the
-  `LEADCLOSE.AI / deployment` environment**, stored as the `RAILWAY_TOKEN`
-  secret available to the protected GitHub `production` environment.
+- The protected GitHub secret remains named `RAILWAY_TOKEN` for the existing
+  GraphQL scripts, which send it as an HTTP Bearer token. For this workspace-token
+  configuration, the preflight workflow maps that secret to the SDK's documented
+  `RAILWAY_API_TOKEN` variable and supplies the exact `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID`.
+  It deliberately leaves the SDK's `RAILWAY_TOKEN` variable unset because that
+  variable is interpreted as a project token and takes precedence.
+- The pinned Railway Sandbox SDK (`railway@3.23.1`) supports account/workspace
+  tokens through `RAILWAY_API_TOKEN`; those tokens require an explicit
+  `RAILWAY_ENVIRONMENT_ID`. The runtime guard rejects missing credentials,
+  ambiguous `RAILWAY_TOKEN` configuration, or an unexpected environment ID.
 - The job creates one short-lived Railway Sandbox with `networkIsolation: PRIVATE`.
   It publishes no domain and creates no Railway service, deployment, volume, or
   checkpoint.
@@ -32,17 +39,33 @@ This runbook describes the manual, read-only production database check implement
 - The sandbox is explicitly destroyed in a `finally` block. Its five-minute idle
   timeout is a secondary cleanup bound if the runner is interrupted.
 
+## Railway token consumers
+
+- GraphQL deployment stop, restoration, and token-diagnostic scripts keep using
+  the protected `RAILWAY_TOKEN` secret as a Bearer token. No token value is logged.
+- Railway CLI workspace-level operations receive the same protected secret under
+  `RAILWAY_API_TOKEN`, with both `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` set explicitly. Do not set
+  both CLI token variables in one process.
+- The `railwayapp/config` GitHub Action explicitly requires a project token.
+  Its read-only IaC plan therefore uses a separate `RAILWAY_PROJECT_TOKEN` secret
+  in the `railway-iac-plan` environment, scoped to `LEADCLOSE.AI / deployment`.
+  If that secret is absent, the plan step is skipped with a visible notice; the
+  CLI ownership inspection remains read-only and still runs.
+- Keep any previous Railway credential active until all consumers have been
+  verified. This change does not revoke, rotate, or modify any Railway credential.
+
 ## Before the first authorized run
 
 1. Confirm the protected GitHub `production` environment still requires reviewer
    approval.
 2. Confirm `RAILWAY_TOKEN` is present as a secret available to that environment
-   and is a Railway **project token** scoped to the exact `deployment` environment.
-   Do not use an account-wide token.
-3. Confirm the existing Railway service names and variable references remain
+   and is the intended workspace token.
+3. Confirm the protected `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` constants in the workflow match
+   the exact `LEADCLOSE.AI / deployment` environment.
+4. Confirm the existing Railway service names and variable references remain
    `Postgres.DATABASE_URL`, `agent-platform.DATABASE_SSL_ROOT_CERT_B64`, and
    `agent-platform.WORKSPACE_SESSION_DIGEST_KEY`.
-4. Review the exact `release_commit` being checked. The source-graph job requires
+5. Review the exact `release_commit` being checked. The source-graph job requires
    exactly one head, `0046_redundant_index_cleanup`, and verifies the history from
    `0029_single_worker_heartbeat`.
 

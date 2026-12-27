@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Sandbox } from "railway";
+import { assertWorkspaceTokenEnvironment } from "./railway-auth-contract.mjs";
 
 const fail = (message) => {
   console.error("PRODUCTION_MIGRATION_SANDBOX=FAIL: " + message);
@@ -24,6 +25,10 @@ let sandbox;
 let failed = false;
 
 try {
+  // The migration sandbox uses the workspace token via the documented SDK
+  // variable; the preceding deployment-stop script uses Bearer RAILWAY_TOKEN.
+  assertWorkspaceTokenEnvironment();
+
   sandbox = await Sandbox.create({
     image: "python:3.12-slim",
     networkIsolation: "PRIVATE",
