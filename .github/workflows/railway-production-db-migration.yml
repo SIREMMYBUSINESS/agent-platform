@@ -163,7 +163,8 @@ jobs:
       - name: Run guarded one-shot migration
         working-directory: workflow-tooling
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
           PRODUCTION_WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
