@@ -80,12 +80,13 @@ export async function stopAndVerify({
   assert(releaseSha(active.meta) === expectedCommit, "The active deployment commit does not match the explicitly supplied release SHA.");
 
   const detailQuery = `query DeploymentBeforeStop($id: String!) {
-    deployment(id: $id) { id status meta }
+    deployment(id: $id) { id status meta canRollback }
   }`;
   const detailData = await graphql(detailQuery, { id: deploymentId }, fetchImpl);
   const detail = detailData.deployment;
   assert(detail?.id === deploymentId, "Railway did not return the exact target deployment.");
   assert(detail.status === "SUCCESS", "Target deployment changed state before stop authorization.");
+  assert(detail.canRollback === true, "The exact deployment is not rollback-eligible; refusing to stop the only API deployment.");
   assert(releaseSha(detail.meta) === expectedCommit, "Target deployment metadata changed before stop authorization.");
 
   // Railway documents deploymentRemove as the action that stops a running
