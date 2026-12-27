@@ -1,0 +1,70 @@
+name: Railway production token read-only diagnostic
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".railway/railway-token-diagnostic.mjs"
+      - ".railway/railway-token-diagnostic.test.mjs"
+      - ".github/workflows/railway-token-readonly-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-railway-token-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Test read-only diagnostic and credential redaction
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run mocked diagnostic tests
+        run: node --test .railway/railway-token-diagnostic.test.mjs
+
+  diagnostic:
+    name: Verify GitHub production RAILWAY_TOKEN access (read-only)
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Check out reviewed diagnostic
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Query production deployments using the protected environment secret
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: node .railway/railway-token-diagnostic.mjs
+
+      - name: Record read-only safety boundary
+        if: always()
+        run: |
+          {
+            echo "### Railway token diagnostic"
+            echo "- Request: read-only GraphQL deployment listing"
+            echo "- Scope: fixed production project, environment, and service IDs"
+            echo "- Deployment removal or service changes: not invoked"
+            echo "- Database connection or migration: not invoked"
+            echo "- Credential output: prohibited"
+          } >> "$GITHUB_STEP_SUMMARY"
