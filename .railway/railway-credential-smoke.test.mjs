@@ -33,7 +33,7 @@ test("creates, executes harmless command, and destroys sandbox", async () => {
   assert.equal(result, "RAILWAY_SANDBOX_CREDENTIAL_SMOKE=PASS");
   assert.equal(calls.length, 3);
   assert.ok(calls[0].created);
-  assert.ok(calls[1].command.includes("printf"));
+  assert.ok(calls[1].command.includes("echo RAILWAY_SANDBOX_SMOKE=PASS"));
   assert.deepEqual(calls[2], { destroyed: true });
 });
 
