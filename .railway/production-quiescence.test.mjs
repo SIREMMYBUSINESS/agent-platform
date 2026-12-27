@@ -8,6 +8,7 @@ const commit = "2145f921b240ef52bf80e5df1aba3a03003b5c57";
 function mockFetch({
   activeId = deploymentId,
   activeSha = commit,
+  canRollback = true,
   deploymentStates = [{
     status: "REMOVED",
     deploymentStopped: true,
@@ -26,7 +27,7 @@ function mockFetch({
     }
     if (body.query.includes("query DeploymentBeforeStop")) {
       return Response.json({ data: { deployment: {
-        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback: true,
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback,
       } } });
     }
     if (body.query.includes("mutation RemoveExactDeployment")) {
@@ -131,4 +132,14 @@ test("does not accept an empty instance list as proof of stop", async () => {
     }),
     /Timed out waiting for authoritative stop verification/,
   );
+});
+
+test("refuses downtime when exact deployment is not rollback-eligible", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl, calls } = mockFetch({ canRollback: false });
+  await assert.rejects(
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, ...approved }),
+    /not rollback-eligible/,
+  );
+  assert.equal(calls.some((query) => query.includes("mutation RemoveExactDeployment")), false);
 });
