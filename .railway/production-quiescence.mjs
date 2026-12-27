@@ -105,7 +105,8 @@ export async function stopAndVerify({
     projectId: REQUIRED.projectId,
     environmentId: REQUIRED.environmentId,
     serviceId: REQUIRED.serviceId,
-    status: { successfulOnly: true },
+    // DeploymentStatusInput does not expose successfulOnly. Fetch the newest
+    // deployment for this exact service and enforce SUCCESS + SHA below.
   };
   const activeData = await graphql(activeQuery, { input }, fetchImpl);
   const active = activeData.deployments?.edges?.[0]?.node;
