@@ -11,6 +11,7 @@ from app.persistence.unit_of_work import UnitOfWork
 from app.queue.contracts import QueueTaskSubmission, QueueTaskView
 from app.security import AuthenticatedPrincipal
 from app.config import settings
+from app.services.outreach_submission_gate import require_outreach_submissions_enabled
 
 
 _REQUIRED_ROLE = {
@@ -48,6 +49,8 @@ class QueueTaskService:
 
     def enqueue(self, principal: AuthenticatedPrincipal,
                 task: QueueTaskSubmission) -> QueueTaskView:
+        if task.domain.value == "outreach":
+            require_outreach_submissions_enabled()
         self._authorize(principal, task)
         context = current_request_context.get()
         try:
