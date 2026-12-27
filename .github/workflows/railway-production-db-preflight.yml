@@ -90,10 +90,18 @@ jobs:
       - name: Install pinned Railway Sandbox SDK
         run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
 
+      - name: Validate workspace-token environment contract
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
+
       - name: Create private-network Sandbox and run read-only preflight
         env:
-          # RAILWAY_TOKEN must be scoped to the LEADCLOSE.AI / deployment environment.
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          # Map the protected workspace-token secret to the SDK's documented
+          # account/workspace variable; do not set RAILWAY_TOKEN in this process.
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: node .railway/production-preflight-sandbox.mjs
 
       - name: Record result and safety boundary
