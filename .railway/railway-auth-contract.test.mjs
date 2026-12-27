@@ -4,10 +4,12 @@ import {
   assertWorkspaceTokenEnvironment,
   hasRailwayProjectToken,
   PRODUCTION_ENVIRONMENT_ID,
+  PRODUCTION_PROJECT_ID,
 } from "./railway-auth-contract.mjs";
 
 const valid = {
   RAILWAY_API_TOKEN: "masked-test-workspace-token",
+  RAILWAY_PROJECT_ID: PRODUCTION_PROJECT_ID,
   RAILWAY_ENVIRONMENT_ID: PRODUCTION_ENVIRONMENT_ID,
 };
 
