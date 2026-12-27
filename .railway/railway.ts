@@ -3,9 +3,8 @@ import { defineRailway, github, project, service } from "railway/iac";
 export const partial = "agent-platform-production-preflight";
 
 export default defineRailway((ctx) => {
-  // The workflow's environment-scoped RAILWAY_TOKEN selects the deployment
-  // environment. Declare the one resource directly so an unexpected or
-  // differently named context value cannot silently produce an empty plan.
+  // The IaC action receives a separate project-scoped token so this exact
+  // deployment environment is selected without reusing the workspace token.
   const preflight = service("agent-platform-production-preflight", {
     source: github("SIREMMYBUSINESS/agent-platform", {
       branch: "main",
