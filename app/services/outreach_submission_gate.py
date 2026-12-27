@@ -25,7 +25,7 @@ def is_outreach_producer_request(method: str, path: str) -> bool:
     normalized = path.rstrip("/") or "/"
     if verb not in {"POST", "PUT", "PATCH", "DELETE"}:
         return False
-    if normalized.startswith("/campaigns"):
+    if (normalized == "/campaigns" or normalized.startswith("/campaigns/")):
         # Pause/archive and provider/operator delivery-state callbacks do not
         # create new work and must remain available during the maintenance gate.
         if normalized.endswith(("/pause", "/archive", "/delivered", "/failed")):
