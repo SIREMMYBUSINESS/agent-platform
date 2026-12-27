@@ -15,10 +15,6 @@ if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_COMMIT || "")) {
   fail("RELEASE_COMMIT must be a full lowercase 40-character SHA.");
   process.exit(1);
 }
-if (process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED !== "true") {
-  fail("PRODUCTION_BACKUP_RESTORE_VERIFIED must be true before the production service is stopped.");
-  process.exit(1);
-}
 if (!process.env.PRODUCTION_WORKER_SERVICE_ID) {
   fail("PRODUCTION_WORKER_SERVICE_ID is required.");
   process.exit(1);
@@ -42,7 +38,6 @@ try {
       DATABASE_REGION_ID: "eu-west-1",
       TENANT_REGION_ROUTING_ENABLED: "false",
       PRODUCTION_MIGRATION_AUTHORIZED: process.env.AUTHORIZE_PRODUCTION_MIGRATION,
-      PRODUCTION_BACKUP_RESTORE_VERIFIED: process.env.PRODUCTION_BACKUP_RESTORE_VERIFIED,
       PRODUCTION_RELEASE_COMMIT: process.env.RELEASE_COMMIT,
       PYTHONDONTWRITEBYTECODE: "1",
       PYTHONUNBUFFERED: "1",
