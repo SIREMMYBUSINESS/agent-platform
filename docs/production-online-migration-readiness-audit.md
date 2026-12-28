@@ -64,3 +64,24 @@ The current production deployment is reported at release `640fcc0af4b65ceed25b53
 **NO-GO for online production migration.** This is a source-level readiness audit, not a migration rehearsal. The most important blocker is 0037's non-concurrent exclusion-constraint build; additional blockers are unmeasured backfills/constraint validation, unproven deployed-app compatibility, and the unresolved outreach worker recovery error.
 
 No production action is authorized by this document. A future execution proposal must be reviewed separately and explicitly authorized.
+
+
+## Audited migration source files
+
+- `0030_tenant_database_assignments.py`
+- `0031_voice_number_routes.py`
+- `0032_workspace_identity_magic_links.py`
+- `0033_business_voice_rate_limits.py`
+- `0034_workspace_staff_mappings.py`
+- `0035_message_sent_by_staff.py`
+- `0036_nullable_event_log_conversation.py`
+- `0037_booking_slot_overlap_protection.py`
+- `0038_staff_availability_and_holidays.py`
+- `0039_voice_transcription_consent_and_call_capture.py`
+- `0040_voice_call_booking_turns.py`
+- `0041_tenant_directory_audit.py`
+- `0042_tenant_default_business.py`
+- `0043_outreach_provider_outcomes.py`
+- `0044_outreach_delivery_leases.py`
+- `0045_public_demo_chat.py`
+- `0046_redundant_index_cleanup.py`
