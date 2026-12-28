@@ -48,7 +48,7 @@ A successful synthetic run is not production readiness. Before changing revision
 4. Verify trigger snapshot behavior and advisory-lock semantics on the exact production PostgreSQL major version.
 5. Confirm the partial GiST index is used by the trigger conflict lookup via `EXPLAIN`.
 6. Measure index-build impact, WAL, CPU/I/O, lock waits, and write/application booking p50/p95/p99 under representative concurrency.
-7. Add a true interrupted-build test that terminates the index-build backend, verifies invalid-index cleanup, and retries safely.
+7. Review the true interrupted-build test and confirm its backend termination, invalid-index cleanup, and retry behavior are reliable across the exact production PostgreSQL major version.
 8. Test pre-existing overlaps and races at trigger installation; ensure failure cannot leave undocumented partial state or advance Alembic incorrectly.
 9. Confirm application isolation settings and that no code disables triggers or changes `session_replication_role`.
 10. Review a staged rollout/backfill strategy and compatibility across every migration from 0030 through 0046.
