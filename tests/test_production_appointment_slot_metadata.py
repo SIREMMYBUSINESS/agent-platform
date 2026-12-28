@@ -6,8 +6,8 @@ class FakeCursor:
         self.responses = [
             ("railway", "postgres", "public", "18.1"),
             [("0029_single_worker_heartbeat",)],
-            [(1200, 300, 890, 10)],
-            [(409600, 819200, 1228800)],
+            (1200, 300, 890, 10),
+            (409600, 819200, 1228800),
             [("ix_appointment_slots_tenant_id", 262144)],
         ]
         self.statements = []
