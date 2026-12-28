@@ -7,14 +7,10 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 from psycopg import errors
 from psycopg import sql
-
-
-ACTIVE = ("reserved", "booked")
 
 
 def _dsn() -> str:
@@ -58,14 +54,14 @@ def _seed(conn: psycopg.Connection, schema: str, name: str, rows: int) -> None:
             md5(g::text)::uuid,
             'rehearsal-tenant',
             'rehearsal-business',
-            md5((g % 1000)::text)::uuid,
+            md5((g %% 1000)::text)::uuid,
             timestamptz '2030-01-01 00:00:00+00'
                 + ((g / 1000) * interval '60 minutes'),
             timestamptz '2030-01-01 00:00:00+00'
                 + ((g / 1000) * interval '60 minutes')
                 + interval '30 minutes',
             0, 0,
-            CASE WHEN g % 5 = 0 THEN 'available' ELSE 'booked' END
+            CASE WHEN g %% 5 = 0 THEN 'available' ELSE 'booked' END
         FROM generate_series(1, %s) AS series(g)
     """).format(sql.Identifier(schema, name)), (rows,))
 
