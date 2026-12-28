@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import statistics
 import threading
 import time
 import uuid
@@ -171,9 +170,9 @@ def _insert_one(dsn: str, schema: str, staff: uuid.UUID, starts: str) -> float:
                 sql.SQL("""
                     INSERT INTO {} (
                         id, tenant_id, business_id, staff_id, starts_at, ends_at, status
-                    ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s, %s, %s, 'booked')
+                    ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s, %s, %s::timestamptz + interval '30 minutes', 'booked')
                 """).format(sql.Identifier(schema, "online_slots")),
-                (uuid.uuid4(), staff, starts, starts),
+                (uuid.uuid4(), staff, starts),
             )
         return time.perf_counter() - started
     except errors.ExclusionViolation:
