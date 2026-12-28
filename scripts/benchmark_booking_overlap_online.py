@@ -550,6 +550,46 @@ def _concurrent_mutation_race_test(dsn: str, schema: str) -> dict[str, object]:
     assert_no_overlap(destination, target, 1)
     checks.append("concurrent_staff_reassignment_one_winner")
 
+    # Two rows in distinct businesses race to the same destination business,
+    # staff member, and occupied interval.
+    business_staff = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-business-staff")
+    source_businesses = ["rehearsal-business-source-a", "rehearsal-business-source-b"]
+    destination_business = "rehearsal-business-destination"
+    business_ids = [uuid.uuid4(), uuid.uuid4()]
+    for i, slot_id in enumerate(business_ids):
+        with psycopg.connect(dsn) as conn:
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (id, tenant_id, business_id, staff_id, starts_at, ends_at, status)
+                VALUES (%s,%s,%s,%s,%s::timestamptz,
+                        %s::timestamptz + interval '30 minutes','booked')
+            """).format(table), (
+                slot_id, tenant, source_businesses[i], business_staff,
+                f"2046-01-05 0{i}:00+00", f"2046-01-05 0{i}:00+00",
+            ))
+    target = "2046-01-05 05:00+00"
+    run_pair("concurrent business reassignment", [
+        lambda conn, sid=sid: conn.execute(sql.SQL(
+            "UPDATE {} SET business_id=%s, starts_at=%s, ends_at=%s::timestamptz + interval '30 minutes' WHERE id=%s"
+        ).format(table), (destination_business, target, target, sid))
+        for sid in business_ids
+    ], ["accepted", "rejected_overlap"])
+    with psycopg.connect(dsn) as conn:
+        business_count = conn.execute(sql.SQL("""
+            SELECT count(*) FROM {}
+            WHERE tenant_id=%s AND business_id=%s AND staff_id=%s
+              AND status IN ('reserved','booked')
+              AND {} && tsrange(
+                  %s::timestamptz AT TIME ZONE 'UTC',
+                  (%s::timestamptz + interval '30 minutes') AT TIME ZONE 'UTC',
+                  '[)'
+              )
+        """).format(table, sql.SQL(_range_expression())), (
+            tenant, destination_business, business_staff, target, target,
+        )).fetchone()[0]
+    if business_count != 1:
+        raise AssertionError(f"business reassignment race final occupied count was {business_count}")
+    checks.append("concurrent_business_reassignment_one_winner")
+
     # Two available rows concurrently transition to booked at the same time.
     status_staff = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-status-staff")
     status_ids = [uuid.uuid4(), uuid.uuid4()]
