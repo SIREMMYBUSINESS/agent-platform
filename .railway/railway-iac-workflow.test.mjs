@@ -2,36 +2,34 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const manifest = JSON.parse(
-  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
-);
 const workflow = readFileSync(
   new URL("../.github/workflows/railway-credential-verification.yml", import.meta.url),
   "utf8",
 );
 
-test("Railway IaC SDK remains pinned in the repository manifest", () => {
-  assert.equal(manifest.dependencies?.railway, "3.23.1");
-});
-
-test("credential verification installs the repository-pinned SDK before the IaC action", () => {
-  const install = workflow.indexOf("- name: Install pinned Railway IaC SDK dependencies");
-  const resolve = workflow.indexOf("- name: Verify Railway IaC SDK dependency resolution");
-  const action = workflow.indexOf("uses: railwayapp/config@v1");
-
-  assert.notEqual(install, -1, "SDK installation step must exist");
-  assert.notEqual(resolve, -1, "SDK resolution check must exist");
-  assert.notEqual(action, -1, "IaC action must exist");
-  assert.ok(install < resolve && resolve < action, "install and resolution must precede the IaC action");
-  assert.match(workflow, /npm install --prefix \.railway --ignore-scripts --no-package-lock --no-audit --no-fund/);
-  assert.match(workflow, /npm ls railway --depth=0/);
-  assert.match(workflow, /import\.meta\.resolve\("railway\/iac"\)/);
-  assert.match(workflow, /package-manager: none/);
-});
-
-test("IaC action remains review-only and uses the separate project token", () => {
-  assert.match(workflow, /command: plan/);
-  assert.match(workflow, /railway-token: \$\{\{ secrets\.RAILWAY_PROJECT_TOKEN \}\}/);
-  assert.match(workflow, /confirm-destructive: "false"/);
+test("credential verification retains the read-only production workspace CLI check", () => {
   assert.match(workflow, /RAILWAY_API_TOKEN: \$\{\{ secrets\.RAILWAY_TOKEN \}\}/);
+  assert.match(workflow, /RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c/);
+  assert.match(workflow, /RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed/);
+  assert.match(workflow, /railway config partials list --json/);
+  assert.match(workflow, /RAILWAY_PRODUCTION_CLI_READ_ONLY=PASS/);
+});
+
+test("project token is reported as configured without claiming authentication", () => {
+  assert.match(workflow, /RAILWAY_PROJECT_TOKEN: \$\{\{ secrets\.RAILWAY_PROJECT_TOKEN \}\}/);
+  assert.match(workflow, /presence only; authentication not tested/);
+});
+
+test("credential verification cannot invoke an IaC plan or infrastructure apply", () => {
+  assert.doesNotMatch(workflow, /railwayapp\/config@v1/);
+  assert.doesNotMatch(workflow, /command:\s*(plan|apply)/);
+  assert.doesNotMatch(workflow, /railway config apply/);
+  assert.doesNotMatch(workflow, /npm install --prefix \.railway/);
+  assert.match(workflow, /IaC planning\/apply actions: not run/);
+});
+
+test("workflow remains read-only and does not expose secrets", () => {
+  assert.match(workflow, /permissions:\s*contents: read/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /Secret values: not printed/);
 });
