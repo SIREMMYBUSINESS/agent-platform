@@ -66,7 +66,7 @@ def _seed(conn: psycopg.Connection, schema: str, name: str, rows: int) -> None:
                 + interval '30 minutes',
             0, 0,
             CASE WHEN g % 5 = 0 THEN 'available' ELSE 'booked' END
-        FROM generate_series(1, %s) AS g
+        FROM generate_series(1, %s) AS series(g)
     """).format(sql.Identifier(schema, name)), (rows,))
 
 
