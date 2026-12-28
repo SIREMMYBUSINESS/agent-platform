@@ -33,7 +33,7 @@ The trigger correctness checks cover:
 - Staff reassignment into an occupied overlap rejection.
 - DELETE releasing a slot for a subsequent booking.
 - Fail-closed rejection of `REPEATABLE READ`.
-- Five repeated two-contender INSERT races, each requiring exactly one accepted booking and one overlap rejection.\n- Concurrent UPDATE, staff reassignment, and available-to-booked status-transition races, each requiring exactly one accepted mutation, one overlap rejection, and a final no-overlap assertion.\n- A concurrent DELETE-versus-replacement-INSERT race; either a conservative overlap rejection or a successful replacement is accepted, but the final state must never contain overlapping occupied slots.\n- An `EXPLAIN (FORMAT JSON)` assertion for the trigger-equivalent tenant/business/staff/range predicate. The assertion requires the planner to select `ix_overlap_guard_lookup` under normal planner settings; it does not force index scans or assert unstable cost estimates.
+- Five repeated two-contender INSERT races, each requiring exactly one accepted booking and one overlap rejection.\n- Concurrent UPDATE, staff reassignment, business reassignment, and available-to-booked status-transition races, each requiring exactly one accepted mutation, one overlap rejection, and a final no-overlap assertion.\n- A concurrent DELETE-versus-replacement-INSERT race; either a conservative overlap rejection or a successful replacement is accepted, but the final state must never contain overlapping occupied slots.\n- An `EXPLAIN (FORMAT JSON)` assertion for the trigger-equivalent tenant/business/staff/range predicate. The assertion requires the planner to select `ix_overlap_guard_lookup` under normal planner settings; it does not force index scans or assert unstable cost estimates.
 
 The index-recovery check deliberately causes a concurrent unique-index build to fail on duplicate synthetic tenant values, verifies PostgreSQL marks the resulting index invalid, drops it with `DROP INDEX CONCURRENTLY`, and retries the candidate GiST index using the same name.
 
@@ -45,7 +45,7 @@ A successful synthetic run is not production readiness. Before changing revision
 
 1. Obtain aggregate-only production counts for `appointment_slots` and relevant active slots; do not export row-level/customer data.
 2. Size synthetic rows and distribution above observed production volume with headroom; model tenant/business/staff cardinality, active/inactive rows, slot density and buffers.
-3. Extend concurrent mutation coverage further: current races cover UPDATE, staff reassignment, status transition, and DELETE-versus-replacement INSERT. Concurrent business reassignment and combined multi-column mutation races remain additional coverage.
+3. Extend concurrent mutation coverage further: current races cover UPDATE, staff reassignment, business reassignment, status transition, and DELETE-versus-replacement INSERT. Combined multi-column mutation races remain additional coverage.
 4. Verify trigger snapshot behavior and advisory-lock semantics on the exact production PostgreSQL major version.
 5. Confirm the partial GiST index is selected by an `EXPLAIN (FORMAT JSON)` predicate equivalent to the trigger conflict lookup; validate the plan on the production PostgreSQL major version and representative production cardinality.
 6. Measure index-build impact, WAL, CPU/I/O, lock waits, and write/application booking p50/p95/p99 under representative concurrency.
