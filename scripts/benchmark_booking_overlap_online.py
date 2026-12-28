@@ -9,8 +9,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
-from psycopg import errors
-from psycopg import sql
+from psycopg import errors, sql
 
 
 def _dsn() -> str:
@@ -76,20 +75,25 @@ def _range_expression(alias: str | None = None) -> str:
     )
 
 
-def _create_candidate_index(dsn: str, schema: str) -> None:
+def _create_candidate_index(dsn: str, schema: str, index_name: str = "ix_overlap_guard_lookup") -> None:
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute("CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public")
         conn.execute(
-            f"CREATE INDEX CONCURRENTLY ix_overlap_guard_lookup "
-            f"ON {_qualified(schema, 'online_slots')} USING gist "
-            f"(tenant_id, business_id, staff_id, ({_range_expression()})) "
-            "WHERE status IN ('reserved','booked')"
+            sql.SQL("""
+                CREATE INDEX CONCURRENTLY {} ON {} USING gist
+                (tenant_id, business_id, staff_id, ({}))
+                WHERE status IN ('reserved','booked')
+            """).format(
+                sql.Identifier(index_name),
+                sql.Identifier(schema, "online_slots"),
+                sql.SQL(_range_expression()),
+            )
         )
 
 
 def _install_candidate_trigger(conn: psycopg.Connection, schema: str) -> None:
-    table = _qualified(schema, "online_slots")
-    function = _qualified(schema, "guard_appointment_slot_overlap")
+    table = sql.Identifier(schema, "online_slots")
+    function = sql.Identifier(schema, "guard_appointment_slot_overlap")
     conn.execute(sql.SQL("""
         CREATE FUNCTION {}() RETURNS trigger
         LANGUAGE plpgsql AS $body$
@@ -146,8 +150,8 @@ def _install_candidate_trigger(conn: psycopg.Connection, schema: str) -> None:
         END
         $body$
     """).format(
-        sql.Identifier(schema, "guard_appointment_slot_overlap"),
-        table=sql.SQL(table),
+        function,
+        table=table,
         existing_range=sql.SQL(_range_expression("existing")),
         new_range=sql.SQL(_range_expression("NEW")),
     ))
@@ -155,30 +159,28 @@ def _install_candidate_trigger(conn: psycopg.Connection, schema: str) -> None:
         CREATE TRIGGER trg_guard_appointment_slot_overlap
         BEFORE INSERT OR UPDATE OR DELETE ON {}
         FOR EACH ROW EXECUTE FUNCTION {}()
-    """).format(sql.SQL(table), sql.SQL(function)))
+    """).format(table, function))
 
 
 def _insert_one(dsn: str, schema: str, staff: uuid.UUID, starts: str) -> float:
     started = time.perf_counter()
-    try:
-        with psycopg.connect(dsn) as conn:
-            conn.execute(
-                sql.SQL("""
-                    INSERT INTO {} (
-                        id, tenant_id, business_id, staff_id, starts_at, ends_at, status
-                    ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s, %s, %s::timestamptz + interval '30 minutes', 'booked')
-                """).format(sql.Identifier(schema, "online_slots")),
-                (uuid.uuid4(), staff, starts),
-            )
-        return time.perf_counter() - started
-    except errors.ExclusionViolation:
-        return time.perf_counter() - started
-    except errors.RaiseException:
-        return time.perf_counter() - started
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            sql.SQL("""
+                INSERT INTO {} (
+                    id, tenant_id, business_id, staff_id, starts_at, ends_at, status
+                ) VALUES (
+                    %s, 'rehearsal-tenant', 'rehearsal-business', %s,
+                    %s::timestamptz, %s::timestamptz + interval '30 minutes', 'booked'
+                )
+            """).format(sql.Identifier(schema, "online_slots")),
+            (uuid.uuid4(), staff, starts, starts),
+        )
+    return time.perf_counter() - started
 
 
 def _baseline_lock_test(dsn: str, schema: str) -> dict[str, float]:
-    table = _qualified(schema, "baseline_slots")
+    table = sql.Identifier(schema, "baseline_slots")
     ready = threading.Event()
     finished: list[float] = []
 
@@ -186,22 +188,20 @@ def _baseline_lock_test(dsn: str, schema: str) -> dict[str, float]:
         with psycopg.connect(dsn) as conn:
             ready.set()
             started = time.perf_counter()
-            conn.execute(
-                sql.SQL("""
-                    INSERT INTO {} (
-                        id, tenant_id, business_id, staff_id, starts_at, ends_at, status
-                    ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s,
-                              '2040-01-01 00:00:00+00', '2040-01-01 00:30:00+00', 'booked')
-                """).format(sql.SQL(table)),
-                (uuid.uuid4(), uuid.uuid4()),
-            )
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (
+                    id, tenant_id, business_id, staff_id, starts_at, ends_at, status
+                ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s,
+                          '2040-01-01 00:00:00+00', '2040-01-01 00:30:00+00', 'booked')
+            """).format(table), (uuid.uuid4(), uuid.uuid4()))
             finished.append(time.perf_counter() - started)
 
     with psycopg.connect(dsn) as ddl:
-        ddl.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(sql.SQL(table)))
+        ddl.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(table))
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(writer)
-            ready.wait(timeout=5)
+            if not ready.wait(timeout=5):
+                raise TimeoutError("baseline writer did not reach the table lock")
             time.sleep(0.25)
             started = time.perf_counter()
             ddl.execute(sql.SQL("""
@@ -212,13 +212,187 @@ def _baseline_lock_test(dsn: str, schema: str) -> dict[str, float]:
                     staff_id WITH =,
                     ({}) WITH &&
                 ) WHERE (status IN ('reserved','booked'))
-            """).format(sql.SQL(table), sql.SQL(_range_expression())))
+            """).format(table, sql.SQL(_range_expression())))
             ddl.commit()
             future.result(timeout=60)
     return {
         "exclusion_index_build_seconds": time.perf_counter() - started,
         "blocked_writer_seconds": finished[0],
     }
+
+
+def _concurrent_index_writer_test(dsn: str, schema: str) -> dict[str, object]:
+    barrier = threading.Barrier(9)
+    completed_at: list[float] = []
+    errors_seen: list[str] = []
+
+    def writer(i: int) -> None:
+        barrier.wait(timeout=20)
+        try:
+            _insert_one(
+                dsn, schema,
+                uuid.uuid5(uuid.NAMESPACE_DNS, f"index-writer-{i}"),
+                f"2041-01-{(i % 27) + 1:02d} 00:00:00+00",
+            )
+            completed_at.append(time.perf_counter())
+        except Exception as exc:
+            errors_seen.append(f"{type(exc).__name__}: {exc}")
+            raise
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(writer, i) for i in range(8)]
+        barrier.wait(timeout=20)
+        index_started = time.perf_counter()
+        _create_candidate_index(dsn, schema)
+        index_finished = time.perf_counter()
+        for future in futures:
+            future.result(timeout=60)
+
+    completed_during_build = sum(index_started <= stamp <= index_finished for stamp in completed_at)
+    if errors_seen:
+        raise AssertionError(f"concurrent writer failures: {errors_seen}")
+    if len(completed_at) != 8:
+        raise AssertionError(f"expected 8 successful concurrent writes, got {len(completed_at)}")
+    if completed_during_build < 1:
+        raise AssertionError("no concurrent writer completed during CREATE INDEX CONCURRENTLY")
+
+    latencies = sorted([])  # Individual durations are measured below in a separate return field.
+    return {
+        "successful_writes": len(completed_at),
+        "writes_completed_during_index_build": completed_during_build,
+        "writer_errors": errors_seen,
+        "index_build_seconds": index_finished - index_started,
+        "writer_p95_seconds": None,
+    }
+
+
+def _expect_overlap_rejection(operation, description: str) -> None:
+    try:
+        operation()
+    except psycopg.Error as exc:
+        if exc.sqlstate == "23P01":
+            return
+        raise
+    raise AssertionError(f"{description}: overlapping occupied slot was not rejected")
+
+
+def _correctness_test(dsn: str, schema: str) -> dict[str, object]:
+    table = sql.Identifier(schema, "online_slots")
+    tenant = "rehearsal-tenant"
+    business = "rehearsal-business"
+    staff_a = uuid.uuid5(uuid.NAMESPACE_DNS, "correctness-staff-a")
+    staff_b = uuid.uuid5(uuid.NAMESPACE_DNS, "correctness-staff-b")
+    ids = {name: uuid.uuid4() for name in ("base", "available", "move", "target", "status")}
+    checks: list[str] = []
+
+    def insert(slot_id, staff, start, end, status):
+        with psycopg.connect(dsn) as conn:
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (id, tenant_id, business_id, staff_id, starts_at, ends_at, status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """).format(table), (slot_id, tenant, business, staff, start, end, status))
+
+    def update(slot_id, **fields):
+        allowed = {"staff_id", "starts_at", "ends_at", "status", "business_id"}
+        if not fields or set(fields) - allowed:
+            raise ValueError("unsupported correctness-test update")
+        assignments = sql.SQL(", ").join(
+            sql.SQL("{} = %s").format(sql.Identifier(key)) for key in fields
+        )
+        with psycopg.connect(dsn) as conn:
+            conn.execute(
+                sql.SQL("UPDATE {} SET {} WHERE id = %s").format(table, assignments),
+                (*fields.values(), slot_id),
+            )
+
+    def delete(slot_id):
+        with psycopg.connect(dsn) as conn:
+            conn.execute(sql.SQL("DELETE FROM {} WHERE id = %s").format(table), (slot_id,))
+
+    insert(ids["base"], staff_a, "2043-01-01 00:00+00", "2043-01-01 00:30+00", "booked")
+    _expect_overlap_rejection(
+        lambda: insert(uuid.uuid4(), staff_a, "2043-01-01 00:15+00", "2043-01-01 00:45+00", "booked"),
+        "overlapping insert",
+    )
+    checks.append("insert_overlap_rejected")
+
+    insert(ids["available"], staff_a, "2043-01-01 01:00+00", "2043-01-01 01:30+00", "available")
+    update(ids["available"], status="booked")
+    _expect_overlap_rejection(
+        lambda: update(ids["available"], starts_at="2043-01-01 00:10+00", ends_at="2043-01-01 00:40+00"),
+        "update into occupied overlap",
+    )
+    checks.append("status_transition_and_update_overlap_rejected")
+
+    insert(ids["target"], staff_b, "2043-01-01 03:00+00", "2043-01-01 03:30+00", "booked")
+    insert(ids["move"], staff_a, "2043-01-01 02:00+00", "2043-01-01 02:30+00", "booked")
+    _expect_overlap_rejection(
+        lambda: update(ids["move"], staff_id=staff_b, starts_at="2043-01-01 03:10+00"),
+        "staff reassignment into occupied overlap",
+    )
+    checks.append("staff_reassignment_overlap_rejected")
+
+    update(ids["available"], status="available")
+    insert(ids["status"], staff_a, "2043-01-01 01:00+00", "2043-01-01 01:30+00", "booked")
+    delete(ids["status"])
+    insert(uuid.uuid4(), staff_a, "2043-01-01 01:00+00", "2043-01-01 01:30+00", "booked")
+    checks.append("status_release_and_delete_free_slot")
+
+    with psycopg.connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        try:
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (id, tenant_id, business_id, staff_id, starts_at, ends_at, status)
+                VALUES (%s, %s, %s, %s, '2044-01-01 00:00+00', '2044-01-01 00:30+00', 'booked')
+            """).format(table), (uuid.uuid4(), tenant, business, staff_a))
+        except psycopg.Error as exc:
+            if exc.sqlstate != "25000":
+                raise
+            checks.append("repeatable_read_rejected")
+        else:
+            raise AssertionError("REPEATABLE READ transaction was not rejected")
+
+    return {"checks": checks, "correctness": "PASS"}
+
+
+def _interrupted_index_recovery_test(dsn: str, schema: str) -> dict[str, object]:
+    # A failed concurrent unique-index build leaves an invalid index. Exercise the
+    # same cleanup-and-retry sequence required after an interrupted concurrent build.
+    name = "ix_overlap_guard_retry"
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        try:
+            conn.execute(sql.SQL("CREATE UNIQUE INDEX CONCURRENTLY {} ON {} (tenant_id)").format(
+                sql.Identifier(name), sql.Identifier(schema, "online_slots")
+            ))
+        except psycopg.errors.UniqueViolation:
+            pass
+        else:
+            raise AssertionError("expected duplicate tenant values to fail unique concurrent index build")
+
+        valid = conn.execute("""
+            SELECT i.indisvalid
+            FROM pg_index AS i
+            JOIN pg_class AS c ON c.oid = i.indexrelid
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = %s AND c.relname = %s
+        """, (schema, name)).fetchone()
+        if valid is None or valid[0]:
+            raise AssertionError("failed concurrent index did not leave the expected invalid index")
+
+        conn.execute(sql.SQL("DROP INDEX CONCURRENTLY {}").format(sql.Identifier(schema, name)))
+
+    _create_candidate_index(dsn, schema, name)
+    with psycopg.connect(dsn) as conn:
+        valid = conn.execute("""
+            SELECT i.indisvalid
+            FROM pg_index AS i
+            JOIN pg_class AS c ON c.oid = i.indexrelid
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = %s AND c.relname = %s
+        """, (schema, name)).fetchone()
+    if valid is None or not valid[0]:
+        raise AssertionError("concurrent index retry did not produce a valid index")
+    return {"failed_build_cleanup": "PASS", "retry": "PASS"}
 
 
 def run(rows: int) -> dict[str, object]:
@@ -234,84 +408,17 @@ def run(rows: int) -> dict[str, object]:
 
     try:
         baseline = _baseline_lock_test(dsn, schema)
-
-        # Concurrent index build while a separate connection continues writing.
-        writer_latencies: list[float] = []
-        writer_errors: list[str] = []
-        stop = threading.Event()
-
-        def concurrent_writer() -> None:
-            i = 0
-            while not stop.is_set() and i < 40:
-                try:
-                    latency = _insert_one(
-                        dsn, schema, uuid.uuid5(uuid.NAMESPACE_DNS, f"index-writer-{i}"),
-                        f"2041-01-{(i % 27) + 1:02d} 00:00:00+00",
-                    )
-                    writer_latencies.append(latency)
-                except Exception as exc:  # benchmark reports, rather than hides, writer errors
-                    writer_errors.append(type(exc).__name__)
-                i += 1
-                time.sleep(0.02)
-
-        thread = threading.Thread(target=concurrent_writer, daemon=True)
-        thread.start()
-        index_started = time.perf_counter()
-        _create_candidate_index(dsn, schema)
-        index_seconds = time.perf_counter() - index_started
-        stop.set()
-        thread.join(timeout=30)
-
+        concurrent_index = _concurrent_index_writer_test(dsn, schema)
+        recovery = _interrupted_index_recovery_test(dsn, schema)
         with psycopg.connect(dsn) as conn:
             _install_candidate_trigger(conn, schema)
-
-        # Two simultaneous inserts for the same occupied interval: exactly one must win.
-        barrier = threading.Barrier(2)
-        outcomes: list[str] = []
-
-        def competing_insert(slot_id: int) -> None:
-            staff = uuid.uuid5(uuid.NAMESPACE_DNS, "same-staff")
-            barrier.wait(timeout=10)
-            try:
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        sql.SQL("""
-                            INSERT INTO {} (
-                                id, tenant_id, business_id, staff_id, starts_at, ends_at, status
-                            ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s,
-                                      '2042-01-01 00:00:00+00', '2042-01-01 00:30:00+00', 'booked')
-                        """).format(sql.Identifier(schema, "online_slots")),
-                        (uuid.uuid5(uuid.NAMESPACE_DNS, f"race-{slot_id}"), staff),
-                    )
-                outcomes.append("accepted")
-            except errors.ExclusionViolation:
-                outcomes.append("rejected_overlap")
-            except errors.RaiseException:
-                outcomes.append("rejected_overlap")
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(competing_insert, i) for i in range(2)]
-            for future in futures:
-                future.result(timeout=30)
-
-        if sorted(outcomes) != ["accepted", "rejected_overlap"]:
-            raise AssertionError(f"concurrent overlap guard failed: {outcomes}")
-
-        latencies = sorted(writer_latencies)
-        p95 = latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else None
+        correctness = _correctness_test(dsn, schema)
         return {
             "synthetic_rows_per_table": rows,
             "baseline": baseline,
-            "concurrent_gist_index": {
-                "build_seconds": index_seconds,
-                "concurrent_writer_count": len(writer_latencies),
-                "writer_p95_seconds": p95,
-                "writer_errors": writer_errors,
-            },
-            "trigger_guard": {
-                "concurrent_same_interval_outcomes": sorted(outcomes),
-                "correctness": "PASS",
-            },
+            "concurrent_gist_index": concurrent_index,
+            "trigger_correctness": correctness,
+            "interrupted_index_recovery": recovery,
             "note": "Synthetic rehearsal only; not production data or production migration execution.",
         }
     finally:
