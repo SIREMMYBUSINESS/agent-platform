@@ -47,6 +47,7 @@ jobs:
           tests/test_tenant_default_business_migration.py
           tests/test_migrations.py
           tests/test_production_migration_preflight_query.py
+          tests/test_online_migration_readiness_audit.py
       - name: Run voice language unit tests
         run: >-
           python -m pytest -v -p no:cacheprovider
