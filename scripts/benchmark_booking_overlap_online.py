@@ -403,6 +403,218 @@ def _concurrent_booking_race_test(dsn: str, schema: str) -> dict[str, object]:
         results.append(race_once(round_number))
     return {"rounds": len(results), "results": results, "correctness": "PASS"}
 
+
+def _plan_contains_index(plan: object, index_name: str) -> bool:
+    if isinstance(plan, dict):
+        if plan.get("Index Name") == index_name:
+            return True
+        return any(_plan_contains_index(value, index_name) for value in plan.values())
+    if isinstance(plan, list):
+        return any(_plan_contains_index(value, index_name) for value in plan)
+    return False
+
+
+def _query_plan_test(dsn: str, schema: str) -> dict[str, object]:
+    # Match the trigger's equality prefix and range-overlap expression. Keep
+    # the planner's normal settings: the test must prove the candidate index
+    # is selected, not force it with enable_seqscan=off.
+    query = sql.SQL("""
+        EXPLAIN (FORMAT JSON)
+        SELECT id
+        FROM {}
+        WHERE tenant_id = %s
+          AND business_id = %s
+          AND staff_id = %s
+          AND status IN ('reserved','booked')
+          AND {} && tsrange(
+              timestamptz '2030-01-01 00:00:00+00' AT TIME ZONE 'UTC',
+              timestamptz '2030-01-01 00:30:00+00' AT TIME ZONE 'UTC',
+              '[)'
+          )
+    """).format(
+        sql.Identifier(schema, "online_slots"),
+        sql.SQL(_range_expression()),
+    )
+    with psycopg.connect(dsn) as conn:
+        # A targeted key has hundreds of candidate rows in the 500k rehearsal
+        # but a narrow time range. Analyze to give the planner real statistics.
+        conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, "online_slots")))
+        row = conn.execute(query, (
+            "rehearsal-tenant", "rehearsal-business",
+            uuid.uuid5(uuid.NAMESPACE_DNS, "query-plan-staff"),
+        )).fetchone()
+    plan = row[0][0]["Plan"]
+    if not _plan_contains_index(plan, "ix_overlap_guard_lookup"):
+        raise AssertionError(
+            "overlap lookup EXPLAIN did not select ix_overlap_guard_lookup; "
+            f"top-level plan node was {plan.get('Node Type')}"
+        )
+    return {"candidate_index_selected": True, "plan_node": plan.get("Node Type")}
+
+
+def _concurrent_mutation_race_test(dsn: str, schema: str) -> dict[str, object]:
+    table = sql.Identifier(schema, "online_slots")
+    tenant, business = "rehearsal-tenant", "rehearsal-business"
+    checks: list[str] = []
+
+    def insert(slot_id, staff, start, status="booked"):
+        with psycopg.connect(dsn) as conn:
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (id, tenant_id, business_id, staff_id, starts_at, ends_at, status)
+                VALUES (%s, %s, %s, %s, %s::timestamptz,
+                        %s::timestamptz + interval '30 minutes', %s)
+            """).format(table), (slot_id, tenant, business, staff, start, start, status))
+
+    def run_pair(label, operations, expected):
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        errors_seen: list[str] = []
+
+        def contender(operation):
+            try:
+                with psycopg.connect(dsn) as conn:
+                    barrier.wait(timeout=20)
+                    operation(conn)
+                outcomes.append("accepted")
+            except psycopg.Error as exc:
+                if exc.sqlstate == "23P01":
+                    outcomes.append("rejected_overlap")
+                else:
+                    errors_seen.append(f"{type(exc).__name__}/{exc.sqlstate}")
+                    raise
+            except Exception as exc:
+                errors_seen.append(type(exc).__name__)
+                raise
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(contender, op) for op in operations]
+            for future in futures:
+                future.result(timeout=45)
+        if errors_seen or sorted(outcomes) != sorted(expected):
+            raise AssertionError(
+                f"{label} race unexpected outcomes: {outcomes}; errors={errors_seen}"
+            )
+        return outcomes
+
+    def assert_no_overlap(staff, start, expected_count=None):
+        with psycopg.connect(dsn) as conn:
+            count = conn.execute(sql.SQL("""
+                SELECT count(*)
+                FROM {}
+                WHERE tenant_id = %s AND business_id = %s AND staff_id = %s
+                  AND status IN ('reserved','booked')
+                  AND {} && tsrange(
+                      %s::timestamptz AT TIME ZONE 'UTC',
+                      (%s::timestamptz + interval '30 minutes') AT TIME ZONE 'UTC',
+                      '[)'
+                  )
+            """).format(table, sql.SQL(_range_expression())), (
+                tenant, business, staff, start, start,
+            )).fetchone()[0]
+        if count > 1 or (expected_count is not None and count != expected_count):
+            raise AssertionError(
+                f"final invariant failed for {staff} at {start}: occupied_count={count}"
+            )
+        return count
+
+    # Two existing rows race to the same occupied interval via UPDATE.
+    staff = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-update-staff")
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    for i, slot_id in enumerate(ids):
+        insert(slot_id, staff, f"2046-01-01 0{i}:00+00")
+    target = "2046-01-01 05:00+00"
+    outcomes = run_pair("concurrent UPDATE", [
+        lambda conn, sid=sid: conn.execute(sql.SQL(
+            "UPDATE {} SET starts_at=%s, ends_at=%s::timestamptz + interval '30 minutes' WHERE id=%s"
+        ).format(table), (target, target, sid))
+        for sid in ids
+    ], ["accepted", "rejected_overlap"])
+    assert_no_overlap(staff, target, 1)
+    checks.append("concurrent_update_one_winner")
+
+    # Two rows are reassigned to the same destination staff and interval.
+    source_staff = [uuid.uuid5(uuid.NAMESPACE_DNS, f"mutation-reassign-source-{i}") for i in range(2)]
+    destination = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-reassign-destination")
+    reassign_ids = [uuid.uuid4(), uuid.uuid4()]
+    for i, slot_id in enumerate(reassign_ids):
+        insert(slot_id, source_staff[i], f"2046-01-02 0{i}:00+00")
+    target = "2046-01-02 05:00+00"
+    run_pair("concurrent staff reassignment", [
+        lambda conn, sid=sid: conn.execute(sql.SQL(
+            "UPDATE {} SET staff_id=%s, starts_at=%s, ends_at=%s::timestamptz + interval '30 minutes' WHERE id=%s"
+        ).format(table), (destination, target, target, sid))
+        for sid in reassign_ids
+    ], ["accepted", "rejected_overlap"])
+    assert_no_overlap(destination, target, 1)
+    checks.append("concurrent_staff_reassignment_one_winner")
+
+    # Two available rows concurrently transition to booked at the same time.
+    status_staff = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-status-staff")
+    status_ids = [uuid.uuid4(), uuid.uuid4()]
+    for i, slot_id in enumerate(status_ids):
+        insert(slot_id, status_staff, f"2046-01-03 0{i}:00+00", "available")
+    target = "2046-01-03 05:00+00"
+    run_pair("concurrent status transition", [
+        lambda conn, sid=sid: conn.execute(sql.SQL(
+            "UPDATE {} SET starts_at=%s, ends_at=%s::timestamptz + interval '30 minutes', status='booked' WHERE id=%s"
+        ).format(table), (target, target, sid))
+        for sid in status_ids
+    ], ["accepted", "rejected_overlap"])
+    assert_no_overlap(status_staff, target, 1)
+    checks.append("concurrent_status_transition_one_winner")
+
+    # Race DELETE of an occupied row against an INSERT into the released slot.
+    # The insert may conservatively reject on its statement snapshot or commit
+    # after the delete; either result is safe, and the delete must succeed.
+    delete_staff = uuid.uuid5(uuid.NAMESPACE_DNS, "mutation-delete-staff")
+    old_id, new_id = uuid.uuid4(), uuid.uuid4()
+    target = "2046-01-04 05:00+00"
+    insert(old_id, delete_staff, target)
+    delete_barrier = threading.Barrier(2)
+    delete_outcomes: list[str] = []
+
+    def delete_old(conn):
+        delete_barrier.wait(timeout=20)
+        conn.execute(sql.SQL("DELETE FROM {} WHERE id=%s").format(table), (old_id,))
+        delete_outcomes.append("deleted")
+
+    def insert_replacement(conn):
+        delete_barrier.wait(timeout=20)
+        try:
+            conn.execute(sql.SQL("""
+                INSERT INTO {} (id, tenant_id, business_id, staff_id, starts_at, ends_at, status)
+                VALUES (%s,%s,%s,%s,%s::timestamptz,
+                        %s::timestamptz + interval '30 minutes','booked')
+            """).format(table), (new_id, tenant, business, delete_staff, target, target))
+            delete_outcomes.append("inserted")
+        except psycopg.Error as exc:
+            if exc.sqlstate == "23P01":
+                delete_outcomes.append("insert_rejected_overlap")
+            else:
+                raise
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(lambda: _with_connection(dsn, delete_old)),
+            pool.submit(lambda: _with_connection(dsn, insert_replacement)),
+        ]
+        for future in futures:
+            future.result(timeout=45)
+    if "deleted" not in delete_outcomes or not (
+        "inserted" in delete_outcomes or "insert_rejected_overlap" in delete_outcomes
+    ):
+        raise AssertionError(f"concurrent DELETE race had unexpected outcomes: {delete_outcomes}")
+    assert_no_overlap(delete_staff, target)
+    checks.append("concurrent_delete_release_race_safe")
+
+    return {"checks": checks, "correctness": "PASS"}
+
+
+def _with_connection(dsn: str, operation) -> None:
+    with psycopg.connect(dsn) as conn:
+        operation(conn)
+
+
 def _interrupted_index_recovery_test(dsn: str, schema: str) -> dict[str, object]:
     # Terminate a real CREATE INDEX CONCURRENTLY backend, verify the invalid
     # catalog entry, remove it concurrently, and retry with the same name.
@@ -508,17 +720,21 @@ def run(rows: int) -> dict[str, object]:
     try:
         baseline = _baseline_lock_test(dsn, schema)
         concurrent_index = _concurrent_index_writer_test(dsn, schema)
+        query_plan = _query_plan_test(dsn, schema)
         recovery = _interrupted_index_recovery_test(dsn, schema)
         with psycopg.connect(dsn) as conn:
             _install_candidate_trigger(conn, schema)
         correctness = _correctness_test(dsn, schema)
         race_test = _concurrent_booking_race_test(dsn, schema)
+        mutation_races = _concurrent_mutation_race_test(dsn, schema)
         return {
             "synthetic_rows_per_table": rows,
             "baseline": baseline,
             "concurrent_gist_index": concurrent_index,
+            "query_plan": query_plan,
             "trigger_correctness": correctness,
             "concurrent_booking_races": race_test,
+            "concurrent_mutation_races": mutation_races,
             "interrupted_index_recovery": recovery,
             "note": "Synthetic rehearsal only; not production data or production migration execution.",
         }
