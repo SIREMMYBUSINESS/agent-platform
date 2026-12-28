@@ -224,16 +224,18 @@ def _baseline_lock_test(dsn: str, schema: str) -> dict[str, float]:
 def _concurrent_index_writer_test(dsn: str, schema: str) -> dict[str, object]:
     barrier = threading.Barrier(9)
     completed_at: list[float] = []
+    latencies: list[float] = []
     errors_seen: list[str] = []
 
     def writer(i: int) -> None:
         barrier.wait(timeout=20)
         try:
-            _insert_one(
+            latency = _insert_one(
                 dsn, schema,
                 uuid.uuid5(uuid.NAMESPACE_DNS, f"index-writer-{i}"),
                 f"2041-01-{(i % 27) + 1:02d} 00:00:00+00",
             )
+            latencies.append(latency)
             completed_at.append(time.perf_counter())
         except Exception as exc:
             errors_seen.append(f"{type(exc).__name__}: {exc}")
@@ -256,13 +258,14 @@ def _concurrent_index_writer_test(dsn: str, schema: str) -> dict[str, object]:
     if completed_during_build < 1:
         raise AssertionError("no concurrent writer completed during CREATE INDEX CONCURRENTLY")
 
-    latencies = sorted([])  # Individual durations are measured below in a separate return field.
+    sorted_latencies = sorted(latencies)
+    p95 = sorted_latencies[min(len(sorted_latencies) - 1, int(len(sorted_latencies) * 0.95))]
     return {
         "successful_writes": len(completed_at),
         "writes_completed_during_index_build": completed_during_build,
         "writer_errors": errors_seen,
         "index_build_seconds": index_finished - index_started,
-        "writer_p95_seconds": None,
+        "writer_p95_seconds": p95,
     }
 
 
@@ -327,7 +330,7 @@ def _correctness_test(dsn: str, schema: str) -> dict[str, object]:
     insert(ids["target"], staff_b, "2043-01-01 03:00+00", "2043-01-01 03:30+00", "booked")
     insert(ids["move"], staff_a, "2043-01-01 02:00+00", "2043-01-01 02:30+00", "booked")
     _expect_overlap_rejection(
-        lambda: update(ids["move"], staff_id=staff_b, starts_at="2043-01-01 03:10+00"),
+        lambda: update(ids["move"], staff_id=staff_b, starts_at="2043-01-01 03:10+00", ends_at="2043-01-01 03:40+00"),
         "staff reassignment into occupied overlap",
     )
     checks.append("staff_reassignment_overlap_rejected")
