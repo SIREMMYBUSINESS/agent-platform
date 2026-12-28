@@ -54,3 +54,5 @@ jobs:
           tests/test_voice_booking_language.py
       - name: Run opt-in PostgreSQL tests
         run: python -m pytest -v -m postgres -p no:cacheprovider
+      - name: Run synthetic booking overlap lock and concurrency rehearsal
+        run: python scripts/benchmark_booking_overlap_online.py --rows 10000
