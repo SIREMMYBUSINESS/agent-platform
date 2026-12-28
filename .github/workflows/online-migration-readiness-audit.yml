@@ -1,0 +1,28 @@
+name: Online migration readiness audit
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "migrations/versions/00*.py"
+      - "docs/production-online-migration-readiness-audit.md"
+      - "tests/test_online_migration_readiness_audit.py"
+      - ".github/workflows/online-migration-readiness-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-readiness-audit:
+    name: Verify migration-chain inventory and audit safety assertions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify the complete 0029-to-0046 chain and audit coverage
+        run: python -m pytest -q -p no:cacheprovider tests/test_online_migration_readiness_audit.py
