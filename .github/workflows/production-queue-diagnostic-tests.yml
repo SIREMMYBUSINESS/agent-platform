@@ -1,0 +1,53 @@
+name: Production queue diagnostic safety tests
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/railway-production-queue-diagnostic.yml"
+      - ".github/workflows/production-queue-diagnostic-tests.yml"
+      - ".railway/production-queue-diagnostic-sandbox.mjs"
+      - "scripts/production_queue_drain_diagnostic.py"
+      - "tests/test_production_queue_drain_diagnostic.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  queue-diagnostic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: python -m pip install -e ".[test]"
+
+      - name: Run diagnostic safety tests
+        run: python -m pytest -q tests/test_production_queue_drain_diagnostic.py
+
+      - name: Verify workflow is manual-only and read-only
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          workflow = Path(".github/workflows/railway-production-queue-diagnostic.yml").read_text()
+          sandbox = Path(".railway/production-queue-diagnostic-sandbox.mjs").read_text()
+          assert "workflow_dispatch:" in workflow
+          assert "pull_request:" not in workflow
+          assert 'permissions:\\n  contents: read' in workflow
+          assert "environment: production" in workflow
+          assert "networkIsolation: \"PRIVATE\"" in sandbox
+          assert "sandbox.destroy()" in sandbox
+          assert "deploymentRemove" not in sandbox
+          assert "scale" not in sandbox.lower()
+          assert "alembic upgrade" not in sandbox.lower()
+          assert "runtime_entry migrate" not in sandbox
+          print("QUEUE_DIAGNOSTIC_WORKFLOW_SAFETY=PASS")
+          PY
