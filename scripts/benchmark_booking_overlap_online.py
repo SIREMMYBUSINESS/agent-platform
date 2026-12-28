@@ -358,6 +358,51 @@ def _correctness_test(dsn: str, schema: str) -> dict[str, object]:
     return {"checks": checks, "correctness": "PASS"}
 
 
+
+def _concurrent_booking_race_test(dsn: str, schema: str) -> dict[str, object]:
+    table = sql.Identifier(schema, "online_slots")
+    staff = uuid.uuid5(uuid.NAMESPACE_DNS, "repeated-race-staff")
+    results: list[dict[str, str]] = []
+
+    def race_once(round_number: int) -> dict[str, str]:
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        start = f"2045-01-{round_number:02d} 00:00+00"
+
+        def contender(contender_number: int) -> None:
+            barrier.wait(timeout=15)
+            try:
+                with psycopg.connect(dsn) as conn:
+                    conn.execute(sql.SQL("""
+                        INSERT INTO {} (
+                            id, tenant_id, business_id, staff_id, starts_at, ends_at, status
+                        ) VALUES (%s, 'rehearsal-tenant', 'rehearsal-business', %s,
+                                  %s::timestamptz, %s::timestamptz + interval '30 minutes', 'booked')
+                    """).format(table), (
+                        uuid.uuid5(uuid.NAMESPACE_DNS, f"race-{round_number}-{contender_number}"),
+                        staff, start, start,
+                    ))
+                outcomes.append("accepted")
+            except psycopg.Error as exc:
+                if exc.sqlstate == "23P01":
+                    outcomes.append("rejected_overlap")
+                else:
+                    raise
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(contender, i) for i in range(2)]
+            for future in futures:
+                future.result(timeout=30)
+        if sorted(outcomes) != ["accepted", "rejected_overlap"]:
+            raise AssertionError(
+                f"concurrent booking race {round_number} had unexpected outcomes: {outcomes}"
+            )
+        return {"round": str(round_number), "result": "one_accepted_one_rejected"}
+
+    for round_number in range(1, 6):
+        results.append(race_once(round_number))
+    return {"rounds": len(results), "results": results, "correctness": "PASS"}
+
 def _interrupted_index_recovery_test(dsn: str, schema: str) -> dict[str, object]:
     # Terminate a real CREATE INDEX CONCURRENTLY backend, verify the invalid
     # catalog entry, remove it concurrently, and retry with the same name.
@@ -467,11 +512,13 @@ def run(rows: int) -> dict[str, object]:
         with psycopg.connect(dsn) as conn:
             _install_candidate_trigger(conn, schema)
         correctness = _correctness_test(dsn, schema)
+        race_test = _concurrent_booking_race_test(dsn, schema)
         return {
             "synthetic_rows_per_table": rows,
             "baseline": baseline,
             "concurrent_gist_index": concurrent_index,
             "trigger_correctness": correctness,
+            "concurrent_booking_races": race_test,
             "interrupted_index_recovery": recovery,
             "note": "Synthetic rehearsal only; not production data or production migration execution.",
         }
