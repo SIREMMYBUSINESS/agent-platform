@@ -225,6 +225,7 @@ def run(rows: int) -> dict[str, object]:
     dsn = _dsn()
     schema = _schema_name()
     with psycopg.connect(dsn) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public")
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         _create_table(conn, schema, "baseline_slots")
         _create_table(conn, schema, "online_slots")
