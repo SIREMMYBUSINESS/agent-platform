@@ -1,5 +1,3 @@
-from datetime import datetime, timedelta, timezone
-
 import pytest
 
 from scripts.production_queue_drain_diagnostic import (
@@ -79,3 +77,28 @@ def test_cli_accepts_bounded_sampling_parameters():
     assert args.samples == 4
     assert args.interval_seconds == 15
     assert args.stale_running_seconds == 300
+
+def test_report_detects_queue_status_count_changes_between_samples():
+    pending = [{"domain": "outreach", "status": "pending", "count": 2,
+                "oldest_task_age_seconds": 60,
+                "oldest_running_age_seconds": None, "stale_running_count": 0}]
+    running = [{"domain": "outreach", "status": "running", "count": 1,
+                "oldest_task_age_seconds": 90,
+                "oldest_running_age_seconds": 30, "stale_running_count": 0}]
+    report = build_report([sample(pending), sample(running), sample(running)])
+    assert report["queue_counts_changed_between_samples"] is True
+    assert report["queue_group_counts_by_sample"][0] != report["queue_group_counts_by_sample"][1]
+
+
+def test_diagnostic_source_uses_read_only_transactions_and_aggregate_columns_only():
+    from pathlib import Path
+    source = Path("scripts/production_queue_drain_diagnostic.py").read_text()
+    assert "SET TRANSACTION READ ONLY" in source
+    assert "COUNT(*)" in source
+    assert "MIN(created_at)" in source
+    assert "MIN(started_at)" in source
+    assert "payload" not in source.lower()
+    assert "tenant_id" not in source.lower()
+    assert "DELETE FROM" not in source.upper()
+    assert "UPDATE queue_task_records" not in source.upper()
+    assert "INSERT INTO" not in source.upper()
