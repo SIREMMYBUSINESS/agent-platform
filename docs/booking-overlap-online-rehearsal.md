@@ -33,6 +33,7 @@ The trigger correctness checks cover:
 - Staff reassignment into an occupied overlap rejection.
 - DELETE releasing a slot for a subsequent booking.
 - Fail-closed rejection of `REPEATABLE READ`.
+- Five repeated two-contender booking races, each requiring exactly one accepted booking and one overlap rejection.
 
 The index-recovery check deliberately causes a concurrent unique-index build to fail on duplicate synthetic tenant values, verifies PostgreSQL marks the resulting index invalid, drops it with `DROP INDEX CONCURRENTLY`, and retries the candidate GiST index using the same name.
 
@@ -44,7 +45,7 @@ A successful synthetic run is not production readiness. Before changing revision
 
 1. Obtain aggregate-only production counts for `appointment_slots` and relevant active slots; do not export row-level/customer data.
 2. Size synthetic rows and distribution above observed production volume with headroom; model tenant/business/staff cardinality, active/inactive rows, slot density and buffers.
-3. Extend correctness coverage to concurrent UPDATE/DELETE, staff/business reassignment, status transitions, and repeated simultaneous booking races.
+3. Extend correctness coverage to concurrent UPDATE/DELETE, staff/business reassignment, and status-transition races; the harness currently checks those mutation paths sequentially and repeats INSERT races.
 4. Verify trigger snapshot behavior and advisory-lock semantics on the exact production PostgreSQL major version.
 5. Confirm the partial GiST index is used by the trigger conflict lookup via `EXPLAIN`.
 6. Measure index-build impact, WAL, CPU/I/O, lock waits, and write/application booking p50/p95/p99 under representative concurrency.
