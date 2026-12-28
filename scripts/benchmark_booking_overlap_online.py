@@ -359,44 +359,93 @@ def _correctness_test(dsn: str, schema: str) -> dict[str, object]:
 
 
 def _interrupted_index_recovery_test(dsn: str, schema: str) -> dict[str, object]:
-    # A failed concurrent unique-index build leaves an invalid index. Exercise the
-    # same cleanup-and-retry sequence required after an interrupted concurrent build.
+    # Terminate a real CREATE INDEX CONCURRENTLY backend, verify the invalid
+    # catalog entry, remove it concurrently, and retry with the same name.
     name = "ix_overlap_guard_retry"
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        try:
-            conn.execute(sql.SQL("CREATE UNIQUE INDEX CONCURRENTLY {} ON {} (tenant_id)").format(
-                sql.Identifier(name), sql.Identifier(schema, "online_slots")
-            ))
-        except psycopg.errors.UniqueViolation:
-            pass
-        else:
-            raise AssertionError("expected duplicate tenant values to fail unique concurrent index build")
+    table = sql.Identifier(schema, "recovery_slots")
+    statement = sql.SQL(
+        "CREATE INDEX CONCURRENTLY {} ON {} (tenant_id, business_id, staff_id, starts_at)"
+    ).format(sql.Identifier(name), table)
 
-        valid = conn.execute("""
+    build_error: list[str] = []
+
+    def build() -> None:
+        try:
+            with psycopg.connect(dsn, autocommit=True) as conn:
+                conn.execute(statement)
+        except Exception as exc:
+            build_error.append(type(exc).__name__)
+
+    thread = threading.Thread(target=build, daemon=True)
+    thread.start()
+    backend_pid = None
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and thread.is_alive():
+        with psycopg.connect(dsn) as monitor:
+            row = monitor.execute("""
+                SELECT p.pid
+                FROM pg_stat_progress_create_index AS p
+                JOIN pg_class AS idx ON idx.oid = p.index_relid
+                JOIN pg_namespace AS ns ON ns.oid = idx.relnamespace
+                WHERE ns.nspname = %s AND idx.relname = %s
+                LIMIT 1
+            """, (schema, name)).fetchone()
+        if row:
+            backend_pid = row[0]
+            break
+        time.sleep(0.005)
+
+    if backend_pid is None:
+        thread.join(timeout=30)
+        raise AssertionError(
+            "could not observe CREATE INDEX CONCURRENTLY in pg_stat_progress_create_index; "
+            "interruption recovery was not exercised"
+        )
+
+    with psycopg.connect(dsn) as monitor:
+        terminated = monitor.execute(
+            "SELECT pg_terminate_backend(%s)", (backend_pid,)
+        ).fetchone()[0]
+    if not terminated:
+        raise AssertionError("PostgreSQL did not terminate the concurrent index-build backend")
+    thread.join(timeout=30)
+    if thread.is_alive():
+        raise TimeoutError("terminated index-build client did not exit")
+
+    with psycopg.connect(dsn) as conn:
+        invalid = conn.execute("""
             SELECT i.indisvalid
             FROM pg_index AS i
-            JOIN pg_class AS c ON c.oid = i.indexrelid
-            JOIN pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE n.nspname = %s AND c.relname = %s
+            JOIN pg_class AS idx ON idx.oid = i.indexrelid
+            JOIN pg_namespace AS ns ON ns.oid = idx.relnamespace
+            WHERE ns.nspname = %s AND idx.relname = %s
         """, (schema, name)).fetchone()
-        if valid is None or valid[0]:
-            raise AssertionError("failed concurrent index did not leave the expected invalid index")
+    if invalid is None or invalid[0]:
+        raise AssertionError(
+            f"interrupted build did not leave an invalid index as expected; client={build_error}"
+        )
 
-        conn.execute(sql.SQL("DROP INDEX CONCURRENTLY {}").format(sql.Identifier(schema, name)))
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP INDEX CONCURRENTLY {}.{}").format(
+            sql.Identifier(schema), sql.Identifier(name)
+        ))
+        conn.execute(statement)
 
-    _create_candidate_index(dsn, schema, name)
     with psycopg.connect(dsn) as conn:
         valid = conn.execute("""
             SELECT i.indisvalid
             FROM pg_index AS i
-            JOIN pg_class AS c ON c.oid = i.indexrelid
-            JOIN pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE n.nspname = %s AND c.relname = %s
+            JOIN pg_class AS idx ON idx.oid = i.indexrelid
+            JOIN pg_namespace AS ns ON ns.oid = idx.relnamespace
+            WHERE ns.nspname = %s AND idx.relname = %s
         """, (schema, name)).fetchone()
     if valid is None or not valid[0]:
         raise AssertionError("concurrent index retry did not produce a valid index")
-    return {"failed_build_cleanup": "PASS", "retry": "PASS"}
-
+    return {
+        "backend_termination": "PASS",
+        "invalid_index_cleanup": "PASS",
+        "retry": "PASS",
+    }
 
 def run(rows: int) -> dict[str, object]:
     dsn = _dsn()
@@ -408,6 +457,8 @@ def run(rows: int) -> dict[str, object]:
         _create_table(conn, schema, "online_slots")
         _seed(conn, schema, "baseline_slots", rows)
         _seed(conn, schema, "online_slots", rows)
+        _create_table(conn, schema, "recovery_slots")
+        _seed(conn, schema, "recovery_slots", max(rows, 250_000))
 
     try:
         baseline = _baseline_lock_test(dsn, schema)
