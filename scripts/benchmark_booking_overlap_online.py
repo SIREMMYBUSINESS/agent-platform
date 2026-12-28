@@ -436,12 +436,14 @@ def _query_plan_test(dsn: str, schema: str) -> dict[str, object]:
         sql.SQL(_range_expression()),
     )
     with psycopg.connect(dsn) as conn:
-        # A targeted key has hundreds of candidate rows in the 500k rehearsal
-        # but a narrow time range. Analyze to give the planner real statistics.
+        # Use a real seeded staff key, then a narrow time range. Analyze to give
+        # the planner real statistics rather than relying on an empty-key estimate.
         conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, "online_slots")))
+        staff = conn.execute(sql.SQL("SELECT staff_id FROM {} ORDER BY id LIMIT 1").format(
+            sql.Identifier(schema, "online_slots")
+        )).fetchone()[0]
         row = conn.execute(query, (
-            "rehearsal-tenant", "rehearsal-business",
-            uuid.uuid5(uuid.NAMESPACE_DNS, "query-plan-staff"),
+            "rehearsal-tenant", "rehearsal-business", staff,
         )).fetchone()
     plan = row[0][0]["Plan"]
     if not _plan_contains_index(plan, "ix_overlap_guard_lookup"):
