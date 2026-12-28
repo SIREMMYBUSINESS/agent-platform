@@ -57,7 +57,7 @@ def collect(cursor):
     cursor.execute(
         """
         SELECT
-            pg_relation_size('public.appointment_slots'::regclass)::bigint,
+            pg_table_size('public.appointment_slots'::regclass)::bigint,
             pg_indexes_size('public.appointment_slots'::regclass)::bigint,
             pg_total_relation_size('public.appointment_slots'::regclass)::bigint
         """
