@@ -14,6 +14,8 @@ on:
       - ".railway/production-migration-sandbox.mjs"
       - ".railway/railway-auth-contract.mjs"
       - ".railway/railway-auth-contract.test.mjs"
+      - ".railway/package.json"
+      - ".railway/railway-iac-workflow.test.mjs"
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
@@ -47,7 +49,7 @@ jobs:
           node-version: "22"
 
       - name: Run mocked Railway lifecycle and credential contract tests
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-iac-workflow.test.mjs
       - name: Syntax-check guarded migration runner
         run: node --check .railway/production-migration-sandbox.mjs
 
