@@ -126,11 +126,20 @@ def build_report(samples: list[dict[str, Any]]) -> dict[str, Any]:
     if len(samples) < 3:
         raise ValueError("at least three samples are required")
     active_counts = []
+    group_counts_by_sample = []
     for sample in samples:
         active_counts.append(sum(
             row["count"] for row in sample["groups"]
             if row["status"] in ACTIVE_STATUSES
         ))
+        group_counts_by_sample.append({
+            f'{row["domain"]}:{row["status"]}': row["count"]
+            for row in sample["groups"]
+        })
+    queue_counts_changed = any(
+        group_counts_by_sample[index] != group_counts_by_sample[index - 1]
+        for index in range(1, len(group_counts_by_sample))
+    )
     last_new = samples[-1]["new_enqueues_since_first_sample_by_domain"]
     new_enqueues = sum(last_new.values())
     stale_running = sum(
@@ -141,6 +150,8 @@ def build_report(samples: list[dict[str, Any]]) -> dict[str, Any]:
         "sample_count": len(samples),
         "samples": samples,
         "active_queue_counts_by_sample": active_counts,
+        "queue_group_counts_by_sample": group_counts_by_sample,
+        "queue_counts_changed_between_samples": queue_counts_changed,
         "new_enqueues_since_first_sample": new_enqueues,
         "latest_stale_running_count": stale_running,
         "queue_empty_in_all_samples": all(count == 0 for count in active_counts),
