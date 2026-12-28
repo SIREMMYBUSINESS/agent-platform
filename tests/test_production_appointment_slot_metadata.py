@@ -16,7 +16,7 @@ class FakeCursor:
         self.statements.append(sql)
 
     def fetchone(self):
-        return self.responses.pop(0)[0]
+        return self.responses.pop(0)
 
     def fetchall(self):
         return self.responses.pop(0)
