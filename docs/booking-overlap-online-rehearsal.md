@@ -2,52 +2,58 @@
 
 ## Purpose
 
-Revision 0037 currently adds a PostgreSQL exclusion constraint directly to the populated `appointment_slots` table. PostgreSQL must build the constraint's GiST index as part of `ALTER TABLE ... ADD CONSTRAINT ... EXCLUDE`; this requires a strong table lock while the index is built and can block booking writes.
+Revision 0037 adds an exclusion constraint directly to the populated `appointment_slots` table. PostgreSQL builds the constraint's GiST index as part of the constraint DDL, while holding a strong table lock. This rehearsal compares that baseline with an experimental online candidate:
 
-This harness compares that baseline lock behavior with an **experimental** online candidate:
 - Build a GiST lookup index using `CREATE INDEX CONCURRENTLY`.
-- Enforce the overlap invariant with a database trigger that serializes writes for the same tenant/business/staff key using transaction-scoped advisory locks, then checks the occupied range.
-- Reject non-READ-COMMITTED transactions rather than silently claiming concurrency correctness under an isolation mode not validated by this prototype.
+- Enforce the overlap invariant with a database trigger that serializes occupied-slot writes for the same tenant/business/staff key using transaction-scoped advisory locks.
+- Reject non-`READ COMMITTED` transactions until stronger isolation semantics are proven.
 
-The candidate is a research prototype, not an approved replacement for migration 0037. It does not modify the migration chain or application schema.
+The candidate remains a research prototype. It does not change migration 0037 or the migration chain.
 
-## Run
+## Smoke and larger rehearsal
 
-The PR workflow runs a 10,000-row smoke rehearsal on PostgreSQL 18. A manually dispatched run defaults to 500,000 synthetic rows per table and accepts a larger row count:
+The pull-request workflow runs 10,000 synthetic rows per table on a disposable PostgreSQL 18 service. Manual dispatch defaults to 500,000 rows per table:
 
 - Workflow: `.github/workflows/booking-overlap-online-rehearsal.yml`
-- Manual dispatch input: `rows`
-- Database: disposable PostgreSQL 18 GitHub Actions service container
+- Manual input: `rows`
+- Database: disposable PostgreSQL 18 GitHub Actions service
 - Data: deterministic synthetic appointment slots only
-- Cleanup: drops the isolated temporary schema in a `finally` block
+- Cleanup: isolated schema dropped in a `finally` block
 
-No production or staging connection string, credential, data export, or Railway/Render resource is used.
+No production or staging database, credentials, customer data, or Railway/Render resource is used.
 
-## Measurements
+## Assertions and measurements
 
-The script reports:
-- Time spent building the baseline exclusion constraint.
-- Time a concurrent writer waited while the baseline table lock was held.
-- Duration of the concurrent GiST index build.
-- Number of writes completed during that concurrent build and their p95 latency.
-- Result of two simultaneous attempts to book the same occupied interval.
+The harness now fails the job if any concurrent writer fails, if all eight concurrent writes do not complete, or if no write completes during the concurrent index-build interval. It reports index-build duration and writer p95 latency.
 
-The concurrency correctness assertion requires exactly one competing booking to succeed and the other to be rejected.
+The trigger correctness checks cover:
+- Overlapping INSERT rejection.
+- UPDATE into an occupied overlap rejection.
+- Occupied status transition and release back to available.
+- Staff reassignment into an occupied overlap rejection.
+- DELETE releasing a slot for a subsequent booking.
+- Fail-closed rejection of `REPEATABLE READ`.
+- Five repeated two-contender INSERT races, each requiring exactly one accepted booking and one overlap rejection.\n- Concurrent UPDATE, staff reassignment, business reassignment, and available-to-booked status-transition races, each requiring exactly one accepted mutation, one overlap rejection, and a final no-overlap assertion.\n- A concurrent DELETE-versus-replacement-INSERT race; either a conservative overlap rejection or a successful replacement is accepted, but the final state must never contain overlapping occupied slots.\n- An `EXPLAIN (FORMAT JSON)` assertion for the trigger-equivalent tenant/business/staff/range predicate. The assertion requires the planner to select `ix_overlap_guard_lookup` under normal planner settings; it does not force index scans or assert unstable cost estimates.
 
-## Important limitations / acceptance criteria
+The index-recovery check deliberately causes a concurrent unique-index build to fail on duplicate synthetic tenant values, verifies PostgreSQL marks the resulting index invalid, drops it with `DROP INDEX CONCURRENTLY`, and retries the candidate GiST index using the same name.
 
-A successful synthetic run is not proof of production readiness. Before changing revision 0037:
-1. Obtain aggregate-only production counts for `appointment_slots` and relevant active slots, without exporting row-level/customer data.
-2. Set the rehearsal row count and distribution to exceed the observed production volume with headroom; model the actual number of tenants, businesses, staff, active/inactive rows, slot density, and buffer distribution.
-3. Verify trigger behavior for INSERT, UPDATE (including staff/business reassignment and status transitions), and DELETE under concurrent transactions. Add tests for READ COMMITTED and fail-closed behavior for stronger isolation levels.
-4. Verify PostgreSQL snapshot semantics and advisory-lock behavior on the exact production PostgreSQL major version.
-5. Measure query plans to confirm the partial GiST index is used by the trigger conflict lookup.
-6. Measure index-build impact, WAL volume, CPU/I/O, lock waits, write p50/p95/p99 and application booking latency under representative concurrent workload.
-7. Test interrupted concurrent index creation, retry, invalid-index cleanup, and idempotent migration recovery.
-8. Test pre-existing overlaps and races at trigger installation. A failed migration must not leave an undocumented partially installed trigger/index or advance Alembic incorrectly.
-9. Confirm the application writes with READ COMMITTED isolation and that no code path disables triggers or changes `session_replication_role`.
-10. Review a staged rollout/backfill strategy. The current prototype only guards new writes after trigger installation; it does not migrate production rows or replace the existing exclusion constraint.
+**Recovery-test limitation:** this is failed-build/invalid-index cleanup and retry injection. It is not yet a process-kill test of an actually interrupted concurrent index build. A separate backend-termination test remains required before claiming interruption recovery is proven.
+
+## Remaining acceptance criteria
+
+A successful synthetic run is not production readiness. Before changing revision 0037:
+
+1. Obtain aggregate-only production counts for `appointment_slots` and relevant active slots; do not export row-level/customer data.
+2. Size synthetic rows and distribution above observed production volume with headroom; model tenant/business/staff cardinality, active/inactive rows, slot density and buffers.
+3. Extend concurrent mutation coverage further: current races cover UPDATE, staff reassignment, business reassignment, status transition, and DELETE-versus-replacement INSERT. Combined multi-column mutation races remain additional coverage.
+4. Verify trigger snapshot behavior and advisory-lock semantics on the exact production PostgreSQL major version.
+5. Confirm the partial GiST index is selected by an `EXPLAIN (FORMAT JSON)` predicate equivalent to the trigger conflict lookup; validate the plan on the production PostgreSQL major version and representative production cardinality.
+6. Measure index-build impact, WAL, CPU/I/O, lock waits, and write/application booking p50/p95/p99 under representative concurrency.
+7. Review the true interrupted-build test and confirm its backend termination, invalid-index cleanup, and retry behavior are reliable across the exact production PostgreSQL major version.
+8. Test pre-existing overlaps and races at trigger installation; ensure failure cannot leave undocumented partial state or advance Alembic incorrectly.
+9. Confirm application isolation settings and that no code disables triggers or changes `session_replication_role`.
+10. Review a staged rollout/backfill strategy and compatibility across every migration from 0030 through 0046.
 
 ## Current decision
 
-**NO-GO to edit or run production migration 0037 based only on this prototype.** The rehearsal is intended to falsify the candidate quickly and collect measurements. The candidate must pass correctness, concurrency, recovery, and production-sized load criteria before it can replace the existing exclusion constraint. No production or staging operation is authorized by this document.
+**NO-GO to edit or run production migration 0037 based only on this prototype.** The new synthetic concurrent mutation and query-plan gates must pass in CI and the larger rehearsal, then be checked against sanitized production metadata. Passing those gates still does not establish production readiness; compatibility, isolation/snapshot behavior, recovery, representative load, WAL/lock impact, and all migrations 0030–0046 remain acceptance criteria. No production or staging operation is authorized by this document.
