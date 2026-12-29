@@ -63,7 +63,8 @@ def _upgrade_offline() -> None:
         UPDATE outreach_messages
         SET status = 'outcome_unknown',
             attempts = GREATEST(attempts, 1),
-            failure_reason = 'legacy_sending_state_ambiguous'
+            failure_reason = 'legacy_sending_state_ambiguous',
+            updated_at = CURRENT_TIMESTAMP
         WHERE status = 'sending'
     """))
     op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
