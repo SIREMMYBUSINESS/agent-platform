@@ -646,6 +646,14 @@ def _assert_data(
               to_regclass('public.uq_businesses_tenant_id') IS NOT NULL,
               to_regclass('public.uq_contact_channel_consent_scope') IS NOT NULL
         """).fetchone()
+        outreach_indexes_valid = conn.execute("""
+            SELECT count(*) = 2 AND bool_and(indisvalid)
+            FROM pg_index
+            WHERE indexrelid IN (
+                to_regclass('public.ix_outreach_messages_status'),
+                to_regclass('public.ix_outreach_delivery_attempts_scope_created')
+            )
+        """).fetchone()[0]
 
     if assignments != (3, 3):
         raise AssertionError(f"tenant assignment backfill mismatch: {assignments}")
@@ -670,6 +678,8 @@ def _assert_data(
         raise AssertionError("booking exclusion constraint is missing")
     if indexes != (True, True, True, True):
         raise AssertionError(f"0046 index/unique-constraint state mismatch: {indexes}")
+    if not outreach_indexes_valid:
+        raise AssertionError("0043 concurrent indexes are missing or invalid after retry")
 
     # Exercise final application ORM mappings against the migrated schema.
     from sqlalchemy import create_engine
@@ -690,6 +700,7 @@ def _assert_data(
         "pre_snapshot_producer_rows_classified": int(pre_snapshot_producer[0]),
         "delivery_attempt_rows": int(attempts),
         "post_0043_sending_leases": int(leases),
+        "0043_concurrent_indexes_valid_after_interruption": "PASS",
         "booking_exclusion_constraint": "PASS",
         "0046_redundant_indexes_removed_unique_constraints_preserved": "PASS",
         "final_application_orm_smoke": "PASS",
