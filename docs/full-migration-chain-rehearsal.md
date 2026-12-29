@@ -20,7 +20,9 @@ The fixture models:
 - one tenant with two businesses;
 - one tenant with no businesses;
 - a configurable synthetic cohort of legacy `sending` outreach messages;
-- concurrent synthetic producer inserts during 0043, with configurable write count;
+- 25 synthetic producer transactions committed before 0043's backfill snapshot;
+- concurrent synthetic producer inserts started only after the metadata commit
+  and while the backfill statement is active (configurable write count);
 - 25 additional synthetic `sending` messages inserted after 0043 and before
   0044 to exercise the lease backfill's intended between-revision window;
 - an empty appointment_slots table, matching the aggregate production
@@ -51,6 +53,7 @@ payloads, credentials, or connection strings.
   and zero-business tenants remain unset.
 - 0043 classifies all pre-existing `sending` rows as `outcome_unknown` and
   creates exactly one delivery-attempt record per legacy row;
+- pre-snapshot producer rows are classified by 0043 with one attempt row;
 - every concurrent producer row is accounted for: either `outcome_unknown`
   with exactly one attempt row, or still `sending` with no attempt row and a
   non-null 0044 delivery lease; missing rows, inconsistent ledger states, and
@@ -73,14 +76,15 @@ reported lock samples are observational and can miss very short waits. WAL
 deltas are database-wide PostgreSQL statistics and must be interpreted with
 the measured fixture and isolated database in mind.
 
-The concurrent producer stress test exercises inserts during 0043's
-backfill transaction. It is intentionally designed to fail if a producer row
-is classified as `outcome_unknown` without an attempt ledger entry, or if a
-row that remains `sending` does not receive a 0044 lease. This is a bounded
-synthetic concurrency test, not a proof under arbitrary production traffic,
-multiple producer processes, provider calls, or all transaction timing
-interleavings. The 25 post-0043 writes continue to exercise the 0044 lease
-update boundary.
+The producer stress test exercises three commit windows: producer rows
+committed before the 0043 snapshot, inserts started while the backfill
+statement is active (therefore after that statement's snapshot), and 25 rows
+inserted after 0043 but before 0044. The first cohort must be classified by
+0043 with an attempt row; the concurrent cohort must be accounted for and any
+row left `sending` must receive a 0044 lease; the final cohort must also
+receive a lease. This is a bounded synthetic concurrency test, not a proof
+under arbitrary production traffic, multiple producer processes, provider
+calls, or all transaction timing interleavings.
 
 The 0043 follow-up experiment separates its phases:
 - metadata DDL runs in a short transaction and is committed before backfill;
