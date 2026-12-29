@@ -158,7 +158,7 @@ jobs:
           [[ "$AUTHORIZE_PRODUCTION_MIGRATION" == "true" ]] || { echo "::error::Explicit migration authorization is required."; exit 1; }
           [[ "$WAIVE_WAL_CAPACITY_AND_RECOVERY_EVIDENCE" == "true" ]] || { echo "::error::Explicit WAL-capacity and recovery-evidence waiver is required."; exit 1; }
 
-      - name: Stop exact combined API/worker deployment and verify all instances stopped
+      - name: Request removal once; reconcile ambiguous outcomes and verify every instance STOPPED
         working-directory: workflow-tooling
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}

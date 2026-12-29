@@ -221,3 +221,149 @@ test("includes bounded HTTP failure detail and request ID without exposing beare
     },
   );
 });
+
+
+test("reconciles a timed-out removal request with read-only state and never repeats the mutation", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const queries = [];
+  let mutationCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    queries.push(body.query);
+    if (body.query.includes("query ActiveDeployment")) {
+      return Response.json({ data: { deployments: { edges: [{ node: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit },
+      } }] } } });
+    }
+    if (body.query.includes("query DeploymentBeforeStop")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback: true,
+      } } });
+    }
+    if (body.query.includes("mutation RemoveExactDeployment")) {
+      mutationCalls += 1;
+      const error = new Error("The operation was aborted due to timeout");
+      error.name = "TimeoutError";
+      throw error; // Simulate Railway accepting the mutation but response being lost.
+    }
+    if (body.query.includes("query VerifyStoppedDeployment")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "REMOVED", deploymentStopped: true,
+        instances: [{ id: "instance-1", status: "STOPPED" }],
+      } } });
+    }
+    throw new Error("Unexpected GraphQL query");
+  };
+  const result = await stopAndVerify({
+    deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, ...approved,
+  });
+  assert.equal(result.removal_request_outcome, "AMBIGUOUS_BUT_STOP_CONFIRMED_READ_ONLY");
+  assert.equal(result.instances[0].status, "STOPPED");
+  assert.equal(mutationCalls, 1);
+  assert.equal(queries.filter((query) => query.includes("query VerifyStoppedDeployment")).length, 1);
+});
+
+test("does not repeat a timed-out removal mutation when read-only reconciliation cannot prove stop", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const queries = [];
+  let mutationCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    queries.push(body.query);
+    if (body.query.includes("query ActiveDeployment")) {
+      return Response.json({ data: { deployments: { edges: [{ node: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit },
+      } }] } } });
+    }
+    if (body.query.includes("query DeploymentBeforeStop")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback: true,
+      } } });
+    }
+    if (body.query.includes("mutation RemoveExactDeployment")) {
+      mutationCalls += 1;
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }
+    if (body.query.includes("query VerifyStoppedDeployment")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "REMOVING", deploymentStopped: false,
+        instances: [{ id: "instance-1", status: "STOPPING" }],
+      } } });
+    }
+    throw new Error("Unexpected GraphQL query");
+  };
+  await assert.rejects(
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, timeoutMs: 2, ...approved,
+    }),
+    (error) => {
+      assert.match(error.message, /phase=ambiguous_removal_not_reconciled/);
+      assert.match(error.message, /refusing to repeat deploymentRemove/);
+      return true;
+    },
+  );
+  assert.equal(mutationCalls, 1);
+  assert.equal(queries.filter((query) => query.includes("mutation RemoveExactDeployment")).length, 1);
+});
+
+test("retries transient read-only identity queries with bounded backoff", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  let identityCalls = 0;
+  let mutationCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes("query ActiveDeployment")) {
+      identityCalls += 1;
+      if (identityCalls === 1) throw new DOMException("temporary timeout", "TimeoutError");
+      return Response.json({ data: { deployments: { edges: [{ node: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit },
+      } }] } } });
+    }
+    if (body.query.includes("query DeploymentBeforeStop")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit }, canRollback: true,
+      } } });
+    }
+    if (body.query.includes("mutation RemoveExactDeployment")) {
+      mutationCalls += 1;
+      return Response.json({ data: { deploymentRemove: true } });
+    }
+    if (body.query.includes("query VerifyStoppedDeployment")) {
+      return Response.json({ data: { deployment: {
+        id: deploymentId, status: "REMOVED", deploymentStopped: true,
+        instances: [{ id: "instance-1", status: "STOPPED" }],
+      } } });
+    }
+    throw new Error("Unexpected GraphQL query");
+  };
+  const delays = [];
+  const result = await stopAndVerify({
+    deploymentId, expectedCommit: commit, fetchImpl, wait: async (ms) => delays.push(ms), ...approved,
+  });
+  assert.equal(result.status, "REMOVED");
+  assert.equal(identityCalls, 2);
+  assert.deepEqual(delays.slice(0, 1), [250]);
+  assert.equal(mutationCalls, 1);
+});
+
+test("phase-specific diagnostics identify a pre-stop read timeout without leaking credentials", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes("query ActiveDeployment")) {
+      return Response.json({ data: { deployments: { edges: [{ node: {
+        id: deploymentId, status: "SUCCESS", meta: { commitHash: commit },
+      } }] } } });
+    }
+    throw new DOMException("timeout while checking deployment", "TimeoutError");
+  };
+  await assert.rejects(
+    stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, ...approved }),
+    (error) => {
+      assert.match(error.message, /phase=pre_stop_identity_check/);
+      assert.match(error.message, /TimeoutError/);
+      assert.doesNotMatch(error.message, /unit-test-token/);
+      return true;
+    },
+  );
+});
