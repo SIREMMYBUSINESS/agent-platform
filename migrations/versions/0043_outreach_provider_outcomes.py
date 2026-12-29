@@ -66,6 +66,11 @@ def upgrade() -> None:
             "attempts = GREATEST(attempts, 1), "
             "failure_reason = 'legacy_sending_state_ambiguous' WHERE status = 'sending'"
         ))
+        op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
+        op.create_index(
+            "ix_outreach_delivery_attempts_scope_created",
+            "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
+        )
         return
 
     # Use set-based statements instead of materializing every legacy row and
