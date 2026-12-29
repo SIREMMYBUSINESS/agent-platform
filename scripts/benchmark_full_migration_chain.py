@@ -168,7 +168,58 @@ def _read_probe(dsn: str, stop: threading.Event, stats: dict[str, int]) -> None:
         stop.wait(0.05)
 
 
-def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, object]:
+def _producer_writer(
+    dsn: str,
+    count: int,
+    ready: threading.Event,
+    start: threading.Event,
+    stats: dict[str, object],
+) -> None:
+    """Insert synthetic 'sending' rows continuously while 0043 executes."""
+    latencies: list[float] = []
+    errors = 0
+    ready.set()
+    start.wait()
+    for number in range(1, count + 1):
+        began = time.perf_counter()
+        try:
+            with _connect(dsn) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO outreach_messages
+                        (id, tenant_id, business_id, campaign_id, contact_id, channel,
+                         idempotency_key, content, content_hash, status, attempts, scheduled_at)
+                    VALUES
+                        (md5('producer-message-' || %s)::uuid, 'tenant-single',
+                         'business-single', md5('campaign-1')::uuid,
+                         'synthetic-contact-1', 'sms',
+                         'producer-idempotency-' || %s, '{}'::jsonb,
+                         md5('producer-content-' || %s), 'sending', 1, now())
+                    """,
+                    (number, number, number),
+                )
+                conn.commit()
+        except Exception:
+            errors += 1
+        latencies.append(time.perf_counter() - began)
+        # Keep pressure distributed across the backfill rather than a single burst.
+        time.sleep(0.01)
+    stats["latencies_seconds"] = latencies
+    stats["errors"] = errors
+    stats["completed"] = count - errors
+
+
+def _percentile_ms(values: list[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int((len(ordered) - 1) * percentile)))
+    return round(ordered[index] * 1000, 3)
+
+
+def _measure_revision(
+    dsn: str, config: Config, revision: str, producer_writes: int = 0
+) -> dict[str, object]:
     with _connect(dsn) as conn:
         wal_before = _wal_bytes(conn)
         sizes_before = _sizes(conn)
@@ -198,11 +249,30 @@ def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, obje
 
     lock_thread = threading.Thread(target=sample_locks, daemon=True)
     lock_thread.start()
+    producer_stats: dict[str, object] = {}
+    producer_ready = threading.Event()
+    producer_start = threading.Event()
+    producer_thread = None
+    if revision == "0043_outreach_provider_outcomes" and producer_writes:
+        producer_thread = threading.Thread(
+            target=_producer_writer,
+            args=(dsn, producer_writes, producer_ready, producer_start, producer_stats),
+            daemon=True,
+        )
+        producer_thread.start()
+        if not producer_ready.wait(timeout=5):
+            raise RuntimeError("concurrent producer failed to initialize")
     started = time.perf_counter()
     try:
+        if producer_thread is not None:
+            producer_start.set()
         command.upgrade(config, revision)
     finally:
         elapsed = time.perf_counter() - started
+        if producer_thread is not None:
+            producer_thread.join(timeout=elapsed + 30)
+            if producer_thread.is_alive():
+                raise AssertionError("concurrent producer did not finish")
         monitor_stop.set()
         stop.set()
         lock_thread.join(timeout=2)
@@ -215,6 +285,19 @@ def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, obje
 
     if probe["read_errors"]:
         raise AssertionError("read-only compatibility probe failed during " + revision)
+    producer_metrics: dict[str, object] = {}
+    if producer_thread is not None:
+        latencies = producer_stats.get("latencies_seconds", [])
+        if producer_stats.get("errors") != 0 or producer_stats.get("completed") != producer_writes:
+            raise AssertionError("concurrent producer writes failed during migration 0043")
+        producer_metrics = {
+            "producer_writes_requested": producer_writes,
+            "producer_writes_completed": producer_stats["completed"],
+            "producer_write_errors": producer_stats["errors"],
+            "producer_write_p50_ms": _percentile_ms(latencies, 0.50),
+            "producer_write_p95_ms": _percentile_ms(latencies, 0.95),
+            "producer_write_max_ms": round(max(latencies, default=0.0) * 1000, 3),
+        }
     return {
         "revision": revision,
         "duration_seconds": round(elapsed, 4),
@@ -228,10 +311,11 @@ def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, obje
         "read_probe_successes": probe["successful_reads"],
         "read_probe_errors": probe["read_errors"],
         "alembic_revision_after": current,
+        **producer_metrics,
     }
 
 
-def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
+def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str, object]:
     with _connect(dsn) as conn:
         assignments = conn.execute("""
             SELECT count(*), count(*) FILTER (WHERE home_region_id = 'us-east-1')
@@ -269,6 +353,20 @@ def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
                 FROM generate_series(900001, 900025) AS g
             ) AND status = 'sending' AND delivery_lease_expires_at IS NOT NULL
         """).fetchone()[0]
+        producer_rows = conn.execute("""
+            SELECT
+              count(*) AS total,
+              count(*) FILTER (WHERE m.status = 'outcome_unknown') AS classified,
+              count(*) FILTER (WHERE m.status = 'sending') AS still_sending,
+              count(*) FILTER (WHERE m.status = 'outcome_unknown' AND a.message_id IS NULL) AS missing_attempt,
+              count(*) FILTER (WHERE m.status = 'sending' AND a.message_id IS NOT NULL) AS unexpected_attempt
+            FROM outreach_messages AS m
+            LEFT JOIN outreach_delivery_attempts AS a ON a.message_id = m.id
+            WHERE m.id IN (
+                SELECT md5('producer-message-' || g)::uuid
+                FROM generate_series(1, %s) AS g
+            )
+        """, (producer_writes,)).fetchone() if producer_writes else (0, 0, 0, 0, 0)
         overlap_constraint = conn.execute("""
             SELECT count(*) FROM pg_constraint
             WHERE conname = 'ex_appointment_slots_no_staff_overlap'
@@ -292,6 +390,12 @@ def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
         raise AssertionError(f"delivery-attempt backfill mismatch: {attempts}")
     if leases != 25:
         raise AssertionError(f"post-0043 lease backfill mismatch: {leases}")
+    if producer_rows[0] != producer_writes:
+        raise AssertionError(f"concurrent producer row loss: {producer_rows}")
+    if producer_rows[3] or producer_rows[4]:
+        raise AssertionError(f"concurrent producer attempt ledger inconsistency: {producer_rows}")
+    if producer_rows[1] + producer_rows[2] != producer_writes:
+        raise AssertionError(f"concurrent producer state classification mismatch: {producer_rows}")
     if overlap_constraint != 1:
         raise AssertionError("booking exclusion constraint is missing")
     if indexes != (True, True, True, True):
@@ -310,6 +414,9 @@ def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
         "tenant_assignments": "PASS",
         "single_multi_zero_business_defaults": "PASS",
         "legacy_sending_to_outcome_unknown": "PASS",
+        "concurrent_producer_rows_accounted_for": "PASS",
+        "concurrent_producer_rows_classified_by_0043": int(producer_rows[1]),
+        "concurrent_producer_rows_left_sending_for_0044": int(producer_rows[2]),
         "delivery_attempt_rows": int(attempts),
         "post_0043_sending_leases": int(leases),
         "booking_exclusion_constraint": "PASS",
@@ -318,7 +425,7 @@ def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
     }
 
 
-def run(outreach_rows: int) -> dict[str, object]:
+def run(outreach_rows: int, producer_writes: int) -> dict[str, object]:
     dsn = _dsn()
     config = Config("alembic.ini")
     with _connect(dsn) as conn:
@@ -335,13 +442,17 @@ def run(outreach_rows: int) -> dict[str, object]:
     for revision in TARGETS:
         if revision == "0044_outreach_delivery_leases":
             _seed_post_0043_sending_rows(dsn)
-        revisions.append(_measure_revision(dsn, config, revision))
+        revisions.append(_measure_revision(
+            dsn, config, revision,
+            producer_writes if revision == "0043_outreach_provider_outcomes" else 0,
+        ))
 
-    checks = _assert_data(dsn, outreach_rows)
+    checks = _assert_data(dsn, outreach_rows, producer_writes)
     return {
         "start_revision": START,
         "target_revision": TARGETS[-1],
         "synthetic_legacy_sending_rows": outreach_rows,
+        "synthetic_concurrent_producer_writes": producer_writes,
         "synthetic_post_0043_sending_rows": 25,
         "revision_measurements": revisions,
         "data_and_compatibility_checks": checks,
@@ -352,10 +463,13 @@ def run(outreach_rows: int) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--outreach-rows", type=int, default=10_000)
+    parser.add_argument("--producer-writes", type=int, default=250)
     args = parser.parse_args()
     if args.outreach_rows < 1000 or args.outreach_rows > 500_000:
         raise SystemExit("--outreach-rows must be between 1000 and 500000")
-    print(json.dumps(run(args.outreach_rows), indent=2, sort_keys=True))
+    if args.producer_writes < 0 or args.producer_writes > 10_000:
+        raise SystemExit("--producer-writes must be between 0 and 10000")
+    print(json.dumps(run(args.outreach_rows, args.producer_writes), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
