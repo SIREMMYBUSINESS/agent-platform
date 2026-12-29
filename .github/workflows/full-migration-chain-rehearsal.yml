@@ -10,6 +10,11 @@ on:
         required: true
         default: "10000"
         type: string
+      producer_writes:
+        description: Concurrent synthetic producer inserts during 0043 (0-10000)
+        required: true
+        default: "250"
+        type: string
 
 permissions:
   contents: read
@@ -18,7 +23,17 @@ jobs:
   full-chain:
     name: Disposable PostgreSQL 18 full-chain rehearsal
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - outreach_rows: 10000
+            producer_writes: 250
+          - outreach_rows: 100000
+            producer_writes: 500
+          - outreach_rows: 500000
+            producer_writes: 1000
     services:
       postgres:
         image: postgres:18
@@ -50,8 +65,12 @@ jobs:
         run: python -m pip install -r requirements.txt -e '.[test]'
       - name: Run full migration-chain rehearsal
         env:
-          OUTREACH_ROWS: ${{ github.event.inputs.outreach_rows || '10000' }}
-        run: python scripts/benchmark_full_migration_chain.py --outreach-rows "$OUTREACH_ROWS"
+          OUTREACH_ROWS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.outreach_rows || matrix.outreach_rows }}
+          PRODUCER_WRITES: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.producer_writes || matrix.producer_writes }}
+        run: >-
+          python scripts/benchmark_full_migration_chain.py
+          --outreach-rows "$OUTREACH_ROWS"
+          --producer-writes "$PRODUCER_WRITES"
       - name: Run migration and compatibility regressions
         run: >-
           python -m pytest -v -p no:cacheprovider
