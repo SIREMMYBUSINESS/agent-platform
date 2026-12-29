@@ -135,7 +135,7 @@ def _seed_invalid_outreach_status_index(dsn: str) -> None:
 
         def build_index():
             try:
-                with _connect(dsn) as conn:
+                with psycopg.connect(dsn, connect_timeout=5, autocommit=True) as conn:
                     conn.execute("SET application_name = 'rehearsal:interrupted_index'")
                     conn.execute("""
                         CREATE INDEX CONCURRENTLY ix_outreach_messages_status
