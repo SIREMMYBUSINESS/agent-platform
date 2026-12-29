@@ -303,7 +303,7 @@ test("does not repeat a timed-out removal mutation when read-only reconciliation
     },
   );
   assert.equal(mutationCalls, 1);
-  assert.equal(queries.some((query) => query.includes("mutation RemoveExactDeployment") && mutationCalls > 1), false);
+  assert.equal(queries.filter((query) => query.includes("mutation RemoveExactDeployment")).length, 1);
 });
 
 test("retries transient read-only identity queries with bounded backoff", async () => {
