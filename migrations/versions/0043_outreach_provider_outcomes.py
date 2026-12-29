@@ -29,25 +29,20 @@ def _record_phase(phase: str, event: str) -> None:
 
 def _assert_no_access_exclusive_lock(phase: str) -> None:
     """Check the migration backend's held relation locks while its transaction is open."""
-    op.execute(sa.text("""
-        DO $lock_check$
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                FROM pg_locks
-                WHERE pid = pg_backend_pid()
-                  AND relation = 'outreach_messages'::regclass
-                  AND mode = 'AccessExclusiveLock'
-                  AND granted
-            ) THEN
-                RAISE EXCEPTION
-                    '0043 phase % retained ACCESS EXCLUSIVE on outreach_messages',
-                    :phase;
-            END IF;
-        END;
-        $lock_check$;
-    """).bindparams(phase=phase))
-
+    held = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_locks
+            WHERE pid = pg_backend_pid()
+              AND relation = 'outreach_messages'::regclass
+              AND mode = 'AccessExclusiveLock'
+              AND granted
+        )
+    """)).scalar_one()
+    if held:
+        raise RuntimeError(
+            f"0043 phase {phase} retained ACCESS EXCLUSIVE on outreach_messages"
+        )
 
 
 def _upgrade_offline() -> None:
