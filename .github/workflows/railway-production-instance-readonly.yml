@@ -1,0 +1,44 @@
+name: Read-only production deployment instance inspection
+
+on:
+  workflow_dispatch:
+    inputs:
+      production_deployment_id:
+        description: "Exact current Railway production API deployment ID"
+        required: true
+        type: string
+      release_commit:
+        description: "Exact 40-character commit SHA for that deployment"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-read-only-inspection
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Inspect exact API deployment instances (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Check out verifier
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Inspect exact deployment and every instance (GraphQL queries only)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: node .railway/production-instance-readonly.mjs
