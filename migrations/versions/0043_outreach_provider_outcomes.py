@@ -25,7 +25,7 @@ def _record_phase(phase: str, event: str) -> None:
                 'event', :event,
                 'timestamp', extract(epoch FROM clock_timestamp()),
                 'wal_bytes', (SELECT wal_bytes FROM pg_stat_wal),
-                'wal_lsn', pg_current_wal_lsn()::text,
+                'wal_lsn', pg_current_wal_insert_lsn()::text,
                 'backend_pid', pg_backend_pid(),
                 'application_name', current_setting('application_name')
             )::text
