@@ -441,9 +441,9 @@ def _producer_writer(
                     SELECT EXISTS (
                         SELECT 1 FROM pg_stat_activity
                         WHERE datname = current_database()
-                          AND application_name = '0043:backfill_insert'
+                          AND application_name = '0043:backfill_snapshot_hold'
                           AND state = 'active'
-                          AND query ILIKE '%INSERT INTO outreach_delivery_attempts%'
+                          AND query ILIKE '%pg_sleep%'
                           AND pid <> pg_backend_pid()
                     )
                 """).fetchone()[0]
@@ -549,7 +549,12 @@ def _measure_revision(
                 lock_samples += 1
                 lock_peak = max(lock_peak, waiting)
                 if activity:
-                    phase = str(activity[0]).split(":", 1)[1]
+                    phase_name = str(activity[0])
+                    phase = (
+                        "backfill_insert"
+                        if phase_name == "0043:backfill_snapshot_hold"
+                        else phase_name.split(":", 1)[1]
+                    )
                     now = time.perf_counter()
                     entry = phase_stats.setdefault(phase, {
                         "first_sample": now, "last_sample": now,
@@ -574,6 +579,10 @@ def _measure_revision(
     restart_recovery_verified = False
     if revision == "0043_outreach_provider_outcomes":
         os.environ["AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY"] = "1"
+        if producer_writes:
+            os.environ["AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER"] = "1"
+        else:
+            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER", None)
         # Force a failure inside the explicit backfill transaction, after the
         # metadata autocommit. The INSERT must roll back with the UPDATE, while
         # committed metadata remains safe for a retry from Alembic 0042.
