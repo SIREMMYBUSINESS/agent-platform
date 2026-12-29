@@ -77,8 +77,9 @@ async function graphql(query, variables, fetchImpl = fetch) {
 
 /**
  * Removes exactly the active, SHA-pinned combined API/worker deployment.
- * This intentionally causes API downtime. The operator must separately
- * attest that upstream producers and in-flight provider work are drained.
+ * This intentionally causes API downtime. The operator must either attest
+ * upstream/provider drain or explicitly waive that evidence; a waiver is
+ * recorded and is never represented as proof that work was drained.
  * Completion is accepted only after Railway reports REMOVED,
  * deploymentStopped=true, and every returned instance STOPPED.
  */
