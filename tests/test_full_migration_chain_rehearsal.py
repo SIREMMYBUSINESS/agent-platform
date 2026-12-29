@@ -39,12 +39,12 @@ def test_rehearsal_requires_database_url(monkeypatch):
 def test_concurrent_producer_rows_must_be_fully_accounted_for():
     # Rows may be classified by 0043 with one attempt, or remain sending
     # for 0044; neither state may have a mismatched attempt ledger.
-    _assert_producer_rows((10, 6, 4, 0, 0), 10)
+    _assert_producer_rows((10, 6, 4, 0, 0, 0), 10)
 
 
 def test_concurrent_producer_rows_rejects_lost_rows():
     try:
-        _assert_producer_rows((9, 6, 3, 0, 0), 10)
+        _assert_producer_rows((9, 6, 3, 0, 0, 0), 10)
     except AssertionError as exc:
         assert "row loss" in str(exc)
     else:
@@ -53,7 +53,7 @@ def test_concurrent_producer_rows_rejects_lost_rows():
 
 def test_concurrent_producer_rows_rejects_missing_attempt_ledger():
     try:
-        _assert_producer_rows((10, 7, 3, 1, 0), 10)
+        _assert_producer_rows((10, 7, 3, 1, 0, 0), 10)
     except AssertionError as exc:
         assert "ledger inconsistency" in str(exc)
     else:
@@ -62,7 +62,7 @@ def test_concurrent_producer_rows_rejects_missing_attempt_ledger():
 
 def test_concurrent_producer_rows_rejects_unexpected_attempt():
     try:
-        _assert_producer_rows((10, 6, 4, 0, 1), 10)
+        _assert_producer_rows((10, 6, 4, 0, 1, 0), 10)
     except AssertionError as exc:
         assert "ledger inconsistency" in str(exc)
     else:
@@ -71,3 +71,13 @@ def test_concurrent_producer_rows_rejects_unexpected_attempt():
 
 def test_producer_latency_percentile_is_stable():
     assert _percentile_ms([0.001, 0.002, 0.003, 0.004, 0.005], 0.95) == 4.0
+
+
+
+def test_concurrent_sending_producer_rows_require_0044_lease():
+    try:
+        _assert_producer_rows((10, 1, 9, 0, 0, 1), 10)
+    except AssertionError as exc:
+        assert "missing 0044 lease" in str(exc)
+    else:
+        raise AssertionError("sending producer without 0044 lease was accepted")

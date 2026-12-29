@@ -52,8 +52,9 @@ payloads, credentials, or connection strings.
 - 0043 classifies all pre-existing `sending` rows as `outcome_unknown` and
   creates exactly one delivery-attempt record per legacy row;
 - every concurrent producer row is accounted for: either `outcome_unknown`
-  with exactly one attempt row, or still `sending` with no attempt row for
-  0044 to process; missing rows and inconsistent ledger states fail the run.
+  with exactly one attempt row, or still `sending` with no attempt row and a
+  non-null 0044 delivery lease; missing rows, inconsistent ledger states, and
+  missing leases fail the run.
 - 0044 assigns leases to synthetic `sending` rows introduced after 0043.
 - 0037 installs the expected exclusion constraint.
 - 0046 removes the two redundant indexes while preserving the corresponding

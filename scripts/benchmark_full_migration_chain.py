@@ -322,13 +322,15 @@ def _measure_revision(
     }
 
 
-def _assert_producer_rows(rows: tuple[int, int, int, int, int], expected: int) -> None:
+def _assert_producer_rows(rows: tuple[int, int, int, int, int, int], expected: int) -> None:
     """Require every concurrent insert to be represented in a safe final state."""
-    total, classified, still_sending, missing_attempt, unexpected_attempt = rows
+    total, classified, still_sending, missing_attempt, unexpected_attempt, missing_lease = rows
     if total != expected:
         raise AssertionError(f"concurrent producer row loss: {rows}")
     if missing_attempt or unexpected_attempt:
         raise AssertionError(f"concurrent producer attempt ledger inconsistency: {rows}")
+    if missing_lease:
+        raise AssertionError(f"concurrent producer sending row missing 0044 lease: {rows}")
     if classified + still_sending != expected:
         raise AssertionError(f"concurrent producer state classification mismatch: {rows}")
 
@@ -377,14 +379,17 @@ def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str
               count(*) FILTER (WHERE m.status = 'outcome_unknown') AS classified,
               count(*) FILTER (WHERE m.status = 'sending') AS still_sending,
               count(*) FILTER (WHERE m.status = 'outcome_unknown' AND a.message_id IS NULL) AS missing_attempt,
-              count(*) FILTER (WHERE m.status = 'sending' AND a.message_id IS NOT NULL) AS unexpected_attempt
+              count(*) FILTER (WHERE m.status = 'sending' AND a.message_id IS NOT NULL) AS unexpected_attempt,
+              count(*) FILTER (
+                WHERE m.status = 'sending' AND m.delivery_lease_expires_at IS NULL
+              ) AS missing_lease
             FROM outreach_messages AS m
             LEFT JOIN outreach_delivery_attempts AS a ON a.message_id = m.id
             WHERE m.id IN (
                 SELECT md5('producer-message-' || g)::uuid
                 FROM generate_series(1, %s) AS g
             )
-        """, (producer_writes,)).fetchone() if producer_writes else (0, 0, 0, 0, 0)
+        """, (producer_writes,)).fetchone() if producer_writes else (0, 0, 0, 0, 0, 0)
         overlap_constraint = conn.execute("""
             SELECT count(*) FROM pg_constraint
             WHERE conname = 'ex_appointment_slots_no_staff_overlap'
