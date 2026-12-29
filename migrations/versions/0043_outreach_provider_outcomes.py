@@ -12,6 +12,7 @@ depends_on = None
 
 def _record_phase(phase: str, event: str) -> None:
     """Emit a deterministic phase boundary with database-clock and WAL snapshots."""
+    op.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
     op.execute(sa.text("""
         SELECT pg_notify(
             '0043_rehearsal_phase',
@@ -20,6 +21,7 @@ def _record_phase(phase: str, event: str) -> None:
                 'event', :event,
                 'timestamp', extract(epoch FROM clock_timestamp()),
                 'wal_bytes', (SELECT wal_bytes FROM pg_stat_wal),
+                'wal_lsn', pg_current_wal_lsn()::text,
                 'backend_pid', pg_backend_pid(),
                 'application_name', current_setting('application_name')
             )::text
