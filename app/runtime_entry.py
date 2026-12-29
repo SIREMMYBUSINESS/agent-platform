@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import ssl
 from pathlib import Path
 import stat
 import sys
@@ -153,17 +154,29 @@ def materialize_control_database_url() -> None:
     os.environ["CONTROL_DATABASE_URL_FILE"] = path
 
 
-def materialize_database_ssl_root_cert() -> None:
-    """Write the Railway PostgreSQL CA certificate for libpq verification."""
+def materialize_database_ssl_root_cert(*, required: bool = False) -> None:
+    """Write the Railway PostgreSQL CA certificate for libpq verification.
+
+    The dedicated Railway worker passes required=True so a missing CA fails
+    before the worker imports its database-backed runtime. Other entry points
+    retain optional behavior for local/non-Railway use.
+    """
     encoded = os.environ.pop("DATABASE_SSL_ROOT_CERT_B64", None)
     if not encoded:
+        if required:
+            raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is required")
         return
     encoded = encoded.strip()
     try:
         certificate = base64.b64decode(encoded, validate=True)
         text = certificate.decode("ascii")
-        if "-----BEGIN CERTIFICATE-----" not in text or "-----END CERTIFICATE-----" not in text:
+        if (
+            text.count("-----BEGIN CERTIFICATE-----") != 1
+            or text.count("-----END CERTIFICATE-----") != 1
+        ):
             raise ValueError
+        # Validate the PEM envelope and its base64 payload before writing it.
+        ssl.PEM_cert_to_DER_cert(text)
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is invalid") from None
 
