@@ -1,0 +1,360 @@
+"""Isolated PostgreSQL rehearsal for the complete 0029 -> 0046 migration chain.
+
+This script only accepts a local disposable PostgreSQL endpoint. It creates a
+fresh schema through Alembic 0029, seeds deterministic synthetic rows, advances
+one revision at a time, and reports aggregate timing/WAL/lock/size measurements.
+It never reads production or staging credentials.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import threading
+import time
+from urllib.parse import urlparse
+
+import psycopg
+from alembic import command
+from alembic.config import Config
+from sqlmodel import Session, select
+
+from app.persistence.models import Business, OutreachMessage, Tenant
+
+
+START = "0029_single_worker_heartbeat"
+TARGETS = [
+    "0030_tenant_db_route",
+    "0031_voice_number_routes",
+    "0032_workspace_identity_magic_links",
+    "0033_business_voice_rate_limits",
+    "0034_workspace_staff_mappings",
+    "0035_message_sent_by_staff",
+    "0036_nullable_event_log_conversation",
+    "0037_booking_slot_overlap_protection",
+    "0038_staff_availability_and_holidays",
+    "0039_voice_transcription_consent_and_call_capture",
+    "0040_voice_call_booking_turns",
+    "0041_tenant_directory_audit",
+    "0042_tenant_default_business",
+    "0043_outreach_provider_outcomes",
+    "0044_outreach_delivery_leases",
+    "0045_public_demo_chat",
+    "0046_redundant_index_cleanup",
+]
+MEASURED_TABLES = (
+    "tenants", "businesses", "tenant_database_assignments",
+    "appointment_slots", "outreach_messages", "outreach_delivery_attempts",
+    "contact_channel_consents",
+)
+
+
+def _dsn() -> str:
+    raw = os.environ.get("POSTGRES_TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    if not raw:
+        raise RuntimeError("POSTGRES_TEST_DATABASE_URL is required")
+    parsed = urlparse(raw.replace("postgresql+psycopg://", "postgresql://", 1))
+    if parsed.scheme not in {"postgres", "postgresql"} or parsed.hostname not in {
+        "localhost", "127.0.0.1", "postgres"
+    }:
+        raise RuntimeError("Refusing non-local database endpoint; rehearsal is disposable-only")
+    return raw.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+def _connect(dsn: str):
+    return psycopg.connect(dsn, connect_timeout=5)
+
+
+def _wal_bytes(conn) -> int:
+    return int(conn.execute("SELECT wal_bytes FROM pg_stat_wal").fetchone()[0])
+
+
+def _sizes(conn) -> dict[str, int]:
+    rows = conn.execute("""
+        SELECT c.relname, pg_total_relation_size(c.oid)
+        FROM pg_class AS c
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema()
+          AND c.relkind IN ('r', 'p')
+    """).fetchall()
+    return {name: int(size) for name, size in rows if name in MEASURED_TABLES}
+
+
+def _seed_base(dsn: str, outreach_rows: int) -> None:
+    with _connect(dsn) as conn:
+        conn.execute("""
+            INSERT INTO tenants (id, name, region, default_timezone,
+                                 default_region_id, supported_region_ids)
+            VALUES
+              ('tenant-single', 'Synthetic single-business tenant', 'US', 'UTC',
+               'us-east-1', '[]'::jsonb),
+              ('tenant-multi', 'Synthetic multi-business tenant', 'US', 'UTC',
+               'us-east-1', '[]'::jsonb),
+              ('tenant-empty', 'Synthetic no-business tenant', 'US', 'UTC',
+               'us-east-1', '[]'::jsonb)
+        """)
+        conn.execute("""
+            INSERT INTO businesses (id, tenant_id, name, vertical, region,
+                                    timezone, default_language)
+            VALUES
+              ('business-single', 'tenant-single', 'Synthetic business', 'services', 'US', 'UTC', 'en'),
+              ('business-multi-a', 'tenant-multi', 'Synthetic business A', 'services', 'US', 'UTC', 'en'),
+              ('business-multi-b', 'tenant-multi', 'Synthetic business B', 'services', 'US', 'UTC', 'en')
+        """)
+        conn.execute("""
+            INSERT INTO campaigns
+                (id, tenant_id, business_id, name, channel, audience_filters, status)
+            SELECT md5('campaign-' || g)::uuid, 'tenant-single', 'business-single',
+                   'Synthetic campaign ' || g, 'sms', '{}'::jsonb, 'active'
+            FROM generate_series(1, %s) AS g
+        """, (outreach_rows,))
+        conn.execute("""
+            INSERT INTO contacts (id, tenant_id, business_id, consent_status)
+            SELECT 'synthetic-contact-' || g, 'tenant-single', 'business-single', 'unknown'
+            FROM generate_series(1, %s) AS g
+        """, (outreach_rows,))
+        conn.execute("""
+            INSERT INTO outreach_messages
+                (id, tenant_id, business_id, campaign_id, contact_id, channel,
+                 idempotency_key, content, content_hash, status, attempts, scheduled_at)
+            SELECT md5('message-' || g)::uuid, 'tenant-single', 'business-single',
+                   md5('campaign-' || g)::uuid, 'synthetic-contact-' || g,
+                   'sms', 'synthetic-idempotency-' || g, '{}'::jsonb,
+                   md5('content-' || g), 'sending', 1, now()
+            FROM generate_series(1, %s) AS g
+        """, (outreach_rows,))
+        conn.commit()
+
+
+def _seed_post_0043_sending_rows(dsn: str, count: int = 25) -> None:
+    """Model rows accepted by the still-running application between 0043 and 0044."""
+    with _connect(dsn) as conn:
+        offset = 900_000
+        conn.execute("""
+            INSERT INTO campaigns
+                (id, tenant_id, business_id, name, channel, audience_filters, status)
+            SELECT md5('late-campaign-' || g)::uuid, 'tenant-single', 'business-single',
+                   'Late synthetic campaign ' || g, 'sms', '{}'::jsonb, 'active'
+            FROM generate_series(%s, %s) AS g
+        """, (offset + 1, offset + count))
+        conn.execute("""
+            INSERT INTO contacts (id, tenant_id, business_id, consent_status)
+            SELECT 'late-synthetic-contact-' || g, 'tenant-single', 'business-single', 'unknown'
+            FROM generate_series(%s, %s) AS g
+        """, (offset + 1, offset + count))
+        conn.execute("""
+            INSERT INTO outreach_messages
+                (id, tenant_id, business_id, campaign_id, contact_id, channel,
+                 idempotency_key, content, content_hash, status, attempts, scheduled_at)
+            SELECT md5('late-message-' || g)::uuid, 'tenant-single', 'business-single',
+                   md5('late-campaign-' || g)::uuid, 'late-synthetic-contact-' || g,
+                   'sms', 'late-synthetic-idempotency-' || g, '{}'::jsonb,
+                   md5('late-content-' || g), 'sending', 1, now()
+            FROM generate_series(%s, %s) AS g
+        """, (offset + 1, offset + count))
+        conn.commit()
+
+
+def _read_probe(dsn: str, stop: threading.Event, stats: dict[str, int]) -> None:
+    while not stop.is_set():
+        try:
+            with _connect(dsn) as conn:
+                conn.execute("SELECT count(*) FROM tenants").fetchone()
+                conn.execute("SELECT count(*) FROM businesses").fetchone()
+                conn.execute("SELECT count(*) FROM outreach_messages").fetchone()
+            stats["successful_reads"] += 1
+        except Exception:
+            stats["read_errors"] += 1
+        stop.wait(0.05)
+
+
+def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, object]:
+    with _connect(dsn) as conn:
+        wal_before = _wal_bytes(conn)
+        sizes_before = _sizes(conn)
+
+    stop = threading.Event()
+    probe = {"successful_reads": 0, "read_errors": 0}
+    monitor = threading.Thread(target=_read_probe, args=(dsn, stop, probe), daemon=True)
+    monitor.start()
+    lock_samples = 0
+    lock_peak = 0
+    monitor_stop = threading.Event()
+
+    def sample_locks():
+        nonlocal lock_samples, lock_peak
+        while not monitor_stop.wait(0.025):
+            try:
+                with _connect(dsn) as conn:
+                    waiting = int(conn.execute("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE datname = current_database()
+                          AND wait_event_type = 'Lock'
+                    """).fetchone()[0])
+                lock_samples += 1
+                lock_peak = max(lock_peak, waiting)
+            except Exception:
+                pass
+
+    lock_thread = threading.Thread(target=sample_locks, daemon=True)
+    lock_thread.start()
+    started = time.perf_counter()
+    try:
+        command.upgrade(config, revision)
+    finally:
+        elapsed = time.perf_counter() - started
+        monitor_stop.set()
+        stop.set()
+        lock_thread.join(timeout=2)
+        monitor.join(timeout=2)
+
+    with _connect(dsn) as conn:
+        wal_after = _wal_bytes(conn)
+        sizes_after = _sizes(conn)
+        current = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+
+    return {
+        "revision": revision,
+        "duration_seconds": round(elapsed, 4),
+        "wal_bytes_delta": max(0, wal_after - wal_before),
+        "relation_size_bytes_delta": {
+            name: sizes_after.get(name, 0) - sizes_before.get(name, 0)
+            for name in sorted(set(sizes_before) | set(sizes_after))
+        },
+        "lock_wait_samples": lock_samples,
+        "peak_lock_waiters": lock_peak,
+        "read_probe_successes": probe["successful_reads"],
+        "read_probe_errors": probe["read_errors"],
+        "alembic_revision_after": current,
+    }
+
+
+def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
+    with _connect(dsn) as conn:
+        assignments = conn.execute("""
+            SELECT count(*), count(*) FILTER (WHERE home_region_id = 'us-east-1')
+            FROM tenant_database_assignments
+        """).fetchone()
+        defaults = conn.execute("""
+            SELECT
+              count(*) FILTER (WHERE id = 'tenant-single' AND default_business_id = 'business-single'),
+              count(*) FILTER (WHERE id = 'tenant-multi' AND default_business_id IS NULL),
+              count(*) FILTER (WHERE id = 'tenant-empty' AND default_business_id IS NULL)
+            FROM tenants
+        """).fetchone()
+        outreach = conn.execute("""
+            SELECT
+              count(*) FILTER (WHERE status = 'outcome_unknown'),
+              count(*) FILTER (WHERE status = 'sending'),
+              count(*)
+            FROM outreach_messages
+            WHERE id IN (
+                SELECT md5('message-' || g)::uuid
+                FROM generate_series(1, %s) AS g
+            )
+        """, (outreach_rows,)).fetchone()
+        attempts = conn.execute("""
+            SELECT count(*) FROM outreach_delivery_attempts
+            WHERE message_id IN (
+                SELECT md5('message-' || g)::uuid
+                FROM generate_series(1, %s) AS g
+            )
+        """, (outreach_rows,)).fetchone()[0]
+        leases = conn.execute("""
+            SELECT count(*) FROM outreach_messages
+            WHERE id IN (
+                SELECT md5('late-message-' || g)::uuid
+                FROM generate_series(900001, 900025) AS g
+            ) AND status = 'sending' AND delivery_lease_expires_at IS NOT NULL
+        """).fetchone()[0]
+        overlap_constraint = conn.execute("""
+            SELECT count(*) FROM pg_constraint
+            WHERE conname = 'ex_appointment_slots_no_staff_overlap'
+              AND contype = 'x'
+        """).fetchone()[0]
+        indexes = conn.execute("""
+            SELECT
+              to_regclass('public.ix_businesses_tenant_id') IS NULL,
+              to_regclass('public.ix_contact_channel_consents_lookup') IS NULL,
+              to_regclass('public.uq_businesses_tenant_id') IS NOT NULL,
+              to_regclass('public.uq_contact_channel_consent_scope') IS NOT NULL
+        """).fetchone()
+
+    if assignments != (3, 3):
+        raise AssertionError(f"tenant assignment backfill mismatch: {assignments}")
+    if defaults != (1, 1, 1):
+        raise AssertionError(f"default-business backfill mismatch: {defaults}")
+    if outreach != (outreach_rows, 0, outreach_rows):
+        raise AssertionError(f"legacy sending classification mismatch: {outreach}")
+    if attempts != outreach_rows:
+        raise AssertionError(f"delivery-attempt backfill mismatch: {attempts}")
+    if leases != 25:
+        raise AssertionError(f"post-0043 lease backfill mismatch: {leases}")
+    if overlap_constraint != 1:
+        raise AssertionError("booking exclusion constraint is missing")
+    if indexes != (True, True, True, True):
+        raise AssertionError(f"0046 index/unique-constraint state mismatch: {indexes}")
+
+    # Exercise final application ORM mappings against the migrated schema.
+    from sqlalchemy import create_engine
+    engine = create_engine(dsn)
+    with Session(engine) as session:
+        session.exec(select(Tenant)).all()
+        session.exec(select(Business)).all()
+        session.exec(select(OutreachMessage)).all()
+    engine.dispose()
+
+    return {
+        "tenant_assignments": "PASS",
+        "single_multi_zero_business_defaults": "PASS",
+        "legacy_sending_to_outcome_unknown": "PASS",
+        "delivery_attempt_rows": int(attempts),
+        "post_0043_sending_leases": int(leases),
+        "booking_exclusion_constraint": "PASS",
+        "0046_redundant_indexes_removed_unique_constraints_preserved": "PASS",
+        "final_application_orm_smoke": "PASS",
+    }
+
+
+def run(outreach_rows: int) -> dict[str, object]:
+    dsn = _dsn()
+    config = Config("alembic.ini")
+    with _connect(dsn) as conn:
+        existing = conn.execute("""
+            SELECT to_regclass('public.alembic_version')
+        """).fetchone()[0]
+        if existing is not None:
+            raise RuntimeError("Database is not fresh; refusing to reuse a non-disposable schema")
+
+    command.upgrade(config, START)
+    _seed_base(dsn, outreach_rows)
+
+    revisions = []
+    for revision in TARGETS:
+        if revision == "0044_outreach_delivery_leases":
+            _seed_post_0043_sending_rows(dsn)
+        revisions.append(_measure_revision(dsn, config, revision))
+
+    checks = _assert_data(dsn, outreach_rows)
+    return {
+        "start_revision": START,
+        "target_revision": TARGETS[-1],
+        "synthetic_legacy_sending_rows": outreach_rows,
+        "synthetic_post_0043_sending_rows": 25,
+        "revision_measurements": revisions,
+        "data_and_compatibility_checks": checks,
+        "note": "Disposable PostgreSQL only. Synthetic data; no production or staging access.",
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--outreach-rows", type=int, default=10_000)
+    args = parser.parse_args()
+    if args.outreach_rows < 1000 or args.outreach_rows > 500_000:
+        raise SystemExit("--outreach-rows must be between 1000 and 500000")
+    print(json.dumps(run(args.outreach_rows), indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
