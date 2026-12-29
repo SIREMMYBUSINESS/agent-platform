@@ -149,6 +149,12 @@ def _listen_0043_phase_events(
         ready.set()
 
 
+def _wal_lsn_to_int(value: str) -> int:
+    """Convert PostgreSQL X/Y LSN text to its byte position."""
+    high, low = value.split("/", 1)
+    return (int(high, 16) << 32) + int(low, 16)
+
+
 def _phase_metrics_from_events(
     events: list[dict[str, object]],
 ) -> dict[str, dict[str, object]]:
@@ -184,16 +190,22 @@ def _phase_metrics_from_events(
             )
         start, end = boundaries["start"], boundaries["end"]
         start_time, end_time = float(start["timestamp"]), float(end["timestamp"])
+        start_lsn, end_lsn = str(start["wal_lsn"]), str(end["wal_lsn"])
+        start_lsn_bytes, end_lsn_bytes = (
+            _wal_lsn_to_int(start_lsn), _wal_lsn_to_int(end_lsn)
+        )
         start_wal, end_wal = int(start["wal_bytes"]), int(end["wal_bytes"])
-        if end_time < start_time or end_wal < start_wal:
+        if end_time < start_time or end_lsn_bytes < start_lsn_bytes:
             raise AssertionError(f"0043 {phase} phase snapshots are inconsistent")
         if start.get("backend_pid") != end.get("backend_pid"):
             raise AssertionError(f"0043 {phase} boundaries came from different backends")
         metrics[phase] = {
             "duration_seconds": round(end_time - start_time, 6),
-            "global_wal_bytes_delta": end_wal - start_wal,
-            "wal_start_bytes": start_wal,
-            "wal_end_bytes": end_wal,
+            "global_wal_lsn_delta_bytes": end_lsn_bytes - start_lsn_bytes,
+            "wal_lsn_start": start_lsn,
+            "wal_lsn_end": end_lsn,
+            "global_pg_stat_wal_start_bytes": start_wal,
+            "global_pg_stat_wal_end_bytes": end_wal,
             "backend_pid": int(start["backend_pid"]),
             "start_application_name": start.get("application_name"),
             "end_application_name": end.get("application_name"),
@@ -620,17 +632,18 @@ def _measure_revision(
     # Start the notification listener only after the intentionally failed
     # restartability attempt, so its events cannot contaminate successful-run
     # phase measurements.
-    phase_listener = threading.Thread(
-        target=_listen_0043_phase_events,
-        args=(dsn, phase_listener_stop, phase_listener_ready,
-              phase_events, phase_listener_errors),
-        daemon=True,
-    )
-    phase_listener.start()
-    if not phase_listener_ready.wait(timeout=5):
-        raise AssertionError("0043 phase-event listener did not become ready")
-    if phase_listener_errors:
-        raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
+    if revision == "0043_outreach_provider_outcomes":
+        phase_listener = threading.Thread(
+            target=_listen_0043_phase_events,
+            args=(dsn, phase_listener_stop, phase_listener_ready,
+                  phase_events, phase_listener_errors),
+            daemon=True,
+        )
+        phase_listener.start()
+        if not phase_listener_ready.wait(timeout=5):
+            raise AssertionError("0043 phase-event listener did not become ready")
+        if phase_listener_errors:
+            raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
 
     monitor.start()
     producer_stats: dict[str, object] = {}
