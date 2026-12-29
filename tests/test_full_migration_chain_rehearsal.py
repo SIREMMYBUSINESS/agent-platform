@@ -197,7 +197,7 @@ def test_0043_phase_telemetry_and_lock_assertions_are_explicit():
     migration = Path("migrations/versions/0043_outreach_provider_outcomes.py").read_text()
     assert "AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY" in migration
     assert "pg_notify(" in migration
-    assert "pg_current_wal_lsn()" in migration
+    assert "pg_current_wal_insert_lsn()" in migration
     assert 'VALIDATE CONSTRAINT ck_outreach_messages_status' in migration
     assert '_assert_no_access_exclusive_lock("constraint_validate")' in migration
     assert '_assert_no_access_exclusive_lock("backfill_insert")' in migration
