@@ -12,7 +12,26 @@ from app.runtime_entry import (
 
 
 def test_materialize_database_ca_for_libpq(monkeypatch, tmp_path):
-    certificate = b"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"
+    certificate = b"""-----BEGIN CERTIFICATE-----
+MIIDIzCCAgugAwIBAgIUDfyK91EBJz0MFOS1aiGxOO70+FswDQYJKoZIhvcNAQEL
+BQAwITEfMB0GA1UEAwwWQWdlbnQgUGxhdGZvcm0gVGVzdCBDQTAeFw0yNjEyMjky
+MzA2MzNaFw0zNjEyMjYyMzA2MzNaMCExHzAdBgNVBAMMFkFnZW50IFBsYXRmb3Jt
+IFRlc3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDX5U88p6u7
+REgOjP0UjjUmReSR2/sHFIl5T7dVbj865eQDwz9nx2HOARjZBSpk0SKjgWSGhEJC
+bht0UZMGlaVmAL6UEa3kx1RG2ARoasQrQA+pI52EPgs4o8TiW6kHCz5loywd1hpn
++3QUtDiFsj8JKKY5i74aoHOEVaVNE0YEeUeXs0WQgvLatm5YSjxSeoP2Kz1GIXz1
++P5vzpH1s1mvE0IJ15Ln9f8zj62Cugu6g+tp1BqwwCj3GU2FHAs47iv7M9XU9Ucl
+JgQNWgh6xmx/ZlHoSwxst58ZpdalSEi8GLSltpQn/4RNkmS8/jX1OCaU57/6aB0I
+yrv/SMP4KpmfAgMBAAGjUzBRMB0GA1UdDgQWBBQ8nQGmr+hEayeBArS6DeCavvFe
+TjAfBgNVHSMEGDAWgBQ8nQGmr+hEayeBArS6DeCavvFeTjAPBgNVHRMBAf8EBTAD
+AQH/MA0GCSqGSIb3DQEBCwUAA4IBAQB6vajePvftYU+a44Firv7C+b8w5aBUMVBx
+OLKmxnmy6QUFdJ19rdT210dUvmlnvGHHM+DqRR1w2BrQK7CRD8/7RGNU27iERD9K
+HLYkCAZ/yImjacpLCl8oKU4guDtpxD/k+bdCyn8l3/RM/IFWhbLGJyEaGHNG4vRD
+sBAqvgeoR9mSx7et52bpa/h6IwgT8zuwlyTAGBSurrgFLmE7XkNJTFmlRQy46CBe
+/25lmRiW+dWRabNiQWYxUFbyaBJRdI0jtPkb/s1yE1Hobd1I18b+LRzm5KIgrMd2
+yAL/0hIvr7Z/6g2omT0VlIrDwTFDNXssbxp/bkK9FgMn0P8S/D0u
+-----END CERTIFICATE-----
+"""
     monkeypatch.setenv(
         "DATABASE_SSL_ROOT_CERT_B64",
         base64.b64encode(certificate).decode("ascii") + "\n",
