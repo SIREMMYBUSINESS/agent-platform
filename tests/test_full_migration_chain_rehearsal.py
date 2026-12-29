@@ -172,7 +172,7 @@ def test_phase_metrics_fail_when_a_phase_never_executes():
     try:
         _phase_metrics_from_events(events)
     except AssertionError as exc:
-        assert "missing boundaries" in str(exc)
+        assert "phase-set mismatch" in str(exc)
     else:
         raise AssertionError("missing phase was accepted")
 
