@@ -71,3 +71,4 @@ jobs:
           tests/test_migrations.py
           tests/test_business_scope_resolution.py
           tests/test_tenant_default_business_migration.py
+          tests/test_full_migration_chain_rehearsal.py
