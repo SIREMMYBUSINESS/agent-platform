@@ -10,7 +10,8 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade() -> None:
+def _upgrade_offline() -> None:
+    """Keep deterministic offline SQL generation for migration review."""
     op.add_column(
         "outreach_messages",
         sa.Column("provider_call_started_at", sa.DateTime(timezone=True), nullable=True),
@@ -48,44 +49,13 @@ def upgrade() -> None:
             name="ck_outreach_delivery_attempts_outcome",
         ),
     )
-    # Pre-migration sending rows have no call-start evidence. Conservatively
-    # classify them as ambiguous; never make them eligible for an automatic resend.
-    if context.is_offline_mode():
-        op.execute(sa.text("""
-            INSERT INTO outreach_delivery_attempts
-                (id, tenant_id, business_id, message_id, attempt_number,
-                 call_started_at, finished_at, outcome, error_code, created_at)
-            SELECT gen_random_uuid(), tenant_id, business_id, id,
-                   GREATEST(attempts, 1), NULL, updated_at, 'outcome_unknown',
-                   'legacy_sending_state_ambiguous', created_at
-            FROM outreach_messages
-            WHERE status = 'sending'
-        """))
-        op.execute(sa.text(
-            "UPDATE outreach_messages SET status = 'outcome_unknown', "
-            "attempts = GREATEST(attempts, 1), "
-            "failure_reason = 'legacy_sending_state_ambiguous' WHERE status = 'sending'"
-        ))
-        op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
-        op.create_index(
-            "ix_outreach_delivery_attempts_scope_created",
-            "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
-        )
-        return
-
-    # Use set-based statements instead of materializing every legacy row and
-    # issuing one INSERT per message. Build secondary indexes after the
-    # backfill so PostgreSQL does not maintain them for every inserted or
-    # status-updated row. DDL locks serialize outreach_messages writers;
-    # rows committed after this revision are handled by 0044's lease backfill.
     op.execute(sa.text("""
         INSERT INTO outreach_delivery_attempts
             (id, tenant_id, business_id, message_id, attempt_number,
              call_started_at, finished_at, outcome, error_code, created_at)
         SELECT gen_random_uuid(), tenant_id, business_id, id,
-               GREATEST(attempts, 1), NULL, CURRENT_TIMESTAMP,
-               'outcome_unknown', 'legacy_sending_state_ambiguous',
-               COALESCE(updated_at, CURRENT_TIMESTAMP)
+               GREATEST(attempts, 1), NULL, updated_at, 'outcome_unknown',
+               'legacy_sending_state_ambiguous', created_at
         FROM outreach_messages
         WHERE status = 'sending'
     """))
@@ -93,8 +63,7 @@ def upgrade() -> None:
         UPDATE outreach_messages
         SET status = 'outcome_unknown',
             attempts = GREATEST(attempts, 1),
-            failure_reason = 'legacy_sending_state_ambiguous',
-            updated_at = CURRENT_TIMESTAMP
+            failure_reason = 'legacy_sending_state_ambiguous'
         WHERE status = 'sending'
     """))
     op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
@@ -102,6 +71,112 @@ def upgrade() -> None:
         "ix_outreach_delivery_attempts_scope_created",
         "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
     )
+
+
+def upgrade() -> None:
+    if context.is_offline_mode():
+        _upgrade_offline()
+        return
+
+    # Phase 1: short metadata transaction. These operations are deliberately
+    # idempotent because the autocommit block below commits this phase before
+    # the backfill; a process crash must be safe to retry from revision 0042.
+    op.execute(sa.text("""
+        ALTER TABLE outreach_messages
+        ADD COLUMN IF NOT EXISTS provider_call_started_at TIMESTAMPTZ
+    """))
+    op.execute(sa.text("""
+        DO $migration$
+        BEGIN
+            ALTER TABLE outreach_messages
+                DROP CONSTRAINT IF EXISTS ck_outreach_messages_status;
+            ALTER TABLE outreach_messages
+                ADD CONSTRAINT ck_outreach_messages_status
+                CHECK (status IN (
+                    'scheduled', 'sending', 'sent', 'delivered', 'failed',
+                    'outcome_unknown', 'dry_run'
+                ));
+        END
+        $migration$;
+    """))
+    op.execute(sa.text("""
+        CREATE TABLE IF NOT EXISTS outreach_delivery_attempts (
+            id UUID NOT NULL,
+            tenant_id VARCHAR NOT NULL,
+            business_id VARCHAR NOT NULL,
+            message_id UUID NOT NULL,
+            attempt_number INTEGER NOT NULL,
+            call_started_at TIMESTAMPTZ NULL,
+            finished_at TIMESTAMPTZ NULL,
+            outcome VARCHAR(24) NOT NULL DEFAULT 'claimed',
+            provider_message_id VARCHAR(160) NULL,
+            http_status INTEGER NULL,
+            error_code VARCHAR(80) NULL,
+            retry_after_seconds INTEGER NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CONSTRAINT pk_outreach_delivery_attempts PRIMARY KEY (id),
+            CONSTRAINT uq_outreach_delivery_attempts_number UNIQUE (message_id, attempt_number),
+            CONSTRAINT fk_outreach_delivery_attempts_message
+                FOREIGN KEY (message_id) REFERENCES outreach_messages (id) ON DELETE CASCADE,
+            CONSTRAINT ck_outreach_delivery_attempts_number CHECK (attempt_number >= 1),
+            CONSTRAINT ck_outreach_delivery_attempts_outcome CHECK (
+                outcome IN (
+                    'claimed', 'accepted', 'definite_failure', 'retryable',
+                    'outcome_unknown', 'not_started'
+                )
+            )
+        )
+    """))
+
+    # Alembic's autocommit_block commits the metadata phase and runs the
+    # following work outside the enclosing revision transaction. The
+    # backfill itself is an explicit REPEATABLE READ transaction: INSERT and
+    # UPDATE see the same snapshot, so a producer row cannot be updated to
+    # outcome_unknown without its attempt ledger. Inserts after that snapshot
+    # remain sending and are leased by revision 0044.
+    #
+    # Each phase is restart-safe:
+    # - a failed backfill transaction rolls back both statements;
+    # - a committed backfill is idempotent because no legacy rows remain
+    #   sending and the unique attempt key prevents duplicate ledger rows;
+    # - concurrent index creation is IF NOT EXISTS and can be retried.
+    with op.get_context().autocommit_block():
+        op.execute(sa.text("SET application_name = '0043:backfill_insert'"))
+        op.execute(sa.text("BEGIN ISOLATION LEVEL REPEATABLE READ"))
+        op.execute(sa.text("""
+            INSERT INTO outreach_delivery_attempts
+                (id, tenant_id, business_id, message_id, attempt_number,
+                 call_started_at, finished_at, outcome, error_code, created_at)
+            SELECT gen_random_uuid(), tenant_id, business_id, id,
+                   GREATEST(attempts, 1), NULL, CURRENT_TIMESTAMP,
+                   'outcome_unknown', 'legacy_sending_state_ambiguous',
+                   COALESCE(updated_at, CURRENT_TIMESTAMP)
+            FROM outreach_messages
+            WHERE status = 'sending'
+            ON CONFLICT (message_id, attempt_number) DO NOTHING
+        """))
+        op.execute(sa.text("SET LOCAL application_name = '0043:backfill_update'"))
+        op.execute(sa.text("""
+            UPDATE outreach_messages
+            SET status = 'outcome_unknown',
+                attempts = GREATEST(attempts, 1),
+                failure_reason = 'legacy_sending_state_ambiguous',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status = 'sending'
+        """))
+        op.execute(sa.text("COMMIT"))
+
+        op.execute(sa.text("SET application_name = '0043:index_messages'"))
+        op.execute(sa.text("""
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_messages_status
+            ON outreach_messages (status)
+        """))
+        op.execute(sa.text("SET application_name = '0043:index_attempts'"))
+        op.execute(sa.text("""
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_delivery_attempts_scope_created
+            ON outreach_delivery_attempts (tenant_id, business_id, created_at)
+        """))
+        op.execute(sa.text("RESET application_name"))
 
 
 def downgrade() -> None:
