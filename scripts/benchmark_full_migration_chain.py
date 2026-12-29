@@ -567,6 +567,7 @@ def _measure_revision(
     lock_thread.start()
     restart_recovery_verified = False
     if revision == "0043_outreach_provider_outcomes":
+        os.environ["AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY"] = "1"
         # Force a failure inside the explicit backfill transaction, after the
         # metadata autocommit. The INSERT must roll back with the UPDATE, while
         # committed metadata remains safe for a retry from Alembic 0042.
