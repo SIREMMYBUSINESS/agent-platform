@@ -135,12 +135,15 @@ def _listen_0043_phase_events(
         with psycopg.connect(dsn, connect_timeout=5, autocommit=True) as conn:
             conn.execute('LISTEN "0043_rehearsal_phase"')
             ready.set()
-            while not stop.is_set():
-                for notification in conn.notifies(timeout=0.1, stop_after=1):
+            while True:
+                notifications = list(conn.notifies(timeout=0.1, stop_after=100))
+                for notification in notifications:
                     payload = json.loads(notification.payload)
                     if not isinstance(payload, dict):
                         raise AssertionError("0043 phase notification was not a JSON object")
                     events.append(payload)
+                if stop.is_set() and not notifications:
+                    break
     except Exception as exc:
         errors.append(type(exc).__name__ + ": " + str(exc))
         ready.set()
@@ -485,11 +488,16 @@ def _measure_revision(
     stop = threading.Event()
     probe = {"successful_reads": 0, "read_errors": 0}
     monitor = threading.Thread(target=_read_probe, args=(dsn, stop, probe), daemon=True)
-    monitor.start()
     lock_samples = 0
     lock_peak = 0
     monitor_stop = threading.Event()
     phase_stats: dict[str, dict[str, object]] = {}
+    lock_monitor_errors: list[str] = []
+    phase_events: list[dict[str, object]] = []
+    phase_listener_errors: list[str] = []
+    phase_listener_stop = threading.Event()
+    phase_listener_ready = threading.Event()
+    phase_listener = None
 
     def sample_locks_and_phases():
         nonlocal lock_samples, lock_peak
@@ -540,8 +548,8 @@ def _measure_revision(
                         int(entry.get("outreach_access_exclusive_locks", 0)),
                         int(activity[3]),
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                lock_monitor_errors.append(type(exc).__name__ + ": " + str(exc))
 
     lock_thread = threading.Thread(target=sample_locks_and_phases, daemon=True)
     lock_thread.start()
@@ -609,6 +617,22 @@ def _measure_revision(
         # timings and WAL windows; lock-wait totals remain observational.
         phase_stats.clear()
 
+    # Start the notification listener only after the intentionally failed
+    # restartability attempt, so its events cannot contaminate successful-run
+    # phase measurements.
+    phase_listener = threading.Thread(
+        target=_listen_0043_phase_events,
+        args=(dsn, phase_listener_stop, phase_listener_ready,
+              phase_events, phase_listener_errors),
+        daemon=True,
+    )
+    phase_listener.start()
+    if not phase_listener_ready.wait(timeout=5):
+        raise AssertionError("0043 phase-event listener did not become ready")
+    if phase_listener_errors:
+        raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
+
+    monitor.start()
     producer_stats: dict[str, object] = {}
     producer_thread = None
     if revision == "0043_outreach_provider_outcomes" and producer_writes:
@@ -629,8 +653,18 @@ def _measure_revision(
                 raise AssertionError("concurrent producer did not finish")
         monitor_stop.set()
         stop.set()
+        phase_listener_stop.set()
         lock_thread.join(timeout=2)
         monitor.join(timeout=2)
+        if phase_listener is not None:
+            phase_listener.join(timeout=3)
+
+    if phase_listener is not None and phase_listener.is_alive():
+        raise AssertionError("0043 phase-event listener did not shut down")
+    if phase_listener_errors:
+        raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
+    if lock_monitor_errors:
+        raise AssertionError("0043 lock observer failed: " + "; ".join(lock_monitor_errors))
 
     with _connect(dsn) as conn:
         wal_after = _wal_bytes(conn)
@@ -656,31 +690,29 @@ def _measure_revision(
             "producer_write_max_ms": round(max(latencies, default=0.0) * 1000, 3),
         }
 
-    phase_metrics = {
-        phase: {
-            "observed_duration_seconds": round(
-                float(values["last_sample"]) - float(values["first_sample"]), 4
-            ),
-            "global_wal_bytes_delta_during_phase": max(
-                0, int(values["wal_end_bytes"]) - int(values["wal_start_bytes"])
-            ),
-            "samples": int(values["samples"]),
-            "peak_lock_waiters": int(values["peak_lock_waiters"]),
-            "outreach_access_exclusive_locks": int(values.get("outreach_access_exclusive_locks", 0)),
-            "note": "Global WAL delta includes concurrent producer writes and is phase-window attribution, not backend-only WAL.",
-        }
-        for phase, values in phase_stats.items()
-    }
+    phase_metrics: dict[str, dict[str, object]] = {}
     if revision == "0043_outreach_provider_outcomes":
-        required_phases = {"metadata", "constraint_validate", "backfill_insert", "backfill_update", "index_messages", "index_attempts"}
-        missing_phases = required_phases - set(phase_metrics)
-        if missing_phases:
-            raise AssertionError(f"0043 phase monitor missed phases: {sorted(missing_phases)}")
-        for phase in ("constraint_validate", "backfill_insert", "backfill_update"):
-            if int(phase_metrics[phase]["outreach_access_exclusive_locks"]) != 0:
+        phase_metrics = _phase_metrics_from_events(phase_events)
+        for phase, values in phase_metrics.items():
+            observed = phase_stats.get(phase, {})
+            observer_locks = int(observed.get("outreach_access_exclusive_locks", 0))
+            if phase in {"constraint_validate", "backfill_insert", "backfill_update"} and observer_locks:
                 raise AssertionError(
-                    f"0043 retained ACCESS EXCLUSIVE on outreach_messages during {phase}"
+                    f"0043 independent lock observer saw ACCESS EXCLUSIVE during {phase}"
                 )
+            values["lock_observer_samples"] = int(observed.get("samples", 0))
+            values["lock_observer_access_exclusive_locks"] = observer_locks
+            values["lock_observer_peak_waiters"] = int(observed.get("peak_lock_waiters", 0))
+            values["access_exclusive_lock_check"] = (
+                "PASS: checked by migration backend while phase transaction held its lock"
+                if phase in {"constraint_validate", "backfill_insert", "backfill_update"}
+                else "not applicable"
+            )
+            values["wal_attribution_note"] = (
+                "Global pg_stat_wal snapshots at exact database-side boundaries; "
+                "includes concurrent producer WAL and is not backend-only attribution."
+            )
+
 
     return {
         "revision": revision,
