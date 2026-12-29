@@ -24,6 +24,7 @@ def test_materialize_database_ca_for_libpq(monkeypatch, tmp_path):
 
     certificate_path = Path(os.environ["PGSSLROOTCERT"])
     assert certificate_path.read_bytes() == certificate
+    assert certificate_path.stat().st_mode & 0o777 == 0o400
     assert "DATABASE_SSL_ROOT_CERT_B64" not in os.environ
 
 
@@ -32,6 +33,27 @@ def test_rejects_invalid_database_ca(monkeypatch):
 
     with pytest.raises(RuntimeError, match="DATABASE_SSL_ROOT_CERT_B64 is invalid"):
         materialize_database_ssl_root_cert()
+
+
+def test_rejects_malformed_database_ca_pem(monkeypatch):
+    malformed_pem = (
+        b"-----BEGIN CERTIFICATE-----\\nnot base64!\\n"
+        b"-----END CERTIFICATE-----\\n"
+    )
+    monkeypatch.setenv(
+        "DATABASE_SSL_ROOT_CERT_B64",
+        base64.b64encode(malformed_pem).decode("ascii"),
+    )
+
+    with pytest.raises(RuntimeError, match="DATABASE_SSL_ROOT_CERT_B64 is invalid"):
+        materialize_database_ssl_root_cert()
+
+
+def test_missing_database_ca_is_rejected_when_required(monkeypatch):
+    monkeypatch.delenv("DATABASE_SSL_ROOT_CERT_B64", raising=False)
+
+    with pytest.raises(RuntimeError, match="DATABASE_SSL_ROOT_CERT_B64 is required"):
+        materialize_database_ssl_root_cert(required=True)
 
 
 @pytest.mark.parametrize(
