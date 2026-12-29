@@ -101,17 +101,25 @@ there is no implicit production allow.
 
 ## Separate API and worker services
 
-After the Regional safety checks pass and an isolated Railway staging
-environment is available, create a worker service from this repository. Set
-its Railway config file to `/ops/railway/worker.railway.json`; it builds
-`Dockerfile.worker`, whose command starts only the PostgreSQL-backed worker.
-Set the public API service config file to `/ops/railway/api.railway.json`; it
-builds `Dockerfile` and starts only the API. Do not add a public domain to the
-worker. Copy the
-staging database and matching logical region settings to both services, then
-remove the combined `worker & api` start command only after both new services
-pass the staging smoke checks. Railway Free sleep behavior remains enabled;
-this split does not guarantee an always-on worker on the free plan.
+The separate-service layout is the intended target, not the currently live
+production topology. The production environment already contains a pending
+staged patch that creates `agent-platform-worker` from
+`/ops/railway/worker.railway.json` and changes `agent-platform` to the
+API-only command in `/ops/railway/api.railway.json`. The new worker is still
+`staged-create`; it has no live deployment. Do not apply that production
+patch merely to complete the documentation or infer that the split has passed
+staging validation.
+
+Before a production split, provision and validate the two services in an
+isolated Railway staging environment using the same repository and database
+isolation rules. The worker builds `Dockerfile.worker`, whose command starts
+only the PostgreSQL-backed worker. The API builds `Dockerfile` and starts
+only the API. Do not add a public domain to the worker. Copy the staging
+database and matching logical region settings to both services. Verify worker
+startup logs, fresh PostgreSQL worker heartbeats, queue processing, graceful
+shutdown, and recovery before authorizing the production cutover. Railway Free
+sleep behavior remains enabled; this split does not guarantee an always-on
+worker on the free plan.
 
 This is a single-region deployment layout. Railway's multi-region replicas
 must not be enabled for this app until each regional process has a dedicated
