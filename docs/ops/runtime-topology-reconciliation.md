@@ -40,8 +40,8 @@ The read-only Railway service description reported the live API service as
 | --- | --- | --- |
 | `agent-platform` API service | Live service; latest deployment `b8064a41-f953-4b02-9072-26b5f3c6d982`, release SHA `75b2a953bc2efedbdd7c90c41738c2b1f8e5c556`. Deployment was `SLEEPING` at inspection. | Railway `describe_service` and `environment_status`. |
 | API service process command | **Live value:** `sh -c 'opentelemetry-instrument python -m app.runtime_entry worker & exec opentelemetry-instrument python -m app.runtime_entry api'`. **Staged value:** `python -m app.runtime_entry api`. | `stagedChanges` for `deploy.startCommand`. |
-| `agent-platform-worker` separate service | `staged-create`; no live deployment. | Railway `describe_service`. |
-| Pending Railway patch | `c007ad8a-b189-444f-bf5a-f199a90168c0`, status `STAGED`, 31 changes. | Railway `describe_service` / `environment_status`. |
+| `agent-platform-worker` separate service | Live service, one replica; latest deployment `9b10af54-abbf-4b22-baf7-3cb87714ef59` is `CRASHED`. | Railway `describe_environment`, `describe_service`, and deployment logs. |
+| Pending Railway patch | No pending staged changes; split configuration is now live. | Railway `describe_environment`. |
 
 ### What this establishes
 
@@ -54,15 +54,28 @@ The read-only Railway service description reported the live API service as
   currently running. The configured command establishes what should start
   when Railway wakes/restarts it; it does not independently prove that the
   worker booted successfully or that its queue poller is healthy.
-- The separate `agent-platform-worker` service is **not live**. It exists only
-  as a staged creation in the pending patch.
-- The pending patch is a proposed split cutover: it creates the dedicated
-  worker service and changes the API service's start command from combined
-  mode to API-only. It is not an already completed deployment.
+- The separate `agent-platform-worker` service is now **live/provisioned**
+  with one replica and starts `python -m app.workers.railway_entry` from
+  `Dockerfile.worker`.
+- The API service is now configured API-only with
+  `python -m app.runtime_entry api`. Railway reports no pending staged
+  changes, so the split configuration is no longer merely staged.
+- The worker's first deployment
+  (`9b10af54-abbf-4b22-baf7-3cb87714ef59`, release SHA
+  `75b2a953bc2efedbdd7c90c41738c2b1f8e5c556`) is **CRASHED**. Its runtime
+  logs show PostgreSQL TLS initialization failed because
+  `/app/.postgresql/root.crt` does not exist. The driver explicitly requires
+  a CA file or system trusted roots; do not resolve this by disabling
+  certificate verification.
+- Therefore, the service has been deployed and the production split has been
+  applied, but the dedicated worker is **not operationally healthy**. No
+  successful worker heartbeat or queue-processing evidence has been
+  established by this inspection.
 
-To prove worker execution after a controlled service start, inspect the
-sanitized worker startup logs and the PostgreSQL worker-heartbeat freshness.
-A configured start command alone is not runtime health evidence.
+The immediate blocker is to reconcile the worker's protected CA configuration
+and runtime CA-file materialization, then redeploy through the normal reviewed
+release path. Verify sanitized startup logs, fresh PostgreSQL worker
+heartbeats, and successful queue processing before calling the worker healthy.
 
 ## Repository configuration discrepancy
 
