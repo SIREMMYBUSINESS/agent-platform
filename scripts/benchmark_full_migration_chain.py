@@ -126,11 +126,29 @@ def _seed_base(dsn: str, outreach_rows: int) -> None:
         conn.commit()
 
 
+def _builder_identity_matches(observed: tuple, current: tuple) -> bool:
+    """Reject stale PIDs unless the same application session is still active."""
+    return bool(
+        observed
+        and current
+        and observed[0] == current[0]  # pid
+        and observed[1] == current[1]  # backend_start
+        and current[2] == "rehearsal:interrupted_index"
+        and current[3] == "active"
+        and current[4] == "outreach_messages"
+    )
+
+
 def _seed_invalid_outreach_status_index(dsn: str) -> None:
-    """Interrupt a concurrent index build and leave an invalid index for 0043 retry."""
+    """Interrupt a live concurrent index build and leave an invalid index for 0043 retry."""
     blocker = _connect(dsn)
     builder_errors: list[str] = []
+    builder = None
     try:
+        # READ COMMITTED releases the statement snapshot after SELECT. Keep a
+        # repeatable-read snapshot open so CREATE INDEX CONCURRENTLY must wait
+        # for this transaction and cannot disappear before we terminate it.
+        blocker.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
         blocker.execute("SELECT count(*) FROM outreach_messages").fetchone()
 
         def build_index():
@@ -146,32 +164,88 @@ def _seed_invalid_outreach_status_index(dsn: str) -> None:
 
         builder = threading.Thread(target=build_index, daemon=True)
         builder.start()
-        deadline = time.monotonic() + 20
-        builder_pid = None
+        deadline = time.monotonic() + 30
+        observed_identity = None
+        last_diagnostic = "builder not observed"
         while time.monotonic() < deadline:
             with _connect(dsn) as conn:
                 row = conn.execute("""
-                    SELECT pid
-                    FROM pg_stat_progress_create_index
-                    WHERE relid = 'outreach_messages'::regclass
+                    SELECT a.pid, a.backend_start, a.application_name, a.state,
+                           p.relid::regclass::text
+                    FROM pg_stat_activity AS a
+                    JOIN pg_stat_progress_create_index AS p ON p.pid = a.pid
+                    WHERE a.datname = current_database()
+                      AND a.application_name = 'rehearsal:interrupted_index'
+                      AND p.relid = 'outreach_messages'::regclass
                 """).fetchone()
             if row:
-                builder_pid = int(row[0])
+                observed_identity = (int(row[0]), row[1])
+                last_diagnostic = f"observed pid={row[0]} backend_start={row[1]} state={row[3]}"
                 break
             if not builder.is_alive():
                 break
-            time.sleep(0.005)
-        if builder_pid is None:
-            raise AssertionError("could not observe concurrent index build before interruption")
-        with _connect(dsn) as conn:
-            terminated = conn.execute(
-                "SELECT pg_terminate_backend(%s)", (builder_pid,)
-            ).fetchone()[0]
+            time.sleep(0.01)
+        if observed_identity is None:
+            raise AssertionError(
+                "could not observe live rehearsal:interrupted_index backend in "
+                f"pg_stat_activity joined to pg_stat_progress_create_index; {last_diagnostic}; "
+                f"builder_alive={builder.is_alive()}; builder_errors={builder_errors}"
+            )
+
+        # Re-read and verify session identity immediately before termination.
+        # If the session exited in between, retry observation rather than
+        # terminating a recycled PID.
+        terminated = False
+        race_diagnostics: list[str] = []
+        for attempt in range(5):
+            with _connect(dsn) as conn:
+                current = conn.execute("""
+                    SELECT a.pid, a.backend_start, a.application_name, a.state,
+                           p.relid::regclass::text
+                    FROM pg_stat_activity AS a
+                    JOIN pg_stat_progress_create_index AS p ON p.pid = a.pid
+                    WHERE a.datname = current_database()
+                      AND a.application_name = 'rehearsal:interrupted_index'
+                      AND p.relid = 'outreach_messages'::regclass
+                """).fetchone()
+                if current and _builder_identity_matches(
+                    observed_identity, tuple(current)
+                ):
+                    terminated = bool(conn.execute(
+                        "SELECT pg_terminate_backend(%s)", (int(current[0]),)
+                    ).fetchone()[0])
+                    if terminated:
+                        break
+                    race_diagnostics.append(
+                        f"attempt {attempt + 1}: verified session vanished before termination"
+                    )
+                else:
+                    race_diagnostics.append(
+                        f"attempt {attempt + 1}: builder exited or identity changed; current={current!r}"
+                    )
+            time.sleep(0.02)
+            with _connect(dsn) as conn:
+                refreshed = conn.execute("""
+                    SELECT a.pid, a.backend_start
+                    FROM pg_stat_activity AS a
+                    JOIN pg_stat_progress_create_index AS p ON p.pid = a.pid
+                    WHERE a.datname = current_database()
+                      AND a.application_name = 'rehearsal:interrupted_index'
+                      AND p.relid = 'outreach_messages'::regclass
+                """).fetchone()
+            if refreshed:
+                observed_identity = (int(refreshed[0]), refreshed[1])
         if not terminated:
-            raise AssertionError("failed to terminate synthetic concurrent index builder")
+            raise AssertionError(
+                "unable to terminate verified concurrent index builder after retries: "
+                + "; ".join(race_diagnostics)
+            )
         builder.join(timeout=10)
         if builder.is_alive() or not builder_errors:
-            raise AssertionError("synthetic concurrent index builder was not interrupted")
+            raise AssertionError(
+                "synthetic concurrent index builder was not interrupted; "
+                f"builder_alive={builder.is_alive()}; builder_errors={builder_errors}"
+            )
     finally:
         blocker.rollback()
         blocker.close()
@@ -185,7 +259,10 @@ def _seed_invalid_outreach_status_index(dsn: str) -> None:
             )
         """).fetchone()[0]
     if not invalid:
-        raise AssertionError("interrupted concurrent index did not leave the expected invalid index")
+        raise AssertionError(
+            "interrupted concurrent index did not leave the expected invalid index; "
+            f"builder_errors={builder_errors}"
+        )
 
 
 def _seed_pre_0043_producer_rows(dsn: str, count: int = 25) -> None:
