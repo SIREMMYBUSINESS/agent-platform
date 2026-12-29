@@ -89,14 +89,23 @@ def upgrade() -> None:
     op.execute(sa.text("""
         DO $migration$
         BEGIN
-            ALTER TABLE outreach_messages
-                DROP CONSTRAINT IF EXISTS ck_outreach_messages_status;
-            ALTER TABLE outreach_messages
-                ADD CONSTRAINT ck_outreach_messages_status
-                CHECK (status IN (
-                    'scheduled', 'sending', 'sent', 'delivered', 'failed',
-                    'outcome_unknown', 'dry_run'
-                ));
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conrelid = 'outreach_messages'::regclass
+                  AND conname = 'ck_outreach_messages_status'
+                  AND convalidated
+                  AND pg_get_constraintdef(oid) ILIKE '%outcome_unknown%'
+            ) THEN
+                ALTER TABLE outreach_messages
+                    DROP CONSTRAINT IF EXISTS ck_outreach_messages_status;
+                ALTER TABLE outreach_messages
+                    ADD CONSTRAINT ck_outreach_messages_status
+                    CHECK (status IN (
+                        'scheduled', 'sending', 'sent', 'delivered', 'failed',
+                        'outcome_unknown', 'dry_run'
+                    )) NOT VALID;
+            END IF;
         END;
         $migration$;
     """))
@@ -142,6 +151,14 @@ def upgrade() -> None:
     #   sending and the unique attempt key prevents duplicate ledger rows;
     # - concurrent index creation is IF NOT EXISTS and can be retried.
     with op.get_context().autocommit_block():
+        # Validate separately so the table scan does not retain the metadata
+        # phase's ACCESS EXCLUSIVE lock. VALIDATE CONSTRAINT permits ordinary
+        # concurrent INSERT/UPDATE/DELETE activity.
+        op.execute(sa.text("SET application_name = '0043:constraint_validate'"))
+        op.execute(sa.text("""
+            ALTER TABLE outreach_messages
+            VALIDATE CONSTRAINT ck_outreach_messages_status
+        """))
         op.execute(sa.text("SET application_name = '0043:backfill_insert'"))
         op.execute(sa.text("BEGIN ISOLATION LEVEL REPEATABLE READ"))
         op.execute(sa.text("""
