@@ -461,11 +461,11 @@ def _measure_revision(
         for phase, values in phase_stats.items()
     }
     if revision == "0043_outreach_provider_outcomes":
-        required_phases = {"metadata", "backfill_insert", "backfill_update", "index_messages", "index_attempts"}
+        required_phases = {"metadata", "constraint_validate", "backfill_insert", "backfill_update", "index_messages", "index_attempts"}
         missing_phases = required_phases - set(phase_metrics)
         if missing_phases:
             raise AssertionError(f"0043 phase monitor missed phases: {sorted(missing_phases)}")
-        for phase in ("backfill_insert", "backfill_update"):
+        for phase in ("constraint_validate", "backfill_insert", "backfill_update"):
             if int(phase_metrics[phase]["outreach_access_exclusive_locks"]) != 0:
                 raise AssertionError(
                     f"0043 retained ACCESS EXCLUSIVE on outreach_messages during {phase}"
