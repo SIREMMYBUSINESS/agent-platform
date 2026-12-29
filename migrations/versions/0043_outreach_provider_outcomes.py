@@ -97,7 +97,7 @@ def upgrade() -> None:
                     'scheduled', 'sending', 'sent', 'delivered', 'failed',
                     'outcome_unknown', 'dry_run'
                 ));
-        END
+        END;
         $migration$;
     """))
     op.execute(sa.text("""
