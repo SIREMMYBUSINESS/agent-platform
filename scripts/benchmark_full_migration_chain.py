@@ -135,6 +135,7 @@ def _listen_0043_phase_events(
         with psycopg.connect(dsn, connect_timeout=5, autocommit=True) as conn:
             conn.execute('LISTEN "0043_rehearsal_phase"')
             ready.set()
+            drain_deadline = None
             while True:
                 notifications = list(conn.notifies(timeout=0.1, stop_after=100))
                 for notification in notifications:
@@ -142,8 +143,13 @@ def _listen_0043_phase_events(
                     if not isinstance(payload, dict):
                         raise AssertionError("0043 phase notification was not a JSON object")
                     events.append(payload)
-                if stop.is_set() and not notifications:
+                if len(events) >= 12:
                     break
+                if stop.is_set():
+                    if drain_deadline is None:
+                        drain_deadline = time.monotonic() + 5
+                    if time.monotonic() >= drain_deadline:
+                        break
     except Exception as exc:
         errors.append(type(exc).__name__ + ": " + str(exc))
         ready.set()
@@ -673,7 +679,7 @@ def _measure_revision(
         lock_thread.join(timeout=2)
         monitor.join(timeout=2)
         if phase_listener is not None:
-            phase_listener.join(timeout=3)
+            phase_listener.join(timeout=7)
 
     if phase_listener is not None and phase_listener.is_alive():
         raise AssertionError("0043 phase-event listener did not shut down")
