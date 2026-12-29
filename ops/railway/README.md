@@ -3,19 +3,34 @@
 ## Runtime layout
 
 The target layout runs the API and one Python worker as separate services.
-Both connect to the same PostgreSQL database in the approved region. The
-currently inspected free-plan Railway deployment runs both processes in the
-`agent-platform` service: its start command backgrounds
-`python -m app.runtime_entry worker` and then starts the API. The API and worker
-service configurations are prepared separately in
-`ops/railway/api.railway.json` and `ops/railway/worker.railway.json`; selecting
-these config files for new Railway services is a dashboard/service setup step.
-The root `railway.json` remains the current combined-service deployment config
-until a staged cutover is ready. The Remix
-application on Cloudflare Workers calls
-the API; it must not connect directly to PostgreSQL, so tenant authorization,
-policy checks, transactions, and provider adapters remain behind the
-application service boundary.
+Both connect to the same PostgreSQL database in the approved region.
+
+**Observed production topology (2026-12-29):** Railway's live
+`agent-platform` service start command launches
+`python -m app.runtime_entry worker` in the background and then starts the
+API in the foreground. The API and queue worker therefore currently share one
+Railway service/container when the deployment is awake. The latest inspected
+deployment was sleeping, so its processes were not running at the time of that
+inspection. A configured command is not proof of worker startup or health.
+
+The repository's root `railway.json` now specifies an API-only command. This
+does not match the observed live Railway override. The separate API and worker
+service configurations are prepared in `ops/railway/api.railway.json` and
+`ops/railway/worker.railway.json`. Railway's pending production patch
+`c007ad8a-b189-444f-bf5a-f199a90168c0` stages creation of
+`agent-platform-worker` and changes the API command to API-only; the worker
+service is still `staged-create`, with no live deployment. The patch has not
+been applied. Do not treat this staged split as an active production topology
+or as evidence of a successful staging cutover.
+
+The web application Worker on Cloudflare calls the backend API; it is not the
+Python queue worker and must not connect directly to PostgreSQL. The staging
+web Worker is configured under `web/wrangler.json` and points to the Render
+staging API through the protected web staging deployment workflow. The separate
+Cloudflare voice Worker is configured under `voice-worker/wrangler.jsonc`.
+For the read-only evidence snapshot and the distinction between these runtime
+roles, see
+[Runtime topology reconciliation](../../docs/ops/runtime-topology-reconciliation.md).
 
 The API persists background work to `queue_task_records` in the same
 transaction as its domain changes. The Python worker polls that table every
