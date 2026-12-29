@@ -10,6 +10,46 @@ branch_labels = None
 depends_on = None
 
 
+def _record_phase(phase: str, event: str) -> None:
+    """Emit a deterministic phase boundary with database-clock and WAL snapshots."""
+    op.execute(sa.text("""
+        SELECT pg_notify(
+            '0043_rehearsal_phase',
+            json_build_object(
+                'phase', :phase,
+                'event', :event,
+                'timestamp', extract(epoch FROM clock_timestamp()),
+                'wal_bytes', (SELECT wal_bytes FROM pg_stat_wal),
+                'backend_pid', pg_backend_pid(),
+                'application_name', current_setting('application_name')
+            )::text
+        )
+    """).bindparams(phase=phase, event=event))
+
+
+def _assert_no_access_exclusive_lock(phase: str) -> None:
+    """Check the migration backend's held relation locks while its transaction is open."""
+    op.execute(sa.text("""
+        DO $lock_check$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM pg_locks
+                WHERE pid = pg_backend_pid()
+                  AND relation = 'outreach_messages'::regclass
+                  AND mode = 'AccessExclusiveLock'
+                  AND granted
+            ) THEN
+                RAISE EXCEPTION
+                    '0043 phase % retained ACCESS EXCLUSIVE on outreach_messages',
+                    :phase;
+            END IF;
+        END;
+        $lock_check$;
+    """).bindparams(phase=phase))
+
+
+
 def _upgrade_offline() -> None:
     """Keep deterministic offline SQL generation for migration review."""
     op.add_column(
@@ -83,6 +123,7 @@ def upgrade() -> None:
     # idempotent because the autocommit block below commits this phase before
     # the backfill; a process crash must be safe to retry from revision 0042.
     op.execute(sa.text("SET application_name = '0043:metadata'"))
+    _record_phase("metadata", "start")
     op.execute(sa.text("""
         ALTER TABLE outreach_messages
         ADD COLUMN IF NOT EXISTS provider_call_started_at TIMESTAMPTZ
@@ -138,6 +179,7 @@ def upgrade() -> None:
             )
         )
     """))
+    _record_phase("metadata", "end")
 
     # Alembic's autocommit_block commits the metadata phase and runs the
     # following work outside the enclosing revision transaction. The
@@ -156,11 +198,20 @@ def upgrade() -> None:
         # phase's ACCESS EXCLUSIVE lock. VALIDATE CONSTRAINT permits ordinary
         # concurrent INSERT/UPDATE/DELETE activity.
         op.execute(sa.text("SET application_name = '0043:constraint_validate'"))
+        _record_phase("constraint_validate", "start")
+        # Keep the validation lock until the independent in-transaction lock
+        # assertion has inspected its exact mode.
+        op.execute(sa.text("BEGIN"))
         op.execute(sa.text("""
             ALTER TABLE outreach_messages
             VALIDATE CONSTRAINT ck_outreach_messages_status
         """))
+        _assert_no_access_exclusive_lock("constraint_validate")
+        _record_phase("constraint_validate", "end")
+        op.execute(sa.text("COMMIT"))
+
         op.execute(sa.text("SET application_name = '0043:backfill_insert'"))
+        _record_phase("backfill_insert", "start")
         op.execute(sa.text("BEGIN ISOLATION LEVEL REPEATABLE READ"))
         op.execute(sa.text("""
             INSERT INTO outreach_delivery_attempts
@@ -174,7 +225,10 @@ def upgrade() -> None:
             WHERE status = 'sending'
             ON CONFLICT (message_id, attempt_number) DO NOTHING
         """))
+        _assert_no_access_exclusive_lock("backfill_insert")
+        _record_phase("backfill_insert", "end")
         op.execute(sa.text("SET LOCAL application_name = '0043:backfill_update'"))
+        _record_phase("backfill_update", "start")
         op.execute(sa.text("""
             UPDATE outreach_messages
             SET status = 'outcome_unknown',
@@ -183,9 +237,12 @@ def upgrade() -> None:
                 updated_at = CURRENT_TIMESTAMP
             WHERE status = 'sending'
         """))
+        _assert_no_access_exclusive_lock("backfill_update")
+        _record_phase("backfill_update", "end")
         op.execute(sa.text("COMMIT"))
 
         op.execute(sa.text("SET application_name = '0043:index_messages'"))
+        _record_phase("index_messages", "start")
         invalid_message_index = op.get_bind().execute(sa.text("""
             SELECT EXISTS (
                 SELECT 1 FROM pg_index
@@ -201,7 +258,9 @@ def upgrade() -> None:
             CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_messages_status
             ON outreach_messages (status)
         """))
+        _record_phase("index_messages", "end")
         op.execute(sa.text("SET application_name = '0043:index_attempts'"))
+        _record_phase("index_attempts", "start")
         invalid_attempt_index = op.get_bind().execute(sa.text("""
             SELECT EXISTS (
                 SELECT 1 FROM pg_index
@@ -217,6 +276,7 @@ def upgrade() -> None:
             CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_delivery_attempts_scope_created
             ON outreach_delivery_attempts (tenant_id, business_id, created_at)
         """))
+        _record_phase("index_attempts", "end")
         op.execute(sa.text("RESET application_name"))
 
 
