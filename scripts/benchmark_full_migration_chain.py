@@ -213,6 +213,8 @@ def _measure_revision(dsn: str, config: Config, revision: str) -> dict[str, obje
         sizes_after = _sizes(conn)
         current = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
 
+    if probe["read_errors"]:
+        raise AssertionError("read-only compatibility probe failed during " + revision)
     return {
         "revision": revision,
         "duration_seconds": round(elapsed, 4),
@@ -297,7 +299,7 @@ def _assert_data(dsn: str, outreach_rows: int) -> dict[str, object]:
 
     # Exercise final application ORM mappings against the migrated schema.
     from sqlalchemy import create_engine
-    engine = create_engine(dsn)
+    engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1))
     with Session(engine) as session:
         session.exec(select(Tenant)).all()
         session.exec(select(Business)).all()
