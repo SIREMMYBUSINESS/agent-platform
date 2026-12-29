@@ -207,10 +207,9 @@ def _producer_writer(
                     SELECT EXISTS (
                         SELECT 1 FROM pg_stat_activity
                         WHERE datname = current_database()
-                          AND application_name IN (
-                              '0043:backfill_insert', '0043:backfill_update'
-                          )
+                          AND application_name = '0043:backfill_insert'
                           AND state = 'active'
+                          AND query ILIKE 'INSERT INTO outreach_delivery_attempts%'
                           AND pid <> pg_backend_pid()
                     )
                 """).fetchone()[0]
