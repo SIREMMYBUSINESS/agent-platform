@@ -20,6 +20,7 @@ The fixture models:
 - one tenant with two businesses;
 - one tenant with no businesses;
 - a configurable synthetic cohort of legacy `sending` outreach messages;
+- concurrent synthetic producer inserts during 0043, with configurable write count;
 - 25 additional synthetic `sending` messages inserted after 0043 and before
   0044 to exercise the lease backfill's intended between-revision window;
 - an empty appointment_slots table, matching the aggregate production
@@ -37,7 +38,8 @@ For each of the 17 revisions, the script reports:
 - relation-size deltas for migration-relevant tables;
 - sampled peak lock waiters and total lock-wait samples;
 - successful/error counts for concurrent read probes;
-- resulting Alembic revision.
+- resulting Alembic revision;
+- concurrent producer insert completion, errors, and p50/p95/max write latency during 0043.
 
 The output is aggregate-only and contains no customer data, row identifiers,
 payloads, credentials, or connection strings.
@@ -48,7 +50,10 @@ payloads, credentials, or connection strings.
 - 0042 selects a default only for the single-business tenant; multi-business
   and zero-business tenants remain unset.
 - 0043 classifies all pre-existing `sending` rows as `outcome_unknown` and
-  creates exactly one delivery-attempt record per legacy row.
+  creates exactly one delivery-attempt record per legacy row;
+- every concurrent producer row is accounted for: either `outcome_unknown`
+  with exactly one attempt row, or still `sending` with no attempt row for
+  0044 to process; missing rows and inconsistent ledger states fail the run.
 - 0044 assigns leases to synthetic `sending` rows introduced after 0043.
 - 0037 installs the expected exclusion constraint.
 - 0046 removes the two redundant indexes while preserving the corresponding
@@ -67,11 +72,26 @@ reported lock samples are observational and can miss very short waits. WAL
 deltas are database-wide PostgreSQL statistics and must be interpreted with
 the measured fixture and isolated database in mind.
 
-The fixture's 25 post-0043 writes test the 0044 lease update boundary; they do
-not prove that concurrent writes during 0043's SELECT/loop/UPDATE sequence are
-race-free. That race requires a separate producer-concurrency test and remains
-an acceptance gate.
+The concurrent producer stress test now exercises inserts during 0043's
+SELECT/loop/UPDATE sequence. It is intentionally designed to fail if a producer
+row is classified as `outcome_unknown` without an attempt ledger entry. This
+is a bounded synthetic concurrency test, not a proof under arbitrary production
+traffic, multiple producer processes, provider calls, or all transaction timing
+interleavings. The 25 post-0043 writes continue to exercise the 0044 lease
+update boundary.
 
 A passing run does not approve editing 0037, changing the production executor,
 or running any production migration. The existing production migration
 workflow remains stop-dependent and must not be used for an online execution.
+
+
+## CI scale matrix
+
+Pull-request CI runs the full disposable chain at:
+- 10,000 legacy rows with 250 concurrent producer inserts;
+- 100,000 legacy rows with 500 concurrent producer inserts;
+- 500,000 legacy rows with 1,000 concurrent producer inserts.
+
+Manual dispatch can select one legacy row count and producer-write count.
+The producer writes are paced throughout 0043 and all runs use the ephemeral
+GitHub Actions PostgreSQL service only.
