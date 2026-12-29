@@ -60,7 +60,7 @@ test("requires explicit drain and stop authorization before any Railway query", 
   const { fetchImpl, calls } = mockFetch();
   await assert.rejects(
     stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl }),
-    /must be explicitly confirmed drained/,
+    /exactly one of upstream\/provider drain confirmation or explicit operator waiver/,
   );
   await assert.rejects(
     stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, confirmUpstreamWorkDrained: true }),
