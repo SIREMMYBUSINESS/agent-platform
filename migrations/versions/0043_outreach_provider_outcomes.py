@@ -23,6 +23,7 @@ def _record_phase(phase: str, event: str) -> None:
             json_build_object(
                 'phase', :phase,
                 'event', :event,
+                'attempt', :attempt,
                 'timestamp', extract(epoch FROM clock_timestamp()),
                 'wal_bytes', (SELECT wal_bytes FROM pg_stat_wal),
                 'wal_lsn', pg_current_wal_insert_lsn()::text,
@@ -30,7 +31,11 @@ def _record_phase(phase: str, event: str) -> None:
                 'application_name', current_setting('application_name')
             )::text
         )
-    """).bindparams(phase=phase, event=event))
+    """).bindparams(
+        phase=phase,
+        event=event,
+        attempt=os.environ.get("AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT", "unlabeled"),
+    ))
 
 
 def _assert_no_access_exclusive_lock(phase: str) -> None:
@@ -179,8 +184,6 @@ def upgrade() -> None:
             )
         )
     """))
-    _record_phase("metadata", "end")
-
     # Alembic's autocommit_block commits the metadata phase and runs the
     # following work outside the enclosing revision transaction. The
     # backfill itself is an explicit REPEATABLE READ transaction: INSERT and
@@ -194,6 +197,10 @@ def upgrade() -> None:
     #   sending and the unique attempt key prevents duplicate ledger rows;
     # - concurrent index creation is IF NOT EXISTS and can be retried.
     with op.get_context().autocommit_block():
+        # The autocommit block commits metadata before this marker, so its
+        # end boundary includes the actual DDL commit rather than stopping
+        # immediately before it.
+        _record_phase("metadata", "end")
         # Validate separately so the table scan does not retain the metadata
         # phase's ACCESS EXCLUSIVE lock. VALIDATE CONSTRAINT permits ordinary
         # concurrent INSERT/UPDATE/DELETE activity.
