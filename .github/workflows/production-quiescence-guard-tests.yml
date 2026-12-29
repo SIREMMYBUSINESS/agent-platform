@@ -9,6 +9,8 @@ on:
       - "pyproject.toml"
       - ".railway/production-quiescence.mjs"
       - ".railway/production-quiescence.test.mjs"
+      - ".railway/production-instance-readonly.mjs"
+      - ".railway/production-instance-readonly.test.mjs"
       - ".railway/production-restoration.mjs"
       - ".railway/production-restoration.test.mjs"
       - ".railway/production-migration-sandbox.mjs"
@@ -18,6 +20,7 @@ on:
       - ".railway/railway-iac-workflow.test.mjs"
       - ".github/workflows/railway-production-db-migration.yml"
       - ".github/workflows/railway-production-db-restore.yml"
+      - ".github/workflows/railway-production-instance-readonly.yml"
       - ".github/workflows/production-quiescence-guard-tests.yml"
       - ".github/workflows/railway-credential-verification.yml"
       - "docs/environment-and-railway-credentials.md"
@@ -48,10 +51,13 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run mocked Railway lifecycle and credential contract tests
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-iac-workflow.test.mjs
-      - name: Syntax-check guarded migration runner
-        run: node --check .railway/production-migration-sandbox.mjs
+      - name: Run mocked Railway lifecycle, read-only instance, and credential contract tests
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-instance-readonly.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-iac-workflow.test.mjs
+
+      - name: Syntax-check migration and read-only inspection scripts
+        run: |
+          node --check .railway/production-migration-sandbox.mjs
+          node --check .railway/production-instance-readonly.mjs
 
       - name: Set up Python
         uses: actions/setup-python@v5
