@@ -126,6 +126,79 @@ def _seed_base(dsn: str, outreach_rows: int) -> None:
         conn.commit()
 
 
+def _listen_0043_phase_events(
+    dsn: str, stop: threading.Event, ready: threading.Event,
+    events: list[dict[str, object]], errors: list[str],
+) -> None:
+    """Receive migration-emitted phase boundary events without sampling races."""
+    try:
+        with psycopg.connect(dsn, connect_timeout=5, autocommit=True) as conn:
+            conn.execute('LISTEN "0043_rehearsal_phase"')
+            ready.set()
+            while not stop.is_set():
+                for notification in conn.notifies(timeout=0.1, stop_after=1):
+                    payload = json.loads(notification.payload)
+                    if not isinstance(payload, dict):
+                        raise AssertionError("0043 phase notification was not a JSON object")
+                    events.append(payload)
+    except Exception as exc:
+        errors.append(type(exc).__name__ + ": " + str(exc))
+        ready.set()
+
+
+def _phase_metrics_from_events(
+    events: list[dict[str, object]],
+) -> dict[str, dict[str, object]]:
+    """Require one start/end boundary per phase and derive exact DB-side windows."""
+    grouped: dict[str, dict[str, dict[str, object]]] = {}
+    for event in events:
+        phase = str(event.get("phase", ""))
+        kind = str(event.get("event", ""))
+        if not phase or kind not in {"start", "end"}:
+            raise AssertionError(f"invalid 0043 phase event: {event!r}")
+        if kind in grouped.setdefault(phase, {}):
+            raise AssertionError(f"duplicate 0043 {phase} {kind} boundary")
+        grouped[phase][kind] = event
+
+    required = {
+        "metadata", "constraint_validate", "backfill_insert",
+        "backfill_update", "index_messages", "index_attempts",
+    }
+    missing = required - set(grouped)
+    if missing:
+        raise AssertionError(
+            "0043 deterministic phase telemetry missing boundaries: "
+            + ", ".join(sorted(missing))
+        )
+
+    metrics: dict[str, dict[str, object]] = {}
+    for phase in sorted(required):
+        boundaries = grouped[phase]
+        if set(boundaries) != {"start", "end"}:
+            raise AssertionError(
+                f"0043 {phase} phase measurement incomplete: "
+                f"observed boundaries={sorted(boundaries)}"
+            )
+        start, end = boundaries["start"], boundaries["end"]
+        start_time, end_time = float(start["timestamp"]), float(end["timestamp"])
+        start_wal, end_wal = int(start["wal_bytes"]), int(end["wal_bytes"])
+        if end_time < start_time or end_wal < start_wal:
+            raise AssertionError(f"0043 {phase} phase snapshots are inconsistent")
+        if start.get("backend_pid") != end.get("backend_pid"):
+            raise AssertionError(f"0043 {phase} boundaries came from different backends")
+        metrics[phase] = {
+            "duration_seconds": round(end_time - start_time, 6),
+            "global_wal_bytes_delta": end_wal - start_wal,
+            "wal_start_bytes": start_wal,
+            "wal_end_bytes": end_wal,
+            "backend_pid": int(start["backend_pid"]),
+            "start_application_name": start.get("application_name"),
+            "end_application_name": end.get("application_name"),
+            "boundary_measurement": "database-side start/end notifications",
+        }
+    return metrics
+
+
 def _builder_identity_matches(observed: tuple, current: tuple) -> bool:
     """Reject stale PIDs unless the same application session is still active."""
     return bool(
