@@ -412,12 +412,13 @@ def _seed_post_0043_sending_rows(dsn: str, count: int = 25) -> None:
 
 
 def _read_probe(dsn: str, stop: threading.Event, stats: dict[str, int]) -> None:
+    """Continuously verify representative table reads without full-table scan load."""
     while not stop.is_set():
         try:
             with _connect(dsn) as conn:
-                conn.execute("SELECT count(*) FROM tenants").fetchone()
-                conn.execute("SELECT count(*) FROM businesses").fetchone()
-                conn.execute("SELECT count(*) FROM outreach_messages").fetchone()
+                conn.execute("SELECT 1 FROM tenants LIMIT 1").fetchone()
+                conn.execute("SELECT 1 FROM businesses LIMIT 1").fetchone()
+                conn.execute("SELECT 1 FROM outreach_messages LIMIT 1").fetchone()
             stats["successful_reads"] += 1
         except Exception:
             stats["read_errors"] += 1
