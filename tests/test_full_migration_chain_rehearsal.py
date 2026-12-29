@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from scripts.benchmark_full_migration_chain import (
     START, TARGETS, _assert_producer_rows, _dsn, _percentile_ms,
 )
@@ -81,3 +83,15 @@ def test_concurrent_sending_producer_rows_require_0044_lease():
         assert "missing 0044 lease" in str(exc)
     else:
         raise AssertionError("sending producer without 0044 lease was accepted")
+
+
+
+def test_0043_uses_restartable_metadata_and_repeatable_read_phases():
+    migration = Path("migrations/versions/0043_outreach_provider_outcomes.py").read_text()
+    assert "ADD COLUMN IF NOT EXISTS provider_call_started_at" in migration
+    assert "CREATE TABLE IF NOT EXISTS outreach_delivery_attempts" in migration
+    assert "autocommit_block()" in migration
+    assert "BEGIN ISOLATION LEVEL REPEATABLE READ" in migration
+    assert "ON CONFLICT (message_id, attempt_number) DO NOTHING" in migration
+    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_messages_status" in migration
+    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_delivery_attempts_scope_created" in migration
