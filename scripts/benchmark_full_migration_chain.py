@@ -312,6 +312,67 @@ def _measure_revision(
 
     lock_thread = threading.Thread(target=sample_locks_and_phases, daemon=True)
     lock_thread.start()
+    restart_recovery_verified = False
+    if revision == "0043_outreach_provider_outcomes":
+        # Force a failure inside the explicit backfill transaction, after the
+        # metadata autocommit. The INSERT must roll back with the UPDATE, while
+        # committed metadata remains safe for a retry from Alembic 0042.
+        with _connect(dsn) as conn:
+            conn.execute("""
+                CREATE OR REPLACE FUNCTION public.fail_0043_rehearsal_update()
+                RETURNS trigger LANGUAGE plpgsql AS $
+                BEGIN
+                    IF NEW.status = 'outcome_unknown'
+                       AND NEW.failure_reason = 'legacy_sending_state_ambiguous' THEN
+                        RAISE EXCEPTION 'synthetic 0043 restart rehearsal failure';
+                    END IF;
+                    RETURN NEW;
+                END
+                $
+            """)
+            conn.execute("""
+                CREATE TRIGGER fail_0043_rehearsal_update
+                BEFORE UPDATE ON outreach_messages
+                FOR EACH ROW EXECUTE FUNCTION public.fail_0043_rehearsal_update()
+            """)
+            conn.commit()
+        try:
+            command.upgrade(config, revision)
+        except Exception:
+            pass
+        else:
+            raise AssertionError("0043 restart rehearsal did not inject its expected failure")
+        with _connect(dsn) as conn:
+            revision_after_failure = conn.execute(
+                "SELECT version_num FROM alembic_version"
+            ).fetchone()[0]
+            metadata_after_failure = conn.execute("""
+                SELECT
+                  EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'outreach_messages'
+                      AND column_name = 'provider_call_started_at'
+                  ),
+                  to_regclass('public.outreach_delivery_attempts') IS NOT NULL,
+                  (SELECT count(*) FROM outreach_delivery_attempts),
+                  (SELECT count(*) FROM outreach_messages WHERE status = 'sending')
+            """).fetchone()
+            conn.execute("DROP TRIGGER fail_0043_rehearsal_update ON outreach_messages")
+            conn.execute("DROP FUNCTION public.fail_0043_rehearsal_update()")
+            conn.commit()
+        if revision_after_failure != "0042_tenant_default_business":
+            raise AssertionError(
+                f"failed 0043 attempt advanced Alembic revision unexpectedly: {revision_after_failure}"
+            )
+        if not metadata_after_failure[0] or not metadata_after_failure[1]:
+            raise AssertionError("0043 metadata phase was not retained after injected failure")
+        if metadata_after_failure[2] != 0 or metadata_after_failure[3] == 0:
+            raise AssertionError(
+                f"0043 backfill transaction was not rolled back atomically: {metadata_after_failure}"
+            )
+        restart_recovery_verified = True
+
     producer_stats: dict[str, object] = {}
     producer_thread = None
     if revision == "0043_outreach_provider_outcomes" and producer_writes:
@@ -390,6 +451,7 @@ def _measure_revision(
         "duration_seconds": round(elapsed, 4),
         "wal_bytes_delta": max(0, wal_after - wal_before),
         "phase_measurements": phase_metrics,
+        "restart_after_metadata_commit_verified": restart_recovery_verified,
         "relation_size_bytes_delta": {
             name: sizes_after.get(name, 0) - sizes_before.get(name, 0)
             for name in sorted(set(sizes_before) | set(sizes_after))
