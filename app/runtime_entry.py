@@ -171,8 +171,8 @@ def materialize_database_ssl_root_cert(*, required: bool = False) -> None:
         certificate = base64.b64decode(encoded, validate=True)
         text = certificate.decode("ascii")
         pem_match = re.fullmatch(
-            r"\\s*-----BEGIN CERTIFICATE-----\\s*([A-Za-z0-9+/=\\r\\n]+)"
-            r"\\s*-----END CERTIFICATE-----\\s*",
+            r"\s*-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\r\n]+)"
+            r"\s*-----END CERTIFICATE-----\s*",
             text,
         )
         if pem_match is None:
