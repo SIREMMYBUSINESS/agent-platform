@@ -1,3 +1,4 @@
+import builtins
 import sys
 from types import ModuleType
 
@@ -64,7 +65,15 @@ def test_railway_worker_initializes_secrets_before_importing_scheduler(monkeypat
     events = []
     scheduler = ModuleType("app.workers.scheduler")
     scheduler.run_worker = lambda: events.append("run_worker")
-    monkeypatch.setitem(sys.modules, "app.workers.scheduler", scheduler)
+    original_import = builtins.__import__
+
+    def tracking_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "app.workers.scheduler":
+            events.append("import_scheduler")
+            return scheduler
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", tracking_import)
     monkeypatch.setattr(
         railway_entry,
         "_materialize_railway_secrets",
@@ -74,4 +83,4 @@ def test_railway_worker_initializes_secrets_before_importing_scheduler(monkeypat
 
     railway_entry.main()
 
-    assert events == ["materialize_secrets", "run_worker"]
+    assert events == ["materialize_secrets", "import_scheduler", "run_worker"]
