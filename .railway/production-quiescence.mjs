@@ -86,6 +86,7 @@ export async function stopAndVerify({
   deploymentId,
   expectedCommit,
   confirmUpstreamWorkDrained = process.env.CONFIRM_UPSTREAM_WORK_DRAINED === "true",
+  waiveUpstreamWorkDrain = process.env.WAIVE_UPSTREAM_WORK_DRAIN === "true",
   authorizeStop = process.env.AUTHORIZE_APP_WORKER_STOP === "true",
   fetchImpl = fetch,
   wait = sleep,
@@ -93,7 +94,10 @@ export async function stopAndVerify({
 }) {
   assert(/^[0-9a-f-]{36}$/.test(deploymentId ?? ""), "A canonical deployment UUID is required.");
   assert(/^[0-9a-f]{40}$/.test(expectedCommit ?? ""), "A full release commit SHA is required.");
-  assert(confirmUpstreamWorkDrained === true, "Upstream producers and in-flight provider work must be explicitly confirmed drained.");
+  assert(
+    confirmUpstreamWorkDrained !== waiveUpstreamWorkDrain,
+    "Provide exactly one of upstream/provider drain confirmation or explicit operator waiver.",
+  );
   assert(authorizeStop === true, "Explicit authorization to stop the combined API/worker deployment is required.");
 
   const activeQuery = `query ActiveDeployment($input: DeploymentListInput!) {
@@ -165,6 +169,8 @@ export async function stopAndVerify({
         deployment_stopped: last.deploymentStopped,
         instances: instances.map(({ id, status }) => ({ id, status })),
         api_downtime_expected: true,
+        upstream_work_drain:
+          waiveUpstreamWorkDrain ? "WAIVED_BY_OPERATOR_NOT_VERIFIED" : "OPERATOR_ATTESTED_DRAINED",
       };
     }
     await wait(5_000);
