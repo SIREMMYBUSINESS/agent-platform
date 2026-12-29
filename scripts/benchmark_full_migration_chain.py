@@ -184,6 +184,14 @@ def _producer_writer(
         began = time.perf_counter()
         try:
             with _connect(dsn) as conn:
+                contact_id = f"synthetic-producer-contact-{number}"
+                conn.execute(
+                    """
+                    INSERT INTO contacts (id, tenant_id, business_id, consent_status)
+                    VALUES (%s, 'tenant-single', 'business-single', 'unknown')
+                    """,
+                    (contact_id,),
+                )
                 conn.execute(
                     """
                     INSERT INTO outreach_messages
@@ -191,12 +199,11 @@ def _producer_writer(
                          idempotency_key, content, content_hash, status, attempts, scheduled_at)
                     VALUES
                         (md5('producer-message-' || %s)::uuid, 'tenant-single',
-                         'business-single', md5('campaign-1')::uuid,
-                         'synthetic-contact-1', 'sms',
+                         'business-single', md5('campaign-1')::uuid, %s, 'sms',
                          'producer-idempotency-' || %s, '{}'::jsonb,
                          md5('producer-content-' || %s), 'sending', 1, now())
                     """,
-                    (number, number, number),
+                    (number, contact_id, number, number),
                 )
                 conn.commit()
         except Exception:
