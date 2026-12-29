@@ -33,12 +33,13 @@ function safeDiagnostic(value) {
     .slice(0, 1_200);
 }
 
-function phaseError(phase, error) {
+function phaseError(phase, error, retryable = false) {
   const name = error?.name ?? "Error";
   const message = safeDiagnostic(error?.message ?? error ?? "unknown failure");
   const wrapped = new Error(`phase=${phase} error_type=${name} message=${message}`);
   wrapped.cause = error;
   wrapped.phase = phase;
+  wrapped.retryable = retryable;
   return wrapped;
 }
 
@@ -57,7 +58,7 @@ async function graphql(query, variables, fetchImpl = fetch, phase = "unspecified
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
-    throw phaseError(phase, error);
+    throw phaseError(phase, error, error?.name === "TimeoutError" || error?.name === "AbortError" || error instanceof TypeError);
   }
   const requestId =
     response.headers?.get?.("x-railway-request-id") ??
@@ -70,7 +71,7 @@ async function graphql(query, variables, fetchImpl = fetch, phase = "unspecified
     try { body = await response.text(); } catch {}
     throw phaseError(phase, new Error(
       `Railway GraphQL HTTP failure status=${response.status}${trace} body=${safeDiagnostic(body) || "[empty]"}`,
-    ));
+    ), response.status === 408 || response.status === 429 || response.status >= 500);
   }
   let payload;
   try {
@@ -83,7 +84,8 @@ async function graphql(query, variables, fetchImpl = fetch, phase = "unspecified
       const code = item.extensions?.code ?? item.extensions?.errorCode ?? "unspecified";
       return `code=${safeDiagnostic(code)} message=${safeDiagnostic(item.message)}`;
     }).join(" | ");
-    throw phaseError(phase, new Error(`Railway GraphQL error(s)${trace}: ${details}`));
+    const retryable = payload.errors.some((item) => ["INTERNAL_SERVER_ERROR", "SERVICE_UNAVAILABLE", "RATE_LIMITED", "TIMEOUT"].includes(item.extensions?.code ?? item.extensions?.errorCode));
+    throw phaseError(phase, new Error(`Railway GraphQL error(s)${trace}: ${details}`), retryable);
   }
   if (!payload.data) {
     throw phaseError(phase, new Error(`Railway GraphQL response omitted data${trace}.`));
@@ -100,7 +102,7 @@ async function readOnlyWithRetry(query, variables, fetchImpl, phase, wait = slee
       return await graphql(query, variables, fetchImpl, phase);
     } catch (error) {
       lastError = error;
-      if (attempt === READ_RETRY_DELAYS_MS.length) break;
+      if (!error?.retryable || attempt === READ_RETRY_DELAYS_MS.length) break;
       await wait(READ_RETRY_DELAYS_MS[attempt]);
     }
   }
