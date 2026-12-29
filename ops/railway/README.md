@@ -26,10 +26,11 @@ or as evidence of a successful staging cutover.
 The web application Worker on Cloudflare calls the backend API; it is not the
 Python queue worker and must not connect directly to PostgreSQL. The staging
 web Worker is configured under `web/wrangler.json` and points to the Render
-staging API through the protected web staging deployment workflow. The separate
-Cloudflare voice Worker is configured under `voice-worker/wrangler.jsonc`.
-For the read-only evidence snapshot and the distinction between these runtime
-roles, see
+staging API through the protected web staging deployment workflow. Render's
+`ops/staging/start.sh` launches its own Python queue-worker process alongside
+the staging API in the same Render service. The separate Cloudflare voice
+Worker is configured under `voice-worker/wrangler.jsonc`. For the read-only
+evidence snapshot and the distinction between these runtime roles, see
 [Runtime topology reconciliation](../../docs/ops/runtime-topology-reconciliation.md).
 
 The API persists background work to `queue_task_records` in the same
