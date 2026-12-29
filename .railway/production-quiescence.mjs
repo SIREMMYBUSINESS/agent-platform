@@ -155,7 +155,7 @@ async function verifyStopped({ deploymentId, fetchImpl, wait, timeoutMs, phase }
     await wait(Math.min(1_000, Math.max(0, deadline - Date.now())));
   }
   throw phaseError(phase, new Error(
-    `timed out; deployment_status=${last?.status ?? "unknown"} stop_evidence=${lastReason}; no further mutation was attempted`,
+    `Timed out waiting for authoritative stop verification; deployment_status=${last?.status ?? "unknown"} stop_evidence=${lastReason}; no further mutation was attempted`,
   ));
 }
 
