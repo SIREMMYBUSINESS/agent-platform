@@ -171,15 +171,35 @@ def _read_probe(dsn: str, stop: threading.Event, stats: dict[str, int]) -> None:
 def _producer_writer(
     dsn: str,
     count: int,
-    ready: threading.Event,
-    start: threading.Event,
     stats: dict[str, object],
 ) -> None:
-    """Insert synthetic 'sending' rows continuously while 0043 executes."""
+    """Start only after 0043's metadata phase has committed and backfill is active."""
     latencies: list[float] = []
     errors = 0
-    ready.set()
-    start.wait()
+    deadline = time.monotonic() + 120
+    detected = False
+    while time.monotonic() < deadline:
+        try:
+            with _connect(dsn) as conn:
+                detected = conn.execute("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database()
+                          AND application_name IN (
+                              '0043:backfill_insert', '0043:backfill_update'
+                          )
+                          AND state = 'active'
+                          AND pid <> pg_backend_pid()
+                    )
+                """).fetchone()[0]
+            if detected:
+                break
+        except Exception:
+            pass
+        time.sleep(0.002)
+    if not detected:
+        raise AssertionError("producer did not observe the committed-metadata backfill phase")
+    stats["producer_started_after_metadata"] = True
     for number in range(1, count + 1):
         began = time.perf_counter()
         try:
@@ -209,12 +229,10 @@ def _producer_writer(
         except Exception:
             errors += 1
         latencies.append(time.perf_counter() - began)
-        # Keep pressure distributed across the backfill rather than a single burst.
         time.sleep(0.01)
     stats["latencies_seconds"] = latencies
     stats["errors"] = errors
     stats["completed"] = count - errors
-
 
 def _percentile_ms(values: list[float], percentile: float) -> float:
     if not values:
@@ -257,22 +275,16 @@ def _measure_revision(
     lock_thread = threading.Thread(target=sample_locks, daemon=True)
     lock_thread.start()
     producer_stats: dict[str, object] = {}
-    producer_ready = threading.Event()
-    producer_start = threading.Event()
     producer_thread = None
     if revision == "0043_outreach_provider_outcomes" and producer_writes:
         producer_thread = threading.Thread(
             target=_producer_writer,
-            args=(dsn, producer_writes, producer_ready, producer_start, producer_stats),
+            args=(dsn, producer_writes, producer_stats),
             daemon=True,
         )
         producer_thread.start()
-        if not producer_ready.wait(timeout=5):
-            raise RuntimeError("concurrent producer failed to initialize")
     started = time.perf_counter()
     try:
-        if producer_thread is not None:
-            producer_start.set()
         command.upgrade(config, revision)
     finally:
         elapsed = time.perf_counter() - started
