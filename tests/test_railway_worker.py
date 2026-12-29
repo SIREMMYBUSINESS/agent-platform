@@ -1,5 +1,9 @@
+import sys
+from types import ModuleType
+
 import pytest
 
+import app.workers.railway_entry as railway_entry
 from app.workers.railway_entry import _worker_args
 
 
@@ -26,3 +30,48 @@ def test_railway_worker_validates_concurrency():
         _worker_args({"WORKER_DOMAINS": "inbound", "WORKER_CONCURRENCY": "many"})
     with pytest.raises(ValueError, match="between 1 and 64"):
         _worker_args({"WORKER_DOMAINS": "inbound", "WORKER_CONCURRENCY": "0"})
+
+
+
+def test_railway_worker_materializes_ca_before_database_runtime(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        railway_entry,
+        "materialize_database_url",
+        lambda: events.append("database_url"),
+    )
+    monkeypatch.setattr(
+        railway_entry,
+        "materialize_control_database_url",
+        lambda: events.append("control_database_url"),
+    )
+
+    def materialize_ca(*, required):
+        events.append(("database_ca", required))
+
+    monkeypatch.setattr(railway_entry, "materialize_database_ssl_root_cert", materialize_ca)
+
+    railway_entry._materialize_railway_secrets()
+
+    assert events == [
+        "database_url",
+        "control_database_url",
+        ("database_ca", True),
+    ]
+
+
+def test_railway_worker_initializes_secrets_before_importing_scheduler(monkeypatch):
+    events = []
+    scheduler = ModuleType("app.workers.scheduler")
+    scheduler.run_worker = lambda: events.append("run_worker")
+    monkeypatch.setitem(sys.modules, "app.workers.scheduler", scheduler)
+    monkeypatch.setattr(
+        railway_entry,
+        "_materialize_railway_secrets",
+        lambda: events.append("materialize_secrets"),
+    )
+    monkeypatch.setattr(sys, "argv", ["railway_entry"])
+
+    railway_entry.main()
+
+    assert events == ["materialize_secrets", "run_worker"]
