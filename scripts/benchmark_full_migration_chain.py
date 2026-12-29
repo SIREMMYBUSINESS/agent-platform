@@ -230,7 +230,7 @@ def _builder_identity_matches(observed: tuple, current: tuple) -> bool:
 
 def _seed_invalid_outreach_status_index(dsn: str) -> None:
     """Interrupt a live concurrent index build and leave an invalid index for 0043 retry."""
-    blocker = _connect(dsn)
+    blocker = psycopg.connect(dsn, connect_timeout=5, autocommit=True)
     builder_errors: list[str] = []
     builder = None
     try:
