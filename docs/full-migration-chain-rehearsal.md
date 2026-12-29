@@ -102,7 +102,8 @@ the attempt-ledger insert and status update roll back together, and retry can
 reuse the already-created metadata. The unique (message_id, attempt_number)
 key plus `ON CONFLICT DO NOTHING` also protects retry if a backfill attempt
 was already committed. Concurrent index creation uses `IF NOT EXISTS` so a
-completed index is retained on retry.
+completed indexes are retained on retry, while invalid indexes left by an
+interrupted concurrent build are dropped concurrently and rebuilt on retry.
 
 The rehearsal deliberately injects an update-trigger failure after metadata
 commit. It verifies that the Alembic version remains 0042, the metadata remains
