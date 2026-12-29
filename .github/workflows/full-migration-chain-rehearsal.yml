@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"outreach_rows":{0},"producer_writes":{1}}}]', github.event.inputs.outreach_rows, github.event.inputs.producer_writes) || '[{"outreach_rows":10000,"producer_writes":250},{"outreach_rows":100000,"producer_writes":500},{"outreach_rows":500000,"producer_writes":1000}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"outreach_rows":{0},"producer_writes":{1}}}]', github.event.inputs.outreach_rows, github.event.inputs.producer_writes) || '[{"outreach_rows":10000,"producer_writes":250},{"outreach_rows":10000,"producer_writes":0},{"outreach_rows":100000,"producer_writes":500},{"outreach_rows":100000,"producer_writes":0},{"outreach_rows":500000,"producer_writes":1000},{"outreach_rows":500000,"producer_writes":0}]') }}
     services:
       postgres:
         image: postgres:18
