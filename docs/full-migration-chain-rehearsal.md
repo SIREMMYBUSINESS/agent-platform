@@ -82,13 +82,43 @@ multiple producer processes, provider calls, or all transaction timing
 interleavings. The 25 post-0043 writes continue to exercise the 0044 lease
 update boundary.
 
-The optimized 0043 candidate uses one set-based `INSERT ... SELECT` for the
-legacy attempt ledger, one set-based status update, and creates the two
-secondary indexes after the backfill. This avoids loading the full legacy
-cohort into Python and avoids maintaining those secondary indexes row by row.
-The migration still performs the schema change and backfill in its Alembic
-transaction; this change is intended to reduce transaction duration and WAL,
-not to claim that 0043 is lock-free or safe for unrestricted online traffic.
+The 0043 follow-up experiment separates its phases:
+- metadata DDL runs in a short transaction and is committed before backfill;
+- the attempt-ledger `INSERT ... SELECT` and status `UPDATE` run together in
+  an explicit `REPEATABLE READ` transaction so both statements share one
+  snapshot;
+- the two secondary indexes are created with `CREATE INDEX CONCURRENTLY`
+  after the backfill transaction.
+
+The metadata operations are idempotent. If the process fails after metadata
+commit but before the backfill commits, the Alembic revision remains 0042;
+the attempt-ledger insert and status update roll back together, and retry can
+reuse the already-created metadata. The unique (message_id, attempt_number)
+key plus `ON CONFLICT DO NOTHING` also protects retry if a backfill attempt
+was already committed. Concurrent index creation uses `IF NOT EXISTS` so a
+completed index is retained on retry.
+
+The rehearsal deliberately injects an update-trigger failure after metadata
+commit. It verifies that the Alembic version remains 0042, the metadata remains
+present, the attempt insert rolls back, and a clean retry completes. It also
+starts producer inserts only after it observes the committed metadata phase
+and an active backfill statement. The monitor asserts that the migration
+backend holds no `ACCESS EXCLUSIVE` lock on `outreach_messages` during the
+backfill phases.
+
+For each observed 0043 phase (metadata, attempt insert, status update, and
+both concurrent index builds), the harness reports a phase window, lock
+samples, and the database-wide WAL delta observed during that window. These
+WAL values are phase-attributed global deltas, not per-backend WAL: when
+producer writes overlap a phase, their WAL is included. The whole-revision WAL
+delta is also retained. A separate no-producer control run is still required
+before attributing all observed WAL to the migration itself.
+
+This experiment tests one controlled insert workload and a bounded failure
+point. It does not prove correctness for arbitrary producer updates, worker
+state transitions, multiple migration processes, provider calls, or all
+possible crash points. It is not a claim that 0043 is lock-free or approved
+for unrestricted production traffic.
 
 A passing run does not approve editing 0037, changing the production executor,
 or running any production migration. The existing production migration
