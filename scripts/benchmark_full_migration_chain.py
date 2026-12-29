@@ -57,7 +57,7 @@ def _dsn() -> str:
     if parsed.scheme not in {"postgres", "postgresql"} or parsed.hostname not in {
         "localhost", "127.0.0.1", "postgres"
     }:
-        raise RuntimeError("Refusing non-local database endpoint; rehearsal is disposable-only")
+        raise RuntimeError("Refusing non-local database endpoint; only local disposable PostgreSQL is permitted")
     return raw.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
