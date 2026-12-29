@@ -315,6 +315,17 @@ def _measure_revision(
     }
 
 
+def _assert_producer_rows(rows: tuple[int, int, int, int, int], expected: int) -> None:
+    """Require every concurrent insert to be represented in a safe final state."""
+    total, classified, still_sending, missing_attempt, unexpected_attempt = rows
+    if total != expected:
+        raise AssertionError(f"concurrent producer row loss: {rows}")
+    if missing_attempt or unexpected_attempt:
+        raise AssertionError(f"concurrent producer attempt ledger inconsistency: {rows}")
+    if classified + still_sending != expected:
+        raise AssertionError(f"concurrent producer state classification mismatch: {rows}")
+
+
 def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str, object]:
     with _connect(dsn) as conn:
         assignments = conn.execute("""
@@ -390,12 +401,7 @@ def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str
         raise AssertionError(f"delivery-attempt backfill mismatch: {attempts}")
     if leases != 25:
         raise AssertionError(f"post-0043 lease backfill mismatch: {leases}")
-    if producer_rows[0] != producer_writes:
-        raise AssertionError(f"concurrent producer row loss: {producer_rows}")
-    if producer_rows[3] or producer_rows[4]:
-        raise AssertionError(f"concurrent producer attempt ledger inconsistency: {producer_rows}")
-    if producer_rows[1] + producer_rows[2] != producer_writes:
-        raise AssertionError(f"concurrent producer state classification mismatch: {producer_rows}")
+    _assert_producer_rows(producer_rows, producer_writes)
     if overlap_constraint != 1:
         raise AssertionError("booking exclusion constraint is missing")
     if indexes != (True, True, True, True):
