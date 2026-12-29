@@ -209,7 +209,7 @@ def _producer_writer(
                         WHERE datname = current_database()
                           AND application_name = '0043:backfill_insert'
                           AND state = 'active'
-                          AND query ILIKE 'INSERT INTO outreach_delivery_attempts%'
+                          AND query ILIKE '%INSERT INTO outreach_delivery_attempts%'
                           AND pid <> pg_backend_pid()
                     )
                 """).fetchone()[0]
