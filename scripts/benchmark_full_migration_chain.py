@@ -126,6 +126,28 @@ def _seed_base(dsn: str, outreach_rows: int) -> None:
         conn.commit()
 
 
+def _seed_pre_0043_producer_rows(dsn: str, count: int = 25) -> None:
+    """Seed synthetic producer transactions committed before 0043's snapshot."""
+    with _connect(dsn) as conn:
+        conn.execute("""
+            INSERT INTO contacts (id, tenant_id, business_id, consent_status)
+            SELECT 'pre-producer-contact-' || g, 'tenant-single', 'business-single', 'unknown'
+            FROM generate_series(1, %s) AS g
+        """, (count,))
+        conn.execute("""
+            INSERT INTO outreach_messages
+                (id, tenant_id, business_id, campaign_id, contact_id, channel,
+                 idempotency_key, content, content_hash, status, attempts, scheduled_at)
+            SELECT md5('pre-producer-message-' || g)::uuid, 'tenant-single',
+                   'business-single', md5('campaign-1')::uuid,
+                   'pre-producer-contact-' || g, 'sms',
+                   'pre-producer-idempotency-' || g, '{}'::jsonb,
+                   md5('pre-producer-content-' || g), 'sending', 1, now()
+            FROM generate_series(1, %s) AS g
+        """, (count,))
+        conn.commit()
+
+
 def _seed_post_0043_sending_rows(dsn: str, count: int = 25) -> None:
     """Model rows accepted by the still-running application between 0043 and 0044."""
     with _connect(dsn) as conn:
@@ -481,7 +503,10 @@ def _assert_producer_rows(rows: tuple[int, int, int, int, int, int], expected: i
         raise AssertionError(f"concurrent producer state classification mismatch: {rows}")
 
 
-def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str, object]:
+def _assert_data(
+    dsn: str, outreach_rows: int, producer_writes: int,
+    pre_snapshot_producer_writes: int = 25,
+) -> dict[str, object]:
     with _connect(dsn) as conn:
         assignments = conn.execute("""
             SELECT count(*), count(*) FILTER (WHERE home_region_id = 'us-east-1')
@@ -512,6 +537,18 @@ def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str
                 FROM generate_series(1, %s) AS g
             )
         """, (outreach_rows,)).fetchone()[0]
+        pre_snapshot_producer = conn.execute("""
+            SELECT
+              count(*) FILTER (WHERE m.status = 'outcome_unknown'),
+              count(*) FILTER (WHERE a.message_id IS NOT NULL),
+              count(*)
+            FROM outreach_messages AS m
+            LEFT JOIN outreach_delivery_attempts AS a ON a.message_id = m.id
+            WHERE m.id IN (
+                SELECT md5('pre-producer-message-' || g)::uuid
+                FROM generate_series(1, %s) AS g
+            )
+        """, (pre_snapshot_producer_writes,)).fetchone()
         leases = conn.execute("""
             SELECT count(*) FROM outreach_messages
             WHERE id IN (
@@ -557,6 +594,14 @@ def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str
         raise AssertionError(f"legacy sending classification mismatch: {outreach}")
     if attempts != outreach_rows:
         raise AssertionError(f"delivery-attempt backfill mismatch: {attempts}")
+    if pre_snapshot_producer != (
+        pre_snapshot_producer_writes,
+        pre_snapshot_producer_writes,
+        pre_snapshot_producer_writes,
+    ):
+        raise AssertionError(
+            f"pre-snapshot producer rows were not classified with attempt ledger: {pre_snapshot_producer}"
+        )
     if leases != 25:
         raise AssertionError(f"post-0043 lease backfill mismatch: {leases}")
     _assert_producer_rows(producer_rows, producer_writes)
@@ -581,6 +626,7 @@ def _assert_data(dsn: str, outreach_rows: int, producer_writes: int) -> dict[str
         "concurrent_producer_rows_accounted_for": "PASS",
         "concurrent_producer_rows_classified_by_0043": int(producer_rows[1]),
         "concurrent_producer_rows_left_sending_for_0044": int(producer_rows[2]),
+        "pre_snapshot_producer_rows_classified": int(pre_snapshot_producer[0]),
         "delivery_attempt_rows": int(attempts),
         "post_0043_sending_leases": int(leases),
         "booking_exclusion_constraint": "PASS",
@@ -601,6 +647,8 @@ def run(outreach_rows: int, producer_writes: int) -> dict[str, object]:
 
     command.upgrade(config, START)
     _seed_base(dsn, outreach_rows)
+    pre_snapshot_producer_writes = 25
+    _seed_pre_0043_producer_rows(dsn, pre_snapshot_producer_writes)
 
     revisions = []
     for revision in TARGETS:
@@ -611,11 +659,14 @@ def run(outreach_rows: int, producer_writes: int) -> dict[str, object]:
             producer_writes if revision == "0043_outreach_provider_outcomes" else 0,
         ))
 
-    checks = _assert_data(dsn, outreach_rows, producer_writes)
+    checks = _assert_data(
+        dsn, outreach_rows, producer_writes, pre_snapshot_producer_writes
+    )
     return {
         "start_revision": START,
         "target_revision": TARGETS[-1],
         "synthetic_legacy_sending_rows": outreach_rows,
+        "synthetic_pre_snapshot_producer_writes": pre_snapshot_producer_writes,
         "synthetic_concurrent_producer_writes": producer_writes,
         "synthetic_post_0043_sending_rows": 25,
         "revision_measurements": revisions,
