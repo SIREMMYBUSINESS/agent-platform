@@ -202,3 +202,6 @@ def test_0043_phase_telemetry_and_lock_assertions_are_explicit():
     assert '_assert_no_access_exclusive_lock("constraint_validate")' in migration
     assert '_assert_no_access_exclusive_lock("backfill_insert")' in migration
     assert '_assert_no_access_exclusive_lock("backfill_update")' in migration
+    lock_check = migration.split("def _assert_no_access_exclusive_lock", 1)[1].split("def _upgrade_offline", 1)[0]
+    assert "relation = 'outreach_messages'::regclass" in lock_check
+    assert "pid = pg_backend_pid()" not in lock_check
