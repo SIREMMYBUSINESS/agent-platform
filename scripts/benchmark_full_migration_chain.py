@@ -524,8 +524,7 @@ def _measure_revision(
                                    SELECT count(*)
                                    FROM pg_locks AS l
                                    JOIN pg_class AS c ON c.oid = l.relation
-                                   WHERE l.pid = a.pid
-                                     AND c.relname = 'outreach_messages'
+                                   WHERE c.relname = 'outreach_messages'
                                      AND l.mode = 'AccessExclusiveLock'
                                      AND l.granted
                                ) AS outreach_access_exclusive_locks
