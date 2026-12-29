@@ -213,6 +213,20 @@ def upgrade() -> None:
         op.execute(sa.text("SET application_name = '0043:backfill_insert'"))
         _record_phase("backfill_insert", "start")
         op.execute(sa.text("BEGIN ISOLATION LEVEL REPEATABLE READ"))
+        if os.environ.get("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER") == "1":
+            # Establish the repeatable-read snapshot first, then hold the
+            # migration in a visible test-only phase so synthetic producers
+            # can commit rows after the snapshot but before the backfill scan.
+            op.execute(sa.text(
+                "SELECT 1 FROM outreach_messages LIMIT 1"
+            ))
+            op.execute(sa.text(
+                "SET LOCAL application_name = '0043:backfill_snapshot_hold'"
+            ))
+            op.execute(sa.text("SELECT pg_sleep(0.1)"))
+            op.execute(sa.text(
+                "SET LOCAL application_name = '0043:backfill_insert'"
+            ))
         op.execute(sa.text("""
             INSERT INTO outreach_delivery_attempts
                 (id, tenant_id, business_id, message_id, attempt_number,
