@@ -7,6 +7,7 @@ import binascii
 import os
 from pathlib import Path
 import re
+import ssl
 import stat
 import sys
 import tempfile
@@ -182,6 +183,8 @@ def materialize_database_ssl_root_cert(*, required: bool = False) -> None:
         der_payload = "".join(pem_match.group(1).split())
         if not base64.b64decode(der_payload, validate=True):
             raise ValueError
+        # Ask OpenSSL to parse the X.509 certificate, not just its PEM wrapper.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is invalid") from None
 
