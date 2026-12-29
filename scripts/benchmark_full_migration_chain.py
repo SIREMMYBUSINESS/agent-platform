@@ -265,12 +265,21 @@ def _measure_revision(
                 with _connect(dsn) as conn:
                     wal = _wal_bytes(conn)
                     activity = conn.execute("""
-                        SELECT application_name, state
-                        FROM pg_stat_activity
-                        WHERE datname = current_database()
-                          AND application_name LIKE '0043:%'
-                          AND pid <> pg_backend_pid()
-                        ORDER BY CASE WHEN state = 'active' THEN 0 ELSE 1 END
+                        SELECT a.application_name, a.state, a.pid,
+                               (
+                                   SELECT count(*)
+                                   FROM pg_locks AS l
+                                   JOIN pg_class AS c ON c.oid = l.relation
+                                   WHERE l.pid = a.pid
+                                     AND c.relname = 'outreach_messages'
+                                     AND l.mode = 'AccessExclusiveLock'
+                                     AND l.granted
+                               ) AS outreach_access_exclusive_locks
+                        FROM pg_stat_activity AS a
+                        WHERE a.datname = current_database()
+                          AND a.application_name LIKE '0043:%'
+                          AND a.pid <> pg_backend_pid()
+                        ORDER BY CASE WHEN a.state = 'active' THEN 0 ELSE 1 END
                         LIMIT 1
                     """).fetchone()
                     waiting = int(conn.execute("""
@@ -293,6 +302,10 @@ def _measure_revision(
                     entry["samples"] = int(entry["samples"]) + 1
                     entry["peak_lock_waiters"] = max(
                         int(entry["peak_lock_waiters"]), waiting
+                    )
+                    entry["outreach_access_exclusive_locks"] = max(
+                        int(entry.get("outreach_access_exclusive_locks", 0)),
+                        int(activity[3]),
                     )
             except Exception:
                 pass
@@ -356,6 +369,7 @@ def _measure_revision(
             ),
             "samples": int(values["samples"]),
             "peak_lock_waiters": int(values["peak_lock_waiters"]),
+            "outreach_access_exclusive_locks": int(values.get("outreach_access_exclusive_locks", 0)),
             "note": "Global WAL delta includes concurrent producer writes and is phase-window attribution, not backend-only WAL.",
         }
         for phase, values in phase_stats.items()
@@ -365,6 +379,11 @@ def _measure_revision(
         missing_phases = required_phases - set(phase_metrics)
         if missing_phases:
             raise AssertionError(f"0043 phase monitor missed phases: {sorted(missing_phases)}")
+        for phase in ("backfill_insert", "backfill_update"):
+            if int(phase_metrics[phase]["outreach_access_exclusive_locks"]) != 0:
+                raise AssertionError(
+                    f"0043 retained ACCESS EXCLUSIVE on outreach_messages during {phase}"
+                )
 
     return {
         "revision": revision,
