@@ -28,8 +28,8 @@ function safeDiagnostic(value) {
   const token = process.env.RAILWAY_TOKEN;
   if (token) text = text.split(token).join("[REDACTED]");
   return text
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
-    .replace(/(token|secret|password|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/(token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
     .slice(0, 1_200);
 }
 
