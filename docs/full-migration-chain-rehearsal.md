@@ -73,13 +73,22 @@ reported lock samples are observational and can miss very short waits. WAL
 deltas are database-wide PostgreSQL statistics and must be interpreted with
 the measured fixture and isolated database in mind.
 
-The concurrent producer stress test now exercises inserts during 0043's
-SELECT/loop/UPDATE sequence. It is intentionally designed to fail if a producer
-row is classified as `outcome_unknown` without an attempt ledger entry. This
-is a bounded synthetic concurrency test, not a proof under arbitrary production
-traffic, multiple producer processes, provider calls, or all transaction timing
+The concurrent producer stress test exercises inserts during 0043's
+backfill transaction. It is intentionally designed to fail if a producer row
+is classified as `outcome_unknown` without an attempt ledger entry, or if a
+row that remains `sending` does not receive a 0044 lease. This is a bounded
+synthetic concurrency test, not a proof under arbitrary production traffic,
+multiple producer processes, provider calls, or all transaction timing
 interleavings. The 25 post-0043 writes continue to exercise the 0044 lease
 update boundary.
+
+The optimized 0043 candidate uses one set-based `INSERT ... SELECT` for the
+legacy attempt ledger, one set-based status update, and creates the two
+secondary indexes after the backfill. This avoids loading the full legacy
+cohort into Python and avoids maintaining those secondary indexes row by row.
+The migration still performs the schema change and backfill in its Alembic
+transaction; this change is intended to reduce transaction duration and WAL,
+not to claim that 0043 is lock-free or safe for unrestricted online traffic.
 
 A passing run does not approve editing 0037, changing the production executor,
 or running any production migration. The existing production migration
