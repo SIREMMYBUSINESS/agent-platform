@@ -11,12 +11,15 @@ They are different runtime roles.
 | Component | Platform | Repository/configuration | Role |
 | --- | --- | --- | --- |
 | Web application | Cloudflare Workers | `web/wrangler.json`, `web/workers/app.ts` | React Router application/SSR edge. Its staging deployment workflow sets `VITE_PLATFORM_API_URL` to the Render staging API. |
-| Backend API | Render | `render.yaml`, `Dockerfile` | FastAPI application and business-logic boundary. |
+| Backend API + queue worker | Render | `render.yaml`, `Dockerfile`, `ops/staging/start.sh` | FastAPI application plus a Python PostgreSQL queue-worker process launched alongside it in the same Render service. |
 | Voice gateway | Cloudflare Workers | `voice-worker/wrangler.jsonc` | Twilio voice webhook/media Worker; its configured platform API origin is the Render staging API. |
 
-The web application Worker is not the Python queue worker. The voice gateway
-is also a separate Worker and should not be conflated with the web application
-Worker.
+The web application Worker is not the Python queue worker. The Render staging
+startup script runs `python -m app.runtime_entry worker` in the background and
+then starts the API, so staging also has a combined API + queue-worker runtime
+inside its Render service. The voice gateway is a separate Worker and should
+not be conflated with either the web application Worker or the Python queue
+worker.
 
 The staging web deployment workflow is
 `.github/workflows/web-staging-deploy.yml`; it deploys the web Worker through
