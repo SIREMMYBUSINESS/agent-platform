@@ -5,7 +5,7 @@ import { inspectProductionDeployment } from "./production-instance-readonly.mjs"
 const deploymentId = "853adefc-72e1-405d-aa27-9e362faca6b5";
 const commit = "2145f921b240ef52bf80e5df1aba3a03003b5c57";
 
-function mockFetch({ activeId = deploymentId, activeSha = commit, detail = {} } = {}) {
+function mockFetch({ activeId = deploymentId, activeSha = commit, activeStatus = "SUCCESS", detail = {} } = {}) {
   const queries = [];
   const variables = [];
   const fetchImpl = async (_url, options) => {
@@ -14,7 +14,7 @@ function mockFetch({ activeId = deploymentId, activeSha = commit, detail = {} } 
     variables.push(request.variables);
     if (request.query.includes("query ActiveDeployment")) {
       return Response.json({ data: { deployments: { edges: [{ node: {
-        id: activeId, status: "SUCCESS", meta: { commitHash: activeSha },
+        id: activeId, status: activeStatus, meta: { commitHash: activeSha },
       } }] } } });
     }
     if (request.query.includes("query ReadDeploymentInstances")) {
@@ -63,6 +63,20 @@ test("confirms stop gate only when deployment and every non-empty instance list 
   });
   assert.equal(report.stop_gate_satisfied, true);
   assert.equal(report.instance_count, 2);
+});
+
+test("can verify an already REMOVED deployment without weakening identity checks", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl } = mockFetch({ activeStatus: "REMOVED", detail: {
+    status: "REMOVED",
+    deploymentStopped: true,
+    instances: [{ id: "instance-1", status: "STOPPED" }],
+  } });
+  const report = await inspectProductionDeployment({
+    deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {},
+  });
+  assert.equal(report.deployment_status, "REMOVED");
+  assert.equal(report.stop_gate_satisfied, true);
 });
 
 test("does not treat empty or unidentified instances as stopped", async () => {
