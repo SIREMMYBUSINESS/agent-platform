@@ -256,12 +256,23 @@ def _measure_revision(
     lock_samples = 0
     lock_peak = 0
     monitor_stop = threading.Event()
+    phase_stats: dict[str, dict[str, object]] = {}
 
-    def sample_locks():
+    def sample_locks_and_phases():
         nonlocal lock_samples, lock_peak
-        while not monitor_stop.wait(0.025):
+        while not monitor_stop.wait(0.01):
             try:
                 with _connect(dsn) as conn:
+                    wal = _wal_bytes(conn)
+                    activity = conn.execute("""
+                        SELECT application_name, state
+                        FROM pg_stat_activity
+                        WHERE datname = current_database()
+                          AND application_name LIKE '0043:%'
+                          AND pid <> pg_backend_pid()
+                        ORDER BY CASE WHEN state = 'active' THEN 0 ELSE 1 END
+                        LIMIT 1
+                    """).fetchone()
                     waiting = int(conn.execute("""
                         SELECT count(*) FROM pg_stat_activity
                         WHERE datname = current_database()
@@ -269,10 +280,24 @@ def _measure_revision(
                     """).fetchone()[0])
                 lock_samples += 1
                 lock_peak = max(lock_peak, waiting)
+                if activity:
+                    phase = str(activity[0]).split(":", 1)[1]
+                    now = time.perf_counter()
+                    entry = phase_stats.setdefault(phase, {
+                        "first_sample": now, "last_sample": now,
+                        "wal_start_bytes": wal, "wal_end_bytes": wal,
+                        "samples": 0, "peak_lock_waiters": 0,
+                    })
+                    entry["last_sample"] = now
+                    entry["wal_end_bytes"] = wal
+                    entry["samples"] = int(entry["samples"]) + 1
+                    entry["peak_lock_waiters"] = max(
+                        int(entry["peak_lock_waiters"]), waiting
+                    )
             except Exception:
                 pass
 
-    lock_thread = threading.Thread(target=sample_locks, daemon=True)
+    lock_thread = threading.Thread(target=sample_locks_and_phases, daemon=True)
     lock_thread.start()
     producer_stats: dict[str, object] = {}
     producer_thread = None
@@ -309,7 +334,10 @@ def _measure_revision(
         latencies = producer_stats.get("latencies_seconds", [])
         if producer_stats.get("errors") != 0 or producer_stats.get("completed") != producer_writes:
             raise AssertionError("concurrent producer writes failed during migration 0043")
+        if producer_stats.get("producer_started_after_metadata") is not True:
+            raise AssertionError("producer did not start after metadata commit")
         producer_metrics = {
+            "producer_started_after_metadata": True,
             "producer_writes_requested": producer_writes,
             "producer_writes_completed": producer_stats["completed"],
             "producer_write_errors": producer_stats["errors"],
@@ -317,10 +345,32 @@ def _measure_revision(
             "producer_write_p95_ms": _percentile_ms(latencies, 0.95),
             "producer_write_max_ms": round(max(latencies, default=0.0) * 1000, 3),
         }
+
+    phase_metrics = {
+        phase: {
+            "observed_duration_seconds": round(
+                float(values["last_sample"]) - float(values["first_sample"]), 4
+            ),
+            "global_wal_bytes_delta_during_phase": max(
+                0, int(values["wal_end_bytes"]) - int(values["wal_start_bytes"])
+            ),
+            "samples": int(values["samples"]),
+            "peak_lock_waiters": int(values["peak_lock_waiters"]),
+            "note": "Global WAL delta includes concurrent producer writes and is phase-window attribution, not backend-only WAL.",
+        }
+        for phase, values in phase_stats.items()
+    }
+    if revision == "0043_outreach_provider_outcomes":
+        required_phases = {"metadata", "backfill_insert", "backfill_update", "index_messages", "index_attempts"}
+        missing_phases = required_phases - set(phase_metrics)
+        if missing_phases:
+            raise AssertionError(f"0043 phase monitor missed phases: {sorted(missing_phases)}")
+
     return {
         "revision": revision,
         "duration_seconds": round(elapsed, 4),
         "wal_bytes_delta": max(0, wal_after - wal_before),
+        "phase_measurements": phase_metrics,
         "relation_size_bytes_delta": {
             name: sizes_after.get(name, 0) - sizes_before.get(name, 0)
             for name in sorted(set(sizes_before) | set(sizes_after))
