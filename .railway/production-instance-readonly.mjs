@@ -139,7 +139,9 @@ export async function inspectProductionDeployment({
   const active = activeData.deployments?.edges?.[0]?.node;
   assert(active, "No current deployment was returned for the production API service.");
   assert(active.id === deploymentId, "The supplied deployment ID is not the current API deployment.");
-  assert(active.status === "SUCCESS", `Current API deployment is not SUCCESS (status=${safe(active.status)}).`);
+  // The inspected deployment may already be REMOVED after an earlier stop request.
+  // Identity and release SHA are the binding checks; the detailed state below
+  // determines whether the stop gate is actually satisfied.
   assert(releaseSha(active.meta) === expectedCommit, "Current API deployment SHA does not match the supplied release SHA.");
 
   const detailData = await readOnlyQuery(
