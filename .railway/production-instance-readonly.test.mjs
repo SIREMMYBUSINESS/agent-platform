@@ -43,7 +43,7 @@ test("reads and reports explicit RUNNING instance state without mutation", async
   assert.equal(report.stop_gate_satisfied, false);
   assert.equal(report.mutation_requests, 0);
   assert.equal(queries.length, 2);
-  assert.ok(queries.every((query) => /^\\s*query\\b/.test(query)));
+  assert.ok(queries.every((query) => /^\s*query\b/.test(query)));
   assert.ok(queries.every((query) => !/mutation|deploymentRemove/i.test(query)));
   assert.equal(variables[0].input.serviceId, "b7c54fa2-7baa-41af-a1f4-384f5b4a6355");
 });
