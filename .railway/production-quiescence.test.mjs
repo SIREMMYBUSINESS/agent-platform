@@ -50,6 +50,10 @@ const approved = {
   confirmUpstreamWorkDrained: true,
   authorizeStop: true,
 };
+const waived = {
+  waiveUpstreamWorkDrain: true,
+  authorizeStop: true,
+};
 
 test("requires explicit drain and stop authorization before any Railway query", async () => {
   process.env.RAILWAY_TOKEN = "unit-test-token";
@@ -62,7 +66,25 @@ test("requires explicit drain and stop authorization before any Railway query", 
     stopAndVerify({ deploymentId, expectedCommit: commit, fetchImpl, confirmUpstreamWorkDrained: true }),
     /Explicit authorization/,
   );
+  await assert.rejects(
+    stopAndVerify({
+      deploymentId, expectedCommit: commit, fetchImpl,
+      confirmUpstreamWorkDrained: true, waiveUpstreamWorkDrain: true, authorizeStop: true,
+    }),
+    /exactly one of upstream\/provider drain confirmation or explicit operator waiver/,
+  );
   assert.equal(calls.length, 0);
+});
+
+test("explicitly records an operator drain waiver without claiming work was drained", async () => {
+  process.env.RAILWAY_TOKEN = "unit-test-token";
+  const { fetchImpl, calls } = mockFetch();
+  const result = await stopAndVerify({
+    deploymentId, expectedCommit: commit, fetchImpl, wait: async () => {}, ...waived,
+  });
+  assert.equal(result.upstream_work_drain, "WAIVED_BY_OPERATOR_NOT_VERIFIED");
+  assert.equal(result.api_downtime_expected, true);
+  assert.equal(calls.filter((query) => query.includes("mutation RemoveExactDeployment")).length, 1);
 });
 
 test("removes only the exact active deployment and waits for terminal stopped state", async () => {
