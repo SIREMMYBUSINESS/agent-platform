@@ -143,7 +143,7 @@ def _listen_0043_phase_events(
                     if not isinstance(payload, dict):
                         raise AssertionError("0043 phase notification was not a JSON object")
                     events.append(payload)
-                if len(events) >= 12:
+                if len(events) >= 17:
                     break
                 if stop.is_set():
                     if drain_deadline is None:
@@ -163,38 +163,72 @@ def _wal_lsn_to_int(value: str) -> int:
 
 def _phase_metrics_from_events(
     events: list[dict[str, object]],
+    phase_attempts: dict[str, str],
 ) -> dict[str, dict[str, object]]:
-    """Require one start/end boundary per phase and derive exact DB-side windows."""
-    grouped: dict[str, dict[str, dict[str, object]]] = {}
-    for event in events:
-        phase = str(event.get("phase", ""))
-        kind = str(event.get("event", ""))
-        if not phase or kind not in {"start", "end"}:
-            raise AssertionError(f"invalid 0043 phase event: {event!r}")
-        if kind in grouped.setdefault(phase, {}):
-            raise AssertionError(f"duplicate 0043 {phase} {kind} boundary")
-        grouped[phase][kind] = event
-
+    """Require complete boundaries from the attempt that performed each phase."""
     required = {
         "metadata", "constraint_validate", "backfill_insert",
         "backfill_update", "index_messages", "index_attempts",
     }
-    missing = required - set(grouped)
-    unexpected = set(grouped) - required
-    if missing or unexpected:
+    if set(phase_attempts) != required:
+        raise AssertionError("0043 phase-attempt selection is incomplete")
+
+    grouped: dict[tuple[str, str], dict[str, dict[str, object]]] = {}
+    for event in events:
+        phase = str(event.get("phase", ""))
+        kind = str(event.get("event", ""))
+        attempt = str(event.get("attempt", ""))
+        if phase not in required or kind not in {"start", "end"}:
+            raise AssertionError(f"invalid 0043 phase event: {event!r}")
+        if attempt not in {"restart_probe", "measured_retry"}:
+            raise AssertionError(f"unexpected 0043 phase attempt: {attempt!r}")
+        boundaries = grouped.setdefault((attempt, phase), {})
+        if kind in boundaries:
+            raise AssertionError(f"duplicate 0043 {attempt} {phase} {kind} boundary")
+        boundaries[kind] = event
+
+    # The injected failure intentionally rolls back the first attempt's
+    # backfill transaction. Metadata and validation completed; only the
+    # autocommit backfill-start marker survives that rollback.
+    restart_expected = {
+        ("restart_probe", "metadata"): {"start", "end"},
+        ("restart_probe", "constraint_validate"): {"start", "end"},
+        ("restart_probe", "backfill_insert"): {"start"},
+    }
+    for key, expected in restart_expected.items():
+        observed = set(grouped.get(key, {}))
+        if observed != expected:
+            raise AssertionError(
+                f"0043 restart-probe phase events incomplete for {key}: "
+                f"expected={sorted(expected)} observed={sorted(observed)}"
+            )
+    unexpected_restart = {
+        key: sorted(value)
+        for key, value in grouped.items()
+        if key[0] == "restart_probe" and key not in restart_expected
+    }
+    if unexpected_restart:
         raise AssertionError(
-            "0043 deterministic phase telemetry phase-set mismatch; "
-            f"missing={sorted(missing)} unexpected={sorted(unexpected)}"
+            f"unexpected 0043 restart-probe phase events: {unexpected_restart}"
         )
+
+    # The successful retry must execute and report all six phases. We use its
+    # backfill/index timings, but use the first attempt for metadata and
+    # constraint validation because those operations are already committed
+    # and are no-ops on retry.
+    for phase in required:
+        key = ("measured_retry", phase)
+        observed = set(grouped.get(key, {}))
+        if observed != {"start", "end"}:
+            raise AssertionError(
+                f"0043 measured-retry {phase} measurement incomplete: "
+                f"observed={sorted(observed)}"
+            )
 
     metrics: dict[str, dict[str, object]] = {}
     for phase in sorted(required):
-        boundaries = grouped[phase]
-        if set(boundaries) != {"start", "end"}:
-            raise AssertionError(
-                f"0043 {phase} phase measurement incomplete: "
-                f"observed boundaries={sorted(boundaries)}"
-            )
+        attempt = phase_attempts[phase]
+        boundaries = grouped[(attempt, phase)]
         start, end = boundaries["start"], boundaries["end"]
         start_time, end_time = float(start["timestamp"]), float(end["timestamp"])
         start_lsn, end_lsn = str(start["wal_lsn"]), str(end["wal_lsn"])
@@ -216,6 +250,7 @@ def _phase_metrics_from_events(
             "backend_pid": int(start["backend_pid"]),
             "start_application_name": start.get("application_name"),
             "end_application_name": end.get("application_name"),
+            "source_attempt": attempt,
             "boundary_measurement": "database-side start/end notifications",
         }
     return metrics
@@ -578,12 +613,22 @@ def _measure_revision(
     lock_thread = threading.Thread(target=sample_locks_and_phases, daemon=True)
     lock_thread.start()
     restart_recovery_verified = False
+    restart_phase_stats: dict[str, dict[str, object]] = {}
     if revision == "0043_outreach_provider_outcomes":
         os.environ["AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY"] = "1"
-        if producer_writes:
-            os.environ["AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER"] = "1"
-        else:
-            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER", None)
+        os.environ["AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT"] = "restart_probe"
+        os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER", None)
+        phase_listener = threading.Thread(
+            target=_listen_0043_phase_events,
+            args=(dsn, phase_listener_stop, phase_listener_ready,
+                  phase_events, phase_listener_errors),
+            daemon=True,
+        )
+        phase_listener.start()
+        if not phase_listener_ready.wait(timeout=5):
+            raise AssertionError("0043 phase-event listener did not become ready")
+        if phase_listener_errors:
+            raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
         # Force a failure inside the explicit backfill transaction, after the
         # metadata autocommit. The INSERT must roll back with the UPDATE, while
         # committed metadata remains safe for a retry from Alembic 0042.
@@ -642,27 +687,22 @@ def _measure_revision(
                 f"0043 backfill transaction was not rolled back atomically: {metadata_after_failure}"
             )
         restart_recovery_verified = True
-        # Exclude the deliberately failed attempt from successful-phase
-        # timings and WAL windows; lock-wait totals remain observational.
+        # Keep the real metadata/validation observations from the first
+        # attempt. Its backfill transaction is deliberately rolled back, so
+        # use backfill/index observations only from the successful retry.
+        restart_phase_stats = {
+            phase: dict(phase_stats[phase])
+            for phase in ("metadata", "constraint_validate")
+            if phase in phase_stats
+        }
         phase_stats.clear()
         lock_samples = 0
         lock_peak = 0
-
-    # Start the notification listener only after the intentionally failed
-    # restartability attempt, so its events cannot contaminate successful-run
-    # phase measurements.
-    if revision == "0043_outreach_provider_outcomes":
-        phase_listener = threading.Thread(
-            target=_listen_0043_phase_events,
-            args=(dsn, phase_listener_stop, phase_listener_ready,
-                  phase_events, phase_listener_errors),
-            daemon=True,
-        )
-        phase_listener.start()
-        if not phase_listener_ready.wait(timeout=5):
-            raise AssertionError("0043 phase-event listener did not become ready")
-        if phase_listener_errors:
-            raise AssertionError("0043 phase-event listener failed: " + "; ".join(phase_listener_errors))
+        os.environ["AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT"] = "measured_retry"
+        if producer_writes:
+            os.environ["AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER"] = "1"
+        else:
+            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER", None)
 
     monitor.start()
     producer_stats: dict[str, object] = {}
@@ -690,6 +730,10 @@ def _measure_revision(
         monitor.join(timeout=2)
         if phase_listener is not None:
             phase_listener.join(timeout=7)
+        if revision == "0043_outreach_provider_outcomes":
+            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY", None)
+            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT", None)
+            os.environ.pop("AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER", None)
 
     if phase_listener is not None and phase_listener.is_alive():
         raise AssertionError("0043 phase-event listener did not shut down")
@@ -724,9 +768,21 @@ def _measure_revision(
 
     phase_metrics: dict[str, dict[str, object]] = {}
     if revision == "0043_outreach_provider_outcomes":
-        phase_metrics = _phase_metrics_from_events(phase_events)
+        phase_attempts = {
+            "metadata": "restart_probe",
+            "constraint_validate": "restart_probe",
+            "backfill_insert": "measured_retry",
+            "backfill_update": "measured_retry",
+            "index_messages": "measured_retry",
+            "index_attempts": "measured_retry",
+        }
+        phase_metrics = _phase_metrics_from_events(phase_events, phase_attempts)
+        phase_stats_by_attempt = {
+            "restart_probe": restart_phase_stats,
+            "measured_retry": phase_stats,
+        }
         for phase, values in phase_metrics.items():
-            observed = phase_stats.get(phase, {})
+            observed = phase_stats_by_attempt[values["source_attempt"]].get(phase, {})
             observer_locks = int(observed.get("outreach_access_exclusive_locks", 0))
             if phase in {"constraint_validate", "backfill_insert", "backfill_update"} and observer_locks:
                 raise AssertionError(

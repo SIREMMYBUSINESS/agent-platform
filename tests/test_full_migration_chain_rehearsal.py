@@ -127,7 +127,7 @@ def _complete_phase_events():
     )
     events = []
     for index, phase in enumerate(phases):
-        common = {"phase": phase, "backend_pid": 1234}
+        common = {"phase": phase, "backend_pid": 1234, "attempt": "measured_retry"}
         events.append({
             **common, "event": "start", "timestamp": float(index * 2),
             "wal_bytes": index * 100, "wal_lsn": f"0/{index * 100:X}",
@@ -142,46 +142,114 @@ def _complete_phase_events():
 
 
 def test_phase_metrics_use_exact_database_boundary_events():
-    metrics = _phase_metrics_from_events(_complete_phase_events())
+    metrics = _phase_metrics_from_events(
+        _restart_probe_events() + _complete_phase_events(),
+        _phase_attempt_selection(),
+    )
     assert set(metrics) == {
         "metadata", "constraint_validate", "backfill_insert",
         "backfill_update", "index_messages", "index_attempts",
     }
     assert metrics["constraint_validate"]["duration_seconds"] == 1.0
     assert metrics["constraint_validate"]["global_wal_lsn_delta_bytes"] == 50
+    assert metrics["metadata"]["source_attempt"] == "restart_probe"
+    assert metrics["backfill_update"]["source_attempt"] == "measured_retry"
+
+
+def _restart_probe_events():
+    events = []
+    for index, phase in enumerate(("metadata", "constraint_validate")):
+        for offset, kind in enumerate(("start", "end")):
+            events.append({
+                "phase": phase,
+                "event": kind,
+                "attempt": "restart_probe",
+                "timestamp": float(index * 2 + offset),
+                "wal_bytes": index * 100 + offset * 50,
+                "wal_lsn": f"0/{index * 100 + offset * 50:X}",
+                "backend_pid": 4321,
+                "application_name": f"0043:{phase}",
+            })
+    events.append({
+        "phase": "backfill_insert",
+        "event": "start",
+        "attempt": "restart_probe",
+        "timestamp": 4.0,
+        "wal_bytes": 200,
+        "wal_lsn": "0/C8",
+        "backend_pid": 4321,
+        "application_name": "0043:backfill_insert",
+    })
+    return events
+
+
+def _phase_attempt_selection():
+    return {
+        "metadata": "restart_probe",
+        "constraint_validate": "restart_probe",
+        "backfill_insert": "measured_retry",
+        "backfill_update": "measured_retry",
+        "index_messages": "measured_retry",
+        "index_attempts": "measured_retry",
+    }
+
+
+def test_actual_metadata_and_validation_are_measured_before_retry():
+    metrics = _phase_metrics_from_events(
+        _restart_probe_events() + _complete_phase_events(),
+        _phase_attempt_selection(),
+    )
+    assert metrics["metadata"]["source_attempt"] == "restart_probe"
+    assert metrics["constraint_validate"]["source_attempt"] == "restart_probe"
+    assert metrics["backfill_insert"]["source_attempt"] == "measured_retry"
+
+
+def test_phase_metrics_fail_if_first_attempt_validation_was_not_observed():
+    events = [
+        event for event in _restart_probe_events()
+        if event["phase"] != "constraint_validate"
+    ] + _complete_phase_events()
+    try:
+        _phase_metrics_from_events(events, _phase_attempt_selection())
+    except AssertionError as exc:
+        assert "restart-probe phase events incomplete" in str(exc)
+    else:
+        raise AssertionError("retry no-op validation was accepted as the real measurement")
 
 
 def test_phase_metrics_fail_when_any_phase_boundary_is_missing():
-    events = _complete_phase_events()
+    events = _restart_probe_events() + _complete_phase_events()
     events = [event for event in events if not (
-        event["phase"] == "constraint_validate" and event["event"] == "end"
+        event["attempt"] == "restart_probe"
+        and event["phase"] == "constraint_validate"
+        and event["event"] == "end"
     )]
     try:
-        _phase_metrics_from_events(events)
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
-        assert "measurement incomplete" in str(exc)
+        assert "restart-probe phase events incomplete" in str(exc)
     else:
-        raise AssertionError("incomplete phase measurement was accepted")
+        raise AssertionError("incomplete first-attempt validation measurement was accepted")
 
 
 def test_phase_metrics_fail_when_a_phase_never_executes():
-    events = [
+    events = _restart_probe_events() + [
         event for event in _complete_phase_events()
-        if event["phase"] != "constraint_validate"
+        if event["phase"] != "index_attempts"
     ]
     try:
-        _phase_metrics_from_events(events)
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
-        assert "phase-set mismatch" in str(exc)
+        assert "measured-retry index_attempts measurement incomplete" in str(exc)
     else:
         raise AssertionError("missing phase was accepted")
 
 
 def test_phase_metrics_reject_duplicate_boundaries():
-    events = _complete_phase_events()
+    events = _restart_probe_events() + _complete_phase_events()
     events.append(dict(events[0]))
     try:
-        _phase_metrics_from_events(events)
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
         assert "duplicate" in str(exc)
     else:
@@ -197,6 +265,8 @@ def test_0043_phase_telemetry_and_lock_assertions_are_explicit():
     migration = Path("migrations/versions/0043_outreach_provider_outcomes.py").read_text()
     assert "AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY" in migration
     assert "pg_notify(" in migration
+    assert "'attempt', :attempt" in migration
+    assert 'AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT' in migration
     assert "pg_current_wal_insert_lsn()" in migration
     assert "AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER" in migration
     assert "SET LOCAL application_name = '0043:backfill_snapshot_hold'" in migration
