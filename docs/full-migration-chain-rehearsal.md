@@ -131,10 +131,14 @@ workflow remains stop-dependent and must not be used for an online execution.
 
 ## CI scale matrix
 
-Pull-request CI runs the full disposable chain at:
-- 10,000 legacy rows with 250 concurrent producer inserts;
-- 100,000 legacy rows with 500 concurrent producer inserts;
-- 500,000 legacy rows with 1,000 concurrent producer inserts.
+Pull-request CI runs paired producer and no-producer control rehearsals:
+- 10,000 legacy rows with 250 concurrent producer inserts, plus a 0-insert control;
+- 100,000 legacy rows with 500 concurrent producer inserts, plus a 0-insert control;
+- 500,000 legacy rows with 1,000 concurrent producer inserts, plus a 0-insert control.
+
+The no-producer control gives phase-window WAL deltas without concurrent
+producer transactions. The paired run helps distinguish migration WAL from
+producer WAL, while remaining an aggregate database-wide measurement.
 
 Manual dispatch can select one legacy row count and producer-write count.
 The producer writes are paced throughout 0043 and all runs use the ephemeral
