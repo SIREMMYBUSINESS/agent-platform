@@ -143,15 +143,8 @@ def _complete_phase_events():
 
 def test_phase_metrics_use_exact_database_boundary_events():
     metrics = _phase_metrics_from_events(
-        _complete_phase_events(),
-        {
-            "metadata": "restart_probe",
-            "constraint_validate": "restart_probe",
-            "backfill_insert": "measured_retry",
-            "backfill_update": "measured_retry",
-            "index_messages": "measured_retry",
-            "index_attempts": "measured_retry",
-        },
+        _restart_probe_events() + _complete_phase_events(),
+        _phase_attempt_selection(),
     )
     assert set(metrics) == {
         "metadata", "constraint_validate", "backfill_insert",
@@ -159,7 +152,7 @@ def test_phase_metrics_use_exact_database_boundary_events():
     }
     assert metrics["constraint_validate"]["duration_seconds"] == 1.0
     assert metrics["constraint_validate"]["global_wal_lsn_delta_bytes"] == 50
-    assert metrics["constraint_validate"]["source_attempt"] == "restart_probe"
+    assert metrics["metadata"]["source_attempt"] == "restart_probe"
     assert metrics["backfill_update"]["source_attempt"] == "measured_retry"
 
 
@@ -225,46 +218,38 @@ def test_phase_metrics_fail_if_first_attempt_validation_was_not_observed():
 
 
 def test_phase_metrics_fail_when_any_phase_boundary_is_missing():
-    events = _complete_phase_events()
+    events = _restart_probe_events() + _complete_phase_events()
     events = [event for event in events if not (
-        event["phase"] == "constraint_validate" and event["event"] == "end"
+        event["attempt"] == "restart_probe"
+        and event["phase"] == "constraint_validate"
+        and event["event"] == "end"
     )]
     try:
-        _phase_metrics_from_events(
-            events,
-            {
-                "metadata": "restart_probe",
-                "constraint_validate": "restart_probe",
-                "backfill_insert": "measured_retry",
-                "backfill_update": "measured_retry",
-                "index_messages": "measured_retry",
-                "index_attempts": "measured_retry",
-            },
-        )
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
-        assert "measurement incomplete" in str(exc)
+        assert "restart-probe phase events incomplete" in str(exc)
     else:
-        raise AssertionError("incomplete phase measurement was accepted")
+        raise AssertionError("incomplete first-attempt validation measurement was accepted")
 
 
 def test_phase_metrics_fail_when_a_phase_never_executes():
-    events = [
+    events = _restart_probe_events() + [
         event for event in _complete_phase_events()
-        if event["phase"] != "constraint_validate"
+        if event["phase"] != "index_attempts"
     ]
     try:
-        _phase_metrics_from_events(events)
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
-        assert "phase-set mismatch" in str(exc)
+        assert "measured-retry index_attempts measurement incomplete" in str(exc)
     else:
         raise AssertionError("missing phase was accepted")
 
 
 def test_phase_metrics_reject_duplicate_boundaries():
-    events = _complete_phase_events()
+    events = _restart_probe_events() + _complete_phase_events()
     events.append(dict(events[0]))
     try:
-        _phase_metrics_from_events(events)
+        _phase_metrics_from_events(events, _phase_attempt_selection())
     except AssertionError as exc:
         assert "duplicate" in str(exc)
     else:
@@ -280,6 +265,8 @@ def test_0043_phase_telemetry_and_lock_assertions_are_explicit():
     migration = Path("migrations/versions/0043_outreach_provider_outcomes.py").read_text()
     assert "AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY" in migration
     assert "pg_notify(" in migration
+    assert "'attempt', :attempt" in migration
+    assert 'AGENT_PLATFORM_0043_REHEARSAL_ATTEMPT' in migration
     assert "pg_current_wal_insert_lsn()" in migration
     assert "AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER" in migration
     assert "SET LOCAL application_name = '0043:backfill_snapshot_hold'" in migration
