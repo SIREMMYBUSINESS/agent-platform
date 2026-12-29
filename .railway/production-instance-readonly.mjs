@@ -28,8 +28,8 @@ function safe(value) {
   const token = process.env.RAILWAY_TOKEN;
   if (token) output = output.split(token).join("[REDACTED]");
   return output
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
-    .replace(/(token|secret|password|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/(token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
     .slice(0, 1_200);
 }
 
