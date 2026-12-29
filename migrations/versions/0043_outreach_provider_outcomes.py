@@ -1,8 +1,5 @@
 """Persist provider call-start fences and ambiguous outreach outcomes."""
 
-from datetime import UTC, datetime
-from uuid import uuid4
-
 from alembic import context, op
 import sqlalchemy as sa
 
@@ -51,12 +48,6 @@ def upgrade() -> None:
             name="ck_outreach_delivery_attempts_outcome",
         ),
     )
-    op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
-    op.create_index(
-        "ix_outreach_delivery_attempts_scope_created",
-        "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
-    )
-
     # Pre-migration sending rows have no call-start evidence. Conservatively
     # classify them as ambiguous; never make them eligible for an automatic resend.
     if context.is_offline_mode():
@@ -77,40 +68,35 @@ def upgrade() -> None:
         ))
         return
 
-    bind = op.get_bind()
-    now = datetime.now(UTC)
-    legacy_rows = list(bind.execute(sa.text("""
-        SELECT id, tenant_id, business_id, attempts, updated_at
+    # Use set-based statements instead of materializing every legacy row and
+    # issuing one INSERT per message. Build secondary indexes after the
+    # backfill so PostgreSQL does not maintain them for every inserted or
+    # status-updated row. DDL locks serialize outreach_messages writers;
+    # rows committed after this revision are handled by 0044's lease backfill.
+    op.execute(sa.text("""
+        INSERT INTO outreach_delivery_attempts
+            (id, tenant_id, business_id, message_id, attempt_number,
+             call_started_at, finished_at, outcome, error_code, created_at)
+        SELECT gen_random_uuid(), tenant_id, business_id, id,
+               GREATEST(attempts, 1), NULL, CURRENT_TIMESTAMP,
+               'outcome_unknown', 'legacy_sending_state_ambiguous',
+               COALESCE(updated_at, CURRENT_TIMESTAMP)
         FROM outreach_messages
         WHERE status = 'sending'
-    """)).mappings())
-    for row in legacy_rows:
-        attempt_number = max(1, int(row["attempts"]))
-        bind.execute(
-            sa.text("""
-                INSERT INTO outreach_delivery_attempts
-                    (id, tenant_id, business_id, message_id, attempt_number,
-                     call_started_at, finished_at, outcome, error_code, created_at)
-                VALUES
-                    (:id, :tenant_id, :business_id, :message_id, :attempt_number,
-                     NULL, :finished_at, 'outcome_unknown',
-                     'legacy_sending_state_ambiguous', :created_at)
-            """),
-            {
-                "id": uuid4(), "tenant_id": row["tenant_id"],
-                "business_id": row["business_id"], "message_id": row["id"],
-                "attempt_number": attempt_number, "finished_at": now,
-                "created_at": row["updated_at"] or now,
-            },
-        )
-    bind.execute(sa.text("""
+    """))
+    op.execute(sa.text("""
         UPDATE outreach_messages
         SET status = 'outcome_unknown',
             attempts = GREATEST(attempts, 1),
             failure_reason = 'legacy_sending_state_ambiguous',
-            updated_at = :updated_at
+            updated_at = CURRENT_TIMESTAMP
         WHERE status = 'sending'
-    """), {"updated_at": now})
+    """))
+    op.create_index("ix_outreach_messages_status", "outreach_messages", ["status"])
+    op.create_index(
+        "ix_outreach_delivery_attempts_scope_created",
+        "outreach_delivery_attempts", ["tenant_id", "business_id", "created_at"],
+    )
 
 
 def downgrade() -> None:
