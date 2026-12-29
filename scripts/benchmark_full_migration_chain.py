@@ -174,10 +174,11 @@ def _phase_metrics_from_events(
         "backfill_update", "index_messages", "index_attempts",
     }
     missing = required - set(grouped)
-    if missing:
+    unexpected = set(grouped) - required
+    if missing or unexpected:
         raise AssertionError(
-            "0043 deterministic phase telemetry missing boundaries: "
-            + ", ".join(sorted(missing))
+            "0043 deterministic phase telemetry phase-set mismatch; "
+            f"missing={sorted(missing)} unexpected={sorted(unexpected)}"
         )
 
     metrics: dict[str, dict[str, object]] = {}
@@ -629,6 +630,8 @@ def _measure_revision(
         # Exclude the deliberately failed attempt from successful-phase
         # timings and WAL windows; lock-wait totals remain observational.
         phase_stats.clear()
+        lock_samples = 0
+        lock_peak = 0
 
     # Start the notification listener only after the intentionally failed
     # restartability attempt, so its events cannot contaminate successful-run
@@ -723,8 +726,9 @@ def _measure_revision(
                 else "not applicable"
             )
             values["wal_attribution_note"] = (
-                "Global pg_stat_wal snapshots at exact database-side boundaries; "
-                "includes concurrent producer WAL and is not backend-only attribution."
+                "Global WAL LSN snapshots at exact database-side boundaries; "
+                "includes concurrent producer WAL and is not backend-only attribution. "
+                "pg_stat_wal byte counters are retained as supplemental snapshots."
             )
 
 
