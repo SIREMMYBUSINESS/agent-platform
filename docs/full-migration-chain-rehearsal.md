@@ -107,7 +107,10 @@ interrupted concurrent build are dropped concurrently and rebuilt on retry.
 
 The rehearsal deliberately injects an update-trigger failure after metadata
 commit. It verifies that the Alembic version remains 0042, the metadata remains
-present, the attempt insert rolls back, and a clean retry completes. It also
+present, the attempt insert rolls back, and a clean retry completes. Before
+0043 it also interrupts a real synthetic CREATE INDEX CONCURRENTLY build while
+an older snapshot is held open, verifies PostgreSQL leaves an invalid index,
+and confirms 0043 drops and rebuilds that index before completion. It also
 starts producer inserts only after it observes the committed metadata phase
 and an active backfill statement. The monitor asserts that the migration
 backend holds no `ACCESS EXCLUSIVE` lock on `outreach_messages` during
