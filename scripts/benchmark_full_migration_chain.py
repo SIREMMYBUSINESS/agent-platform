@@ -327,7 +327,7 @@ def _measure_revision(
                         RAISE EXCEPTION 'synthetic 0043 restart rehearsal failure';
                     END IF;
                     RETURN NEW;
-                END
+                END;
                 $body$
             """)
             conn.execute("""
