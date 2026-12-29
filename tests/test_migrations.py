@@ -277,6 +277,15 @@ def test_outreach_provider_outcome_migration_is_additive_and_fail_closed(capsys)
     assert "ix_outreach_messages_status" in upgrade_sql
     assert "gen_random_uuid()" in upgrade_sql
     assert "legacy_sending_state_ambiguous" in upgrade_sql
+    assert "insert into outreach_delivery_attempts" in upgrade_sql
+    assert "select gen_random_uuid()" in upgrade_sql
+    assert "from outreach_messages" in upgrade_sql
+    assert upgrade_sql.index("update outreach_messages") < upgrade_sql.index(
+        "create index ix_outreach_messages_status"
+    )
+    assert upgrade_sql.index("insert into outreach_delivery_attempts") < upgrade_sql.index(
+        "create index ix_outreach_delivery_attempts_scope_created"
+    )
 
     command.downgrade(
         config, "0043_outreach_provider_outcomes:0042_tenant_default_business", sql=True,
