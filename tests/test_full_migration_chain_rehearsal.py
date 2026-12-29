@@ -198,6 +198,9 @@ def test_0043_phase_telemetry_and_lock_assertions_are_explicit():
     assert "AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY" in migration
     assert "pg_notify(" in migration
     assert "pg_current_wal_insert_lsn()" in migration
+    assert "AGENT_PLATFORM_0043_REHEARSAL_PRODUCER_BARRIER" in migration
+    assert "SET LOCAL application_name = '0043:backfill_snapshot_hold'" in migration
+    assert "SELECT pg_sleep(0.1)" in migration
     assert 'VALIDATE CONSTRAINT ck_outreach_messages_status' in migration
     assert '_assert_no_access_exclusive_lock("constraint_validate")' in migration
     assert '_assert_no_access_exclusive_lock("backfill_insert")' in migration
