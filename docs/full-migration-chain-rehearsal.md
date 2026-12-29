@@ -87,7 +87,9 @@ under arbitrary production traffic, multiple producer processes, provider
 calls, or all transaction timing interleavings.
 
 The 0043 follow-up experiment separates its phases:
-- metadata DDL runs in a short transaction and is committed before backfill;
+- metadata DDL adds the expanded status check as `NOT VALID`, then commits;
+- the check is validated in a separate phase using PostgreSQL's weaker
+  `SHARE UPDATE EXCLUSIVE` lock, which permits ordinary DML;
 - the attempt-ledger `INSERT ... SELECT` and status `UPDATE` run together in
   an explicit `REPEATABLE READ` transaction so both statements share one
   snapshot;
@@ -107,8 +109,8 @@ commit. It verifies that the Alembic version remains 0042, the metadata remains
 present, the attempt insert rolls back, and a clean retry completes. It also
 starts producer inserts only after it observes the committed metadata phase
 and an active backfill statement. The monitor asserts that the migration
-backend holds no `ACCESS EXCLUSIVE` lock on `outreach_messages` during the
-backfill phases.
+backend holds no `ACCESS EXCLUSIVE` lock on `outreach_messages` during
+constraint validation or the backfill phases.
 
 For each observed 0043 phase (metadata, attempt insert, status update, and
 both concurrent index builds), the harness reports a phase window, lock
