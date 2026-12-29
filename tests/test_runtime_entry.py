@@ -37,8 +37,8 @@ def test_rejects_invalid_database_ca(monkeypatch):
 
 def test_rejects_malformed_database_ca_pem(monkeypatch):
     malformed_pem = (
-        b"-----BEGIN CERTIFICATE-----\\nnot base64!\\n"
-        b"-----END CERTIFICATE-----\\n"
+        b"-----BEGIN CERTIFICATE-----\nnot base64!\n"
+        b"-----END CERTIFICATE-----\n"
     )
     monkeypatch.setenv(
         "DATABASE_SSL_ROOT_CERT_B64",
