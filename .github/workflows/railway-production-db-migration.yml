@@ -14,7 +14,17 @@ on:
         type: string
         default: ""
       confirm_upstream_work_drained:
-        description: "Confirm upstream producers and in-flight provider/queue work are drained"
+        description: "Attest upstream producers and in-flight provider/queue work are drained (do not select when waiving)"
+        required: true
+        type: boolean
+        default: false
+      waive_upstream_work_drain:
+        description: "Explicitly waive upstream/provider drain evidence; records the accepted risk and does not claim work is drained"
+        required: true
+        type: boolean
+        default: false
+      waive_wal_capacity_and_recovery_evidence:
+        description: "Explicitly waive measured peak retained-WAL capacity and verified backup/restore-recovery evidence"
         required: true
         type: boolean
         default: false
@@ -130,13 +140,23 @@ jobs:
         shell: bash
         env:
           CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
+          WAIVE_UPSTREAM_WORK_DRAIN: ${{ inputs.waive_upstream_work_drain }}
           AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
           AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
+          WAIVE_WAL_CAPACITY_AND_RECOVERY_EVIDENCE: ${{ inputs.waive_wal_capacity_and_recovery_evidence }}
         run: |
           set -euo pipefail
-          [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" == "true" ]] || { echo "::error::Upstream/provider drain confirmation is required."; exit 1; }
+          if [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" == "true" && "$WAIVE_UPSTREAM_WORK_DRAIN" == "true" ]]; then
+            echo "::error::Choose either a verified drain attestation or an explicit waiver, never both."
+            exit 1
+          fi
+          if [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" != "true" && "$WAIVE_UPSTREAM_WORK_DRAIN" != "true" ]]; then
+            echo "::error::A drain attestation or explicit upstream/provider drain waiver is required."
+            exit 1
+          fi
           [[ "$AUTHORIZE_APP_WORKER_STOP" == "true" ]] || { echo "::error::Explicit combined API/worker stop authorization is required."; exit 1; }
           [[ "$AUTHORIZE_PRODUCTION_MIGRATION" == "true" ]] || { echo "::error::Explicit migration authorization is required."; exit 1; }
+          [[ "$WAIVE_WAL_CAPACITY_AND_RECOVERY_EVIDENCE" == "true" ]] || { echo "::error::Explicit WAL-capacity and recovery-evidence waiver is required."; exit 1; }
 
       - name: Stop exact combined API/worker deployment and verify all instances stopped
         working-directory: workflow-tooling
@@ -145,6 +165,7 @@ jobs:
           PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
+          WAIVE_UPSTREAM_WORK_DRAIN: ${{ inputs.waive_upstream_work_drain }}
           AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
         run: node .railway/production-quiescence.mjs
 
@@ -176,8 +197,11 @@ jobs:
         run: |
           {
             echo "### Production migration executor"
-            echo "- Deployment removal: attempted only for the exact SHA-pinned deployment after operator drain/stop attestations"
-            echo "- Migration: attempted only after Railway confirms all deployment instances STOPPED and read-only outreach quiescence passes"
+            echo "- Deployment removal: attempted only for the exact SHA-pinned deployment after operator drain attestation or explicit drain waiver/stop attestations"
+            echo "- Upstream/provider drain: $([[ "${{ inputs.waive_upstream_work_drain }}" == "true" ]] && echo "explicitly WAIVED by operator; not represented as drained" || echo "operator attested drained")"
+            echo "- Peak retained-WAL capacity evidence: explicitly WAIVED by operator; no storage upgrade inferred from total generated WAL"
+            echo "- Backup/restore-recovery evidence: explicitly WAIVED by operator; no restore rehearsal is claimed"
+            echo "- Migration: attempted only after Railway confirms all deployment instances STOPPED and read-only database outreach quiescence passes"
             echo "- Execution location: private ephemeral Railway Sandbox"
             echo "- Persistent Railway service or volume created: no"
             echo "- Postgres stopped by quiescence step: no; migration modifies Postgres only after preflight"
