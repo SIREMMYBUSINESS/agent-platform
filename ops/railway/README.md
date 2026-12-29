@@ -5,23 +5,28 @@
 The target layout runs the API and one Python worker as separate services.
 Both connect to the same PostgreSQL database in the approved region.
 
-**Observed production topology (2026-12-29):** Railway's live
-`agent-platform` service start command launches
-`python -m app.runtime_entry worker` in the background and then starts the
-API in the foreground. The API and queue worker therefore currently share one
-Railway service/container when the deployment is awake. The latest inspected
-deployment was sleeping, so its processes were not running at the time of that
-inspection. A configured command is not proof of worker startup or health.
+**Observed production topology (2026-12-29):** Railway now has separate
+live services. The `agent-platform` service runs only
+`python -m app.runtime_entry api`; the `agent-platform-worker` service runs
+`python -m app.workers.railway_entry` from `Dockerfile.worker`. The
+environment has no pending staged changes. This supersedes the previously
+observed combined API/worker process command.
 
-The repository's root `railway.json` now specifies an API-only command. This
-does not match the observed live Railway override. The separate API and worker
-service configurations are prepared in `ops/railway/api.railway.json` and
-`ops/railway/worker.railway.json`. Railway's pending production patch
-`c007ad8a-b189-444f-bf5a-f199a90168c0` stages creation of
-`agent-platform-worker` and changes the API command to API-only; the worker
-service is still `staged-create`, with no live deployment. The patch has not
-been applied. Do not treat this staged split as an active production topology
-or as evidence of a successful staging cutover.
+The dedicated worker service is provisioned with one replica, but its first
+deployment (`9b10af54-abbf-4b22-baf7-3cb87714ef59`) is **CRASHED**. Sanitized
+runtime logs show PostgreSQL TLS initialization failed because
+`/app/.postgresql/root.crt` is missing. The configured worker service
+includes the `DATABASE_SSL_ROOT_CERT_B64` variable name, but that does not
+prove the value is populated or that the application materialized the CA file.
+Do not disable certificate verification as a workaround. Treat the worker as
+deployed but unhealthy until the CA configuration/materialization is corrected,
+a subsequent deployment starts successfully, and fresh database heartbeats
+plus queue-processing evidence are observed.
+
+The root `railway.json`, `ops/railway/api.railway.json`, and
+`ops/railway/worker.railway.json` describe the split-service configuration.
+The previous staged production patch has been applied; current Railway
+inventory reports no pending staged changes.
 
 The web application Worker on Cloudflare calls the backend API; it is not the
 Python queue worker and must not connect directly to PostgreSQL. The staging
@@ -102,25 +107,21 @@ there is no implicit production allow.
 
 ## Separate API and worker services
 
-The separate-service layout is the intended target, not the currently live
-production topology. The production environment already contains a pending
-staged patch that creates `agent-platform-worker` from
-`/ops/railway/worker.railway.json` and changes `agent-platform` to the
-API-only command in `/ops/railway/api.railway.json`. The new worker is still
-`staged-create`; it has no live deployment. Do not apply that production
-patch merely to complete the documentation or infer that the split has passed
-staging validation.
+The separate-service layout is now deployed in Railway production:
+`agent-platform-worker` uses `/ops/railway/worker.railway.json` and
+`Dockerfile.worker`; `agent-platform` uses
+`/ops/railway/api.railway.json` and starts only the API. The worker's first
+deployment failed during PostgreSQL TLS setup because its expected root CA
+file was absent. Do not apply or reapply the historical staged patch to address
+this runtime failure.
 
-Before a production split, provision and validate the two services in an
-isolated Railway staging environment using the same repository and database
-isolation rules. The worker builds `Dockerfile.worker`, whose command starts
-only the PostgreSQL-backed worker. The API builds `Dockerfile` and starts
-only the API. Do not add a public domain to the worker. Copy the staging
-database and matching logical region settings to both services. Verify worker
-startup logs, fresh PostgreSQL worker heartbeats, queue processing, graceful
-shutdown, and recovery before authorizing the production cutover. Railway Free
-sleep behavior remains enabled; this split does not guarantee an always-on
-worker on the free plan.
+Before considering the split accepted, correct the protected CA configuration
+and runtime materialization in a reviewed code/configuration change, then
+redeploy through the normal release path. Verify worker startup logs, fresh
+PostgreSQL worker heartbeats, queue processing, graceful shutdown, and recovery.
+Keep certificate and hostname verification enabled; do not use
+`sslmode=disable` or otherwise bypass TLS validation. Railway Free sleep
+behavior remains enabled; a split does not guarantee an always-on worker.
 
 This is a single-region deployment layout. Railway's multi-region replicas
 must not be enabled for this app until each regional process has a dedicated
