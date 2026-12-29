@@ -95,3 +95,6 @@ def test_0043_uses_restartable_metadata_and_repeatable_read_phases():
     assert "ON CONFLICT (message_id, attempt_number) DO NOTHING" in migration
     assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_messages_status" in migration
     assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_delivery_attempts_scope_created" in migration
+    assert "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_messages_status" in migration
+    assert "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_delivery_attempts_scope_created" in migration
+    assert "AND NOT indisvalid" in migration
