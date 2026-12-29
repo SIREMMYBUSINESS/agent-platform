@@ -126,6 +126,68 @@ def _seed_base(dsn: str, outreach_rows: int) -> None:
         conn.commit()
 
 
+def _seed_invalid_outreach_status_index(dsn: str) -> None:
+    """Interrupt a concurrent index build and leave an invalid index for 0043 retry."""
+    blocker = _connect(dsn)
+    builder_errors: list[str] = []
+    try:
+        blocker.execute("SELECT count(*) FROM outreach_messages").fetchone()
+
+        def build_index():
+            try:
+                with _connect(dsn) as conn:
+                    conn.execute("SET application_name = 'rehearsal:interrupted_index'")
+                    conn.execute("""
+                        CREATE INDEX CONCURRENTLY ix_outreach_messages_status
+                        ON outreach_messages (status)
+                    """)
+            except Exception as exc:
+                builder_errors.append(type(exc).__name__)
+
+        builder = threading.Thread(target=build_index, daemon=True)
+        builder.start()
+        deadline = time.monotonic() + 20
+        builder_pid = None
+        while time.monotonic() < deadline:
+            with _connect(dsn) as conn:
+                row = conn.execute("""
+                    SELECT pid
+                    FROM pg_stat_progress_create_index
+                    WHERE relid = 'outreach_messages'::regclass
+                """).fetchone()
+            if row:
+                builder_pid = int(row[0])
+                break
+            if not builder.is_alive():
+                break
+            time.sleep(0.005)
+        if builder_pid is None:
+            raise AssertionError("could not observe concurrent index build before interruption")
+        with _connect(dsn) as conn:
+            terminated = conn.execute(
+                "SELECT pg_terminate_backend(%s)", (builder_pid,)
+            ).fetchone()[0]
+        if not terminated:
+            raise AssertionError("failed to terminate synthetic concurrent index builder")
+        builder.join(timeout=10)
+        if builder.is_alive() or not builder_errors:
+            raise AssertionError("synthetic concurrent index builder was not interrupted")
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+    with _connect(dsn) as conn:
+        invalid = conn.execute("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_index
+                WHERE indexrelid = to_regclass('public.ix_outreach_messages_status')
+                  AND NOT indisvalid
+            )
+        """).fetchone()[0]
+    if not invalid:
+        raise AssertionError("interrupted concurrent index did not leave the expected invalid index")
+
+
 def _seed_pre_0043_producer_rows(dsn: str, count: int = 25) -> None:
     """Seed synthetic producer transactions committed before 0043's snapshot."""
     with _connect(dsn) as conn:
@@ -646,6 +708,7 @@ def run(outreach_rows: int, producer_writes: int) -> dict[str, object]:
 
     command.upgrade(config, START)
     _seed_base(dsn, outreach_rows)
+    _seed_invalid_outreach_status_index(dsn)
     pre_snapshot_producer_writes = 25
     _seed_pre_0043_producer_rows(dsn, pre_snapshot_producer_writes)
 
@@ -665,6 +728,7 @@ def run(outreach_rows: int, producer_writes: int) -> dict[str, object]:
         "start_revision": START,
         "target_revision": TARGETS[-1],
         "synthetic_legacy_sending_rows": outreach_rows,
+        "synthetic_invalid_index_recovery_exercised": True,
         "synthetic_pre_snapshot_producer_writes": pre_snapshot_producer_writes,
         "synthetic_concurrent_producer_writes": producer_writes,
         "synthetic_post_0043_sending_rows": 25,
