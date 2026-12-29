@@ -1,5 +1,7 @@
 """Persist provider call-start fences and ambiguous outreach outcomes."""
 
+import os
+
 from alembic import context, op
 import sqlalchemy as sa
 
@@ -11,7 +13,9 @@ depends_on = None
 
 
 def _record_phase(phase: str, event: str) -> None:
-    """Emit a deterministic phase boundary with database-clock and WAL snapshots."""
+    """Emit deterministic rehearsal telemetry only when explicitly enabled."""
+    if os.environ.get("AGENT_PLATFORM_0043_REHEARSAL_TELEMETRY") != "1":
+        return
     op.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
     op.execute(sa.text("""
         SELECT pg_notify(
