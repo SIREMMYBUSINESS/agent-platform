@@ -39,8 +39,7 @@ def _assert_no_access_exclusive_lock(phase: str) -> None:
         SELECT EXISTS (
             SELECT 1
             FROM pg_locks
-            WHERE pid = pg_backend_pid()
-              AND relation = 'outreach_messages'::regclass
+            WHERE relation = 'outreach_messages'::regclass
               AND mode = 'AccessExclusiveLock'
               AND granted
         )
