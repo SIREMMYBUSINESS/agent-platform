@@ -81,6 +81,7 @@ def upgrade() -> None:
     # Phase 1: short metadata transaction. These operations are deliberately
     # idempotent because the autocommit block below commits this phase before
     # the backfill; a process crash must be safe to retry from revision 0042.
+    op.execute(sa.text("SET application_name = '0043:metadata'"))
     op.execute(sa.text("""
         ALTER TABLE outreach_messages
         ADD COLUMN IF NOT EXISTS provider_call_started_at TIMESTAMPTZ
