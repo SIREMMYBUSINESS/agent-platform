@@ -98,3 +98,22 @@ def test_0043_uses_restartable_metadata_and_repeatable_read_phases():
     assert "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_messages_status" in migration
     assert "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_delivery_attempts_scope_created" in migration
     assert "AND NOT indisvalid" in migration
+
+
+def test_builder_identity_rejects_exited_or_recycled_backend():
+    from scripts.benchmark_full_migration_chain import _builder_identity_matches
+
+    observed = (4321, "2026-12-29 12:00:00+00")
+    same_session = (
+        4321, "2026-12-29 12:00:00+00",
+        "rehearsal:interrupted_index", "active", "outreach_messages",
+    )
+    recycled_pid = (
+        4321, "2026-12-29 12:00:01+00",
+        "other_session", "active", "outreach_messages",
+    )
+    exited_session = None
+
+    assert _builder_identity_matches(observed, same_session)
+    assert not _builder_identity_matches(observed, recycled_pid)
+    assert not _builder_identity_matches(observed, exited_session)
