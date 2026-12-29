@@ -185,11 +185,33 @@ def upgrade() -> None:
         op.execute(sa.text("COMMIT"))
 
         op.execute(sa.text("SET application_name = '0043:index_messages'"))
+        invalid_message_index = op.get_bind().execute(sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_index
+                WHERE indexrelid = to_regclass('public.ix_outreach_messages_status')
+                  AND NOT indisvalid
+            )
+        """)).scalar_one()
+        if invalid_message_index:
+            op.execute(sa.text(
+                "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_messages_status"
+            ))
         op.execute(sa.text("""
             CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_messages_status
             ON outreach_messages (status)
         """))
         op.execute(sa.text("SET application_name = '0043:index_attempts'"))
+        invalid_attempt_index = op.get_bind().execute(sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_index
+                WHERE indexrelid = to_regclass('public.ix_outreach_delivery_attempts_scope_created')
+                  AND NOT indisvalid
+            )
+        """)).scalar_one()
+        if invalid_attempt_index:
+            op.execute(sa.text(
+                "DROP INDEX CONCURRENTLY IF EXISTS ix_outreach_delivery_attempts_scope_created"
+            ))
         op.execute(sa.text("""
             CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_outreach_delivery_attempts_scope_created
             ON outreach_delivery_attempts (tenant_id, business_id, created_at)
