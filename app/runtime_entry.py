@@ -5,8 +5,8 @@ from __future__ import annotations
 import base64
 import binascii
 import os
-import ssl
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -170,13 +170,18 @@ def materialize_database_ssl_root_cert(*, required: bool = False) -> None:
     try:
         certificate = base64.b64decode(encoded, validate=True)
         text = certificate.decode("ascii")
-        if (
-            text.count("-----BEGIN CERTIFICATE-----") != 1
-            or text.count("-----END CERTIFICATE-----") != 1
-        ):
+        pem_match = re.fullmatch(
+            r"\\s*-----BEGIN CERTIFICATE-----\\s*([A-Za-z0-9+/=\\r\\n]+)"
+            r"\\s*-----END CERTIFICATE-----\\s*",
+            text,
+        )
+        if pem_match is None:
             raise ValueError
-        # Validate the PEM envelope and its base64 payload before writing it.
-        ssl.PEM_cert_to_DER_cert(text)
+        # Validate the inner DER payload strictly; permissive PEM decoders can
+        # otherwise ignore invalid characters and accept a corrupted secret.
+        der_payload = "".join(pem_match.group(1).split())
+        if not base64.b64decode(der_payload, validate=True):
+            raise ValueError
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is invalid") from None
 
