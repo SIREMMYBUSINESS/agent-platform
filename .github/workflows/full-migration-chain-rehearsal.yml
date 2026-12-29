@@ -37,7 +37,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/migration_chain_rehearsal
       POSTGRES_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/migration_chain_rehearsal
       ENVIRONMENT: development
-      WORKSPACE_SESSION_DIGEST_KEY: 1111111111111111111111111111111111111111111111111111111111111111
+      WORKSPACE_SESSION_DIGEST_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
