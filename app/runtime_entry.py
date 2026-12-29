@@ -6,6 +6,8 @@ import base64
 import binascii
 import os
 from pathlib import Path
+import re
+import ssl
 import stat
 import sys
 import tempfile
@@ -153,17 +155,36 @@ def materialize_control_database_url() -> None:
     os.environ["CONTROL_DATABASE_URL_FILE"] = path
 
 
-def materialize_database_ssl_root_cert() -> None:
-    """Write the Railway PostgreSQL CA certificate for libpq verification."""
+def materialize_database_ssl_root_cert(*, required: bool = False) -> None:
+    """Write the Railway PostgreSQL CA certificate for libpq verification.
+
+    The dedicated Railway worker passes required=True so a missing CA fails
+    before the worker imports its database-backed runtime. Other entry points
+    retain optional behavior for local/non-Railway use.
+    """
     encoded = os.environ.pop("DATABASE_SSL_ROOT_CERT_B64", None)
     if not encoded:
+        if required:
+            raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is required")
         return
     encoded = encoded.strip()
     try:
         certificate = base64.b64decode(encoded, validate=True)
         text = certificate.decode("ascii")
-        if "-----BEGIN CERTIFICATE-----" not in text or "-----END CERTIFICATE-----" not in text:
+        pem_match = re.fullmatch(
+            r"\s*-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\r\n]+)"
+            r"\s*-----END CERTIFICATE-----\s*",
+            text,
+        )
+        if pem_match is None:
             raise ValueError
+        # Validate the inner DER payload strictly; permissive PEM decoders can
+        # otherwise ignore invalid characters and accept a corrupted secret.
+        der_payload = "".join(pem_match.group(1).split())
+        if not base64.b64decode(der_payload, validate=True):
+            raise ValueError
+        # Ask OpenSSL to parse the X.509 certificate, not just its PEM wrapper.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is invalid") from None
 
