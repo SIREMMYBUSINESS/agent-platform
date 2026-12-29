@@ -260,7 +260,7 @@ def _measure_revision(
 
     def sample_locks_and_phases():
         nonlocal lock_samples, lock_peak
-        while not monitor_stop.wait(0.01):
+        while not monitor_stop.wait(0.002):
             try:
                 with _connect(dsn) as conn:
                     wal = _wal_bytes(conn)
@@ -320,7 +320,7 @@ def _measure_revision(
         with _connect(dsn) as conn:
             conn.execute("""
                 CREATE OR REPLACE FUNCTION public.fail_0043_rehearsal_update()
-                RETURNS trigger LANGUAGE plpgsql AS $
+                RETURNS trigger LANGUAGE plpgsql AS $body$
                 BEGIN
                     IF NEW.status = 'outcome_unknown'
                        AND NEW.failure_reason = 'legacy_sending_state_ambiguous' THEN
@@ -328,7 +328,7 @@ def _measure_revision(
                     END IF;
                     RETURN NEW;
                 END
-                $
+                $body$
             """)
             conn.execute("""
                 CREATE TRIGGER fail_0043_rehearsal_update
@@ -372,6 +372,9 @@ def _measure_revision(
                 f"0043 backfill transaction was not rolled back atomically: {metadata_after_failure}"
             )
         restart_recovery_verified = True
+        # Exclude the deliberately failed attempt from successful-phase
+        # timings and WAL windows; lock-wait totals remain observational.
+        phase_stats.clear()
 
     producer_stats: dict[str, object] = {}
     producer_thread = None
