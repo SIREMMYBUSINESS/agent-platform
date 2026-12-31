@@ -160,6 +160,19 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
 
     cursor.execute(
         """
+        SELECT COUNT(*)
+        FROM tenants
+        WHERE id IS NULL
+           OR length(id) > 160
+           OR default_region_id IS NULL
+           OR length(default_region_id) > 64
+           OR btrim(default_region_id) = ''
+        """
+    )
+    tenant_assignment_source_conflicts = int(cursor.fetchone()[0])
+
+    cursor.execute(
+        """
         SELECT
             COUNT(*) FILTER (WHERE business_count = 0),
             COUNT(*) FILTER (WHERE business_count = 1),
@@ -217,6 +230,16 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
     cursor.execute(
         """
         SELECT COUNT(*)
+        FROM appointment_slots
+        WHERE status IN ('reserved', 'booked')
+          AND (starts_at IS NULL OR ends_at IS NULL OR starts_at >= ends_at)
+        """
+    )
+    invalid_active_slot_ranges = int(cursor.fetchone()[0])
+
+    cursor.execute(
+        """
+        SELECT COUNT(*)
         FROM event_logs
         WHERE conversation_id IS NULL
           AND source = 'conversation_sms_composer'
@@ -237,8 +260,7 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
         """
         SELECT EXISTS (
             SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'
-        ),
-        has_database_privilege(current_user, current_database(), 'CREATE')
+        ),        has_database_privilege(current_user, current_database(), 'CREATE')
         """
     )
     btree_gist_installed, database_create_privilege = cursor.fetchone()
@@ -288,11 +310,13 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
         "present_future_columns": present_future_columns,
         "event_log_conversation_nullable": event_log_conversation_nullable,
         "tenants_missing_default_region": tenants_missing_default_region,
+        "tenant_assignment_source_conflicts": tenant_assignment_source_conflicts,
         "tenants_without_business": tenants_without_business,
         "tenants_with_one_business": tenants_with_one_business,
         "tenants_with_multiple_businesses": tenants_with_multiple_businesses,
         "overlapping_active_slots": overlapping_active_slots,
         "unsupported_slot_statuses": unsupported_slot_statuses,
+        "invalid_active_slot_ranges": invalid_active_slot_ranges,
         "nullable_composer_event_rows": nullable_composer_event_rows,
         "outreach_status_counts": outreach_status_counts,
         "btree_gist_installed": bool(btree_gist_installed),
@@ -346,10 +370,16 @@ def evaluate_preflight(identity: tuple, revisions: list[str], report: dict) -> l
 
     if report["tenants_missing_default_region"]:
         failures.append("tenants with NULL default_region_id block migration 0030")
+    if report["tenant_assignment_source_conflicts"]:
+        failures.append(
+            "tenant IDs or region values cannot fit migration 0030 target columns"
+        )
     if report["overlapping_active_slots"]:
         failures.append("overlapping reserved/booked slots block migration 0037")
     if report["unsupported_slot_statuses"]:
         failures.append("unsupported appointment slot statuses block migration 0037")
+    if report["invalid_active_slot_ranges"]:
+        failures.append("reserved/booked appointment slots with invalid time ranges block migration 0037")
 
     outreach_statuses = set(report["outreach_status_counts"])
     unexpected_statuses = sorted(outreach_statuses - LEGACY_OUTREACH_STATUSES)
