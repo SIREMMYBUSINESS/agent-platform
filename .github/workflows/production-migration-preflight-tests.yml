@@ -1,0 +1,41 @@
+name: Production migration preflight contract tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/production_migration_chain.py"
+      - "scripts/production_migration_preflight.py"
+      - "migrations/versions/**"
+      - "tests/test_production_migration_chain.py"
+      - "tests/test_production_migration_preflight_query.py"
+      - ".github/workflows/production-migration-preflight-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight-contract:
+    name: Verify read-only preflight and exact migration graph
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install application and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+
+      - name: Run preflight and migration-chain contract tests
+        run: |
+          python -m pytest -q \
+            tests/test_production_migration_preflight_query.py \
+            tests/test_production_migration_chain.py
