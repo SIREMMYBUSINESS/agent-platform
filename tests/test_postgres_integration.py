@@ -15,10 +15,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import make_conninfo
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, inspect, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
@@ -104,14 +105,14 @@ def migrated_postgres_schema():
         with target_engine.connect() as connection:
             alembic_config.attributes["connection"] = connection
             command.upgrade(alembic_config, "head")
-            assert "appointments" in inspect(connection).get_table_names()
+            assert "appointment_slots" in inspect(connection).get_table_names()
             # SQLAlchemy inspection autobegins a transaction on the supplied
             # connection. End it before Alembic starts the next command: the
             # migration chain contains PostgreSQL CONCURRENTLY DDL, whose
             # autocommit block must own the connection transaction lifecycle.
             connection.commit()
             command.downgrade(alembic_config, "0001_initial")
-            assert "appointments" not in inspect(connection).get_table_names()
+            assert "appointment_slots" not in inspect(connection).get_table_names()
             connection.commit()
             command.upgrade(alembic_config, "head")
 
@@ -1419,10 +1420,13 @@ def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_hal
             vertical="general", region="US", timezone="UTC",
         ))
         session.flush()
-        session.add(Staff(
-            id=staff_id, tenant_id=tenant_id, business_id=business_id,
-            display_name="Synthetic overlap staff",
-        ))
+        session.execute(text("""
+            INSERT INTO staff (id, tenant_id, business_id, display_name, email, active, created_at)
+            VALUES (:id, :tenant, :business, :name, NULL, TRUE, CURRENT_TIMESTAMP)
+        """), {
+            "id": str(staff_id), "tenant": tenant_id, "business": business_id,
+            "name": "Synthetic overlap staff",
+        })
         session.add(Service(
             id=service_id, tenant_id=tenant_id, business_id=business_id,
             name="Synthetic service", duration_minutes=30,
@@ -1559,9 +1563,16 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(migrat
 
     # psycopg.make_conninfo expects keyword-style conninfo, not a URI.
     # Convert the PostgreSQL URL first, then add the temporary-schema search path.
-    dsn_options = conninfo_to_dict(os.environ["POSTGRES_TEST_DATABASE_URL"])
+    sqlalchemy_url = make_url(os.environ["POSTGRES_TEST_DATABASE_URL"])
+    dsn_options = {
+        "host": sqlalchemy_url.host,
+        "port": sqlalchemy_url.port,
+        "dbname": sqlalchemy_url.database,
+        "user": sqlalchemy_url.username,
+        "password": sqlalchemy_url.password,
+    }
     dsn = make_conninfo(
-        **dsn_options,
+        **{key: value for key, value in dsn_options.items() if value is not None},
         options=f"-csearch_path={schema_name},public",
     )
     _seed_base(dsn, 1000)
