@@ -68,12 +68,11 @@ against an ephemeral PostgreSQL service and add deterministic failure points:
 - CI has no Railway, Render, Neon, Twilio, or production secrets.
 - A passing CI run is test evidence only, not production migration approval.
 
-## Deliberate limitation of this first commit
+## Historical limitation in PR #246
 
-The fast suite checks migration contracts and fail-fast orchestration. It does
-**not** claim the full PostgreSQL interruption matrix is already implemented.
-Those integration cases remain explicit PR work items and must be added before
-this PR is considered ready for review.
+PR #246 added source-contract tests and documented the required dynamic cases;
+it did not implement them. This follow-up adds the disposable-PostgreSQL cases
+below. The exact CI run remains the acceptance evidence for this follow-up.
 
 
 ## Disposable PostgreSQL implementation in this follow-up
