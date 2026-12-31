@@ -30,11 +30,13 @@ def healthy_report():
         "present_future_columns": [],
         "event_log_conversation_nullable": "NO",
         "tenants_missing_default_region": 0,
+        "tenant_assignment_source_conflicts": 0,
         "tenants_without_business": 0,
         "tenants_with_one_business": 1,
         "tenants_with_multiple_businesses": 0,
         "overlapping_active_slots": 0,
         "unsupported_slot_statuses": 0,
+        "invalid_active_slot_ranges": 0,
         "nullable_composer_event_rows": 0,
         "outreach_status_counts": {"scheduled": 2, "sent": 3},
         "btree_gist_installed": True,
@@ -173,3 +175,17 @@ def test_migration_sandbox_transfers_reviewed_preflight_checker():
     ).read_text(encoding="utf-8")
     assert 'readFileSync("scripts/production_migration_preflight.py")' in source
     assert "reviewed read-only migration checker" in source
+
+
+
+def test_preflight_blocks_unrepresentable_tenant_assignments_and_invalid_booking_ranges():
+    report = healthy_report()
+    report["tenant_assignment_source_conflicts"] = 2
+    report["invalid_active_slot_ranges"] = 1
+
+    failures = evaluate_preflight(
+        ("railway", "postgres", "public"), [EXPECTED_REVISION], report
+    )
+
+    assert any("tenant IDs or region values" in failure for failure in failures)
+    assert any("invalid time ranges" in failure for failure in failures)
