@@ -27,6 +27,7 @@ if not APP_CONFIG_PATH.is_relative_to(REPOSITORY_ROOT):
 
 import psycopg
 from app.config import settings
+from scripts.production_migration_chain import verify_migration_chain
 
 
 EXPECTED_DATABASE = "railway"
@@ -227,8 +228,7 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
         """
         SELECT status, COUNT(*)
         FROM outreach_messages
-        GROUP BY status
-        ORDER BY status
+        GROUP BY status        ORDER BY status
         """
     )
     outreach_status_counts = {status: int(count) for status, count in cursor.fetchall()}
@@ -395,6 +395,7 @@ def evaluate_preflight(identity: tuple, revisions: list[str], report: dict) -> l
 
 def main() -> int:
     try:
+        migration_chain = verify_migration_chain(REPOSITORY_ROOT / "migrations" / "versions")
         with psycopg.connect(settings.database_url, connect_timeout=10) as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION READ ONLY")
@@ -415,6 +416,7 @@ def main() -> int:
                     "schema": identity[2],
                     "alembic_revisions": revisions,
                     "expected_start_revision": EXPECTED_REVISION,
+                    "verified_migration_chain": migration_chain,
                     **report,
                     "read_only": True,
                 }
