@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, inspect, text, update
@@ -1406,7 +1406,13 @@ def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_hal
     conflict_a, conflict_b = uuid4(), uuid4()
     start = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
     with Session(engine) as session:
-        session.add(Tenant(id=tenant_id, name="Overlap preflight tenant"))
+        # Use only columns present at revision 0036. The current ORM model also
+        # maps fields introduced by later migrations (notably default_business_id).
+        session.execute(text("""
+            INSERT INTO tenants
+                (id, name, region, default_timezone, default_region_id, supported_region_ids)
+            VALUES (:id, :name, 'US', 'UTC', 'us-east-1', '[]'::jsonb)
+        """), {"id": tenant_id, "name": "Overlap preflight tenant"})
         session.flush()
         session.add(Business(
             id=business_id, tenant_id=tenant_id, name="Overlap preflight business",
@@ -1551,8 +1557,11 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(migrat
         connection.commit()
         schema_name = connection.execute(text("SELECT current_schema()")).scalar_one()
 
+    # psycopg.make_conninfo expects keyword-style conninfo, not a URI.
+    # Convert the PostgreSQL URL first, then add the temporary-schema search path.
+    dsn_options = conninfo_to_dict(os.environ["POSTGRES_TEST_DATABASE_URL"])
     dsn = make_conninfo(
-        os.environ["POSTGRES_TEST_DATABASE_URL"],
+        **dsn_options,
         options=f"-csearch_path={schema_name},public",
     )
     _seed_base(dsn, 1000)
