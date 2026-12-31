@@ -17,9 +17,16 @@ from app.persistence.session import session_factory
 from app.persistence.unit_of_work import UnitOfWork
 from app.queue.poller import DatabaseQueuePoller
 from app.workers.runtime import runner
+from app.workers.outreach_schema import validate_outreach_recovery_schema
 
 
 logger = logging.getLogger("app.observability")
+
+
+def _validate_outreach_recovery_database() -> None:
+    """Check the production recovery schema before publishing worker health."""
+    with session_factory.engine.connect() as connection:
+        validate_outreach_recovery_schema(connection)
 
 
 class SingleProcessWorker:
@@ -94,6 +101,10 @@ class SingleProcessWorker:
             raise RuntimeError("the PostgreSQL worker must run on the main thread to handle SIGTERM")
 
         get_region(self._region_id)
+        # Do not publish a healthy heartbeat or start unrelated scheduled work
+        # while the outreach recovery contract is incompatible. Migrations are
+        # an operator-controlled production operation, never a worker action.
+        _validate_outreach_recovery_database()
         shutdown_requested = Event()
         previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
 
