@@ -100,20 +100,8 @@ def test_worker_schema_gate_runs_before_heartbeat(monkeypatch):
     worker._heartbeat = lambda **_kwargs: events.append("heartbeat")
     monkeypatch.setattr(
         scheduler_module,
-        "validate_outreach_recovery_schema",
-        lambda _bind: (_ for _ in ()).throw(RuntimeError("schema incompatible")),
-    )
-    monkeypatch.setattr(
-        scheduler_module.session_factory,
-        "engine",
-        property(lambda _self: object()),
-        raising=False,
-    )
-    monkeypatch.setattr(
-        scheduler_module,
-        "_open_schema_connection",
-        lambda: object(),
-        raising=False,
+        "_validate_outreach_recovery_database",
+        lambda: (_ for _ in ()).throw(RuntimeError("schema incompatible")),
     )
     with pytest.raises(RuntimeError, match="schema incompatible"):
         worker.run()
