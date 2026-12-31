@@ -30,6 +30,7 @@ from app.persistence.models import (
     Appointment,
     AppointmentSlot,
     Business,
+    Campaign,
     ConsentRecord,
     Contact,
     Conversation,
@@ -39,6 +40,8 @@ from app.persistence.models import (
     LeadSource,
     Message,
     QueueTaskRecord,
+    OutreachDeliveryAttempt,
+    OutreachMessage,
     RoutingRule,
     Service,
     Staff,
@@ -58,6 +61,8 @@ from app.persistence.models import (
     WorkspaceSession,
 )
 from app.persistence.unit_of_work import UnitOfWork
+from app.services.outreach_execution import OutreachExecutionService
+from app.workers.outreach_schema import validate_outreach_recovery_schema
 from app.schemas import InboundRequest
 from app.services.inbound import InboundService
 from app.auth.dependencies import get_authenticated_principal
@@ -1198,3 +1203,91 @@ def test_public_demo_postgres_session_isolation_and_persistent_turns(migrated_po
         assert db.execute(text("""
             SELECT count(*) FROM public_demo_messages WHERE session_id=:session
         """), {"session": second["conversation_id"]}).scalar_one() == 0
+
+
+
+@pytest.mark.postgres
+def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(migrated_postgres_schema):
+    """Rehearse the 0043/0044 schema and prove an ambiguous send is never requeued."""
+    engine = migrated_postgres_schema
+    config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+    alembic_config = Config(str(config_path))
+
+    # The fixture creates a disposable, isolated schema. Rewind only that
+    # schema to the exact pre-outreach revision, then replay the two production
+    # migrations under test. No shared or production database is reachable.
+    with engine.connect() as connection:
+        alembic_config.attributes["connection"] = connection
+        command.downgrade(alembic_config, "0042_tenant_default_business")
+        connection.commit()
+        command.upgrade(alembic_config, "0044_outreach_delivery_leases")
+        connection.commit()
+        validate_outreach_recovery_schema(connection)
+        connection.commit()
+
+    now = datetime.now(UTC)
+    tenant_id = f"outreach-recovery-tenant-{uuid4()}"
+    business_id = f"outreach-recovery-business-{uuid4()}"
+    contact_id = f"outreach-recovery-contact-{uuid4()}"
+    campaign_id = uuid4()
+    message_id = uuid4()
+
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Outreach recovery rehearsal tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Outreach recovery rehearsal",
+            vertical="general",
+        ))
+        session.flush()
+        session.add(Contact(
+            id=contact_id, tenant_id=tenant_id, business_id=business_id,
+            full_name="Synthetic recovery contact", email="recovery@example.test",
+        ))
+        session.add(Campaign(
+            id=campaign_id, tenant_id=tenant_id, business_id=business_id,
+            name="Synthetic recovery campaign", channel="email", status="active",
+        ))
+        session.flush()
+        session.add(OutreachMessage(
+            id=message_id, tenant_id=tenant_id, business_id=business_id,
+            campaign_id=campaign_id, contact_id=contact_id, channel="email",
+            idempotency_key=f"recovery-{message_id}", content={"body": "synthetic"},
+            content_hash="synthetic-recovery-payload", status="sending", attempts=1,
+            provider_call_started_at=now - timedelta(minutes=2),
+            delivery_lease_expires_at=now - timedelta(minutes=1),
+            scheduled_at=now - timedelta(minutes=3),
+        ))
+        session.flush()
+        session.add(OutreachDeliveryAttempt(
+            id=uuid4(), tenant_id=tenant_id, business_id=business_id,
+            message_id=message_id, attempt_number=1,
+            call_started_at=now - timedelta(minutes=2), outcome="claimed",
+            created_at=now - timedelta(minutes=2),
+        ))
+        session.commit()
+
+    service = OutreachExecutionService(
+        uow_factory=lambda: UnitOfWork(lambda: Session(engine)),
+        now_provider=lambda: now,
+    )
+    assert service.recover_stale_sends(limit=10) == 1
+
+    with Session(engine) as session:
+        recovered = session.get(OutreachMessage, message_id)
+        attempt = session.exec(
+            select(OutreachDeliveryAttempt).where(
+                OutreachDeliveryAttempt.message_id == message_id,
+                OutreachDeliveryAttempt.attempt_number == 1,
+            )
+        ).one()
+        retry = session.exec(
+            select(QueueTaskRecord).where(
+                QueueTaskRecord.idempotency_key == f"outreach:{message_id}:attempt:2",
+            )
+        ).first()
+
+    assert recovered.status == "outcome_unknown"
+    assert recovered.delivery_lease_expires_at is None
+    assert attempt.outcome == "outcome_unknown"
+    assert retry is None, "ambiguous provider outcomes must never be automatically resent"
