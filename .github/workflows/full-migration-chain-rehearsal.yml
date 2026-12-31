@@ -38,13 +38,13 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d migration_chain_rehearsal"
+          --health-cmd "pg_isready -U postgres -d migration_chain_rehearsal_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
     env:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/migration_chain_rehearsal
-      POSTGRES_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/migration_chain_rehearsal
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/migration_chain_rehearsal_test
+      POSTGRES_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/migration_chain_rehearsal_test
       ENVIRONMENT: development
       WORKSPACE_SESSION_DIGEST_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
     steps:
@@ -71,7 +71,7 @@ jobs:
           tests/test_migrations.py
           tests/test_business_scope_resolution.py
           tests/test_tenant_default_business_migration.py
-          tests/test_full_migration_chain_rehearsal.py
+          tests/test_full_migration_chain_rehearsal_test.py
           tests/test_migration_failure_contracts.py
 
       - name: Run disposable PostgreSQL migration failure-injection tests
