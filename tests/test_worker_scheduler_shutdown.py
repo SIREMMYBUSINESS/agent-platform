@@ -21,7 +21,8 @@ def make_worker():
     return worker
 
 
-def test_sigterm_drains_inflight_job_before_stopped_heartbeat():
+def test_sigterm_drains_inflight_job_before_stopped_heartbeat(monkeypatch):
+    monkeypatch.setattr(scheduler_module, "_validate_outreach_recovery_database", lambda: None)
     job_started = threading.Event()
     release_job = threading.Event()
     job_finished = threading.Event()
@@ -64,6 +65,7 @@ def test_sigterm_drains_inflight_job_before_stopped_heartbeat():
 
 
 def test_sigterm_between_start_request_and_scheduler_running_is_not_lost(monkeypatch):
+    monkeypatch.setattr(scheduler_module, "_validate_outreach_recovery_database", lambda: None)
     heartbeat_events = []
     worker = make_worker()
     worker._heartbeat = lambda started_at=None: heartbeat_events.append("started")
