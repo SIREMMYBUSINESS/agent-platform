@@ -251,7 +251,8 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
         """
         SELECT status, COUNT(*)
         FROM outreach_messages
-        GROUP BY status        ORDER BY status
+        GROUP BY status
+        ORDER BY status
         """
     )
     outreach_status_counts = {status: int(count) for status, count in cursor.fetchall()}
@@ -260,7 +261,8 @@ def collect_read_only_checks(cursor, schema_name: str) -> dict:
         """
         SELECT EXISTS (
             SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'
-        ),        has_database_privilege(current_user, current_database(), 'CREATE')
+        ),
+        has_database_privilege(current_user, current_database(), 'CREATE')
         """
     )
     btree_gist_installed, database_create_privilege = cursor.fetchone()
