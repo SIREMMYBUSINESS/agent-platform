@@ -34,7 +34,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: migration_chain_rehearsal
+          POSTGRES_DB: migration_chain_rehearsal_test
         ports:
           - 5432:5432
         options: >-
@@ -73,3 +73,9 @@ jobs:
           tests/test_tenant_default_business_migration.py
           tests/test_full_migration_chain_rehearsal.py
           tests/test_migration_failure_contracts.py
+
+      - name: Run disposable PostgreSQL migration failure-injection tests
+        run: >-
+          python -m pytest -v -p no:cacheprovider -m postgres
+          tests/test_postgres_integration.py
+          -k "0044_concurrent_expired_lease_recovery or 0037_existing_overlap_fails_atomically or 0046_recovers_after_first_concurrent_index_drop or full_chain_revision_failure_stays_at_parent"
