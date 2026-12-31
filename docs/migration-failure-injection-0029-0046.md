@@ -74,3 +74,17 @@ The fast suite checks migration contracts and fail-fast orchestration. It does
 **not** claim the full PostgreSQL interruption matrix is already implemented.
 Those integration cases remain explicit PR work items and must be added before
 this PR is considered ready for review.
+
+
+## Disposable PostgreSQL implementation in this follow-up
+
+The PostgreSQL integration suite adds executable cases for:
+
+- **0044 lease recovery race:** two recovery sweeps contend for one expired lease; exactly one retry task and one `not_started` attempt must persist. A stale worker completion using the old `sending` compare-and-set must be rejected.
+- **0037 overlap preflight:** seed an existing occupied overlap at 0036, prove 0037 fails without advancing Alembic or leaving its added columns behind, repair the conflicting row, and retry. Adjacent half-open intervals must commit; an overlapping insert must return SQLSTATE `23P01`.
+- **0046 partial interruption:** simulate process loss after the first `DROP INDEX CONCURRENTLY`, rerun 0046, and prove both redundant indexes are absent while the corresponding unique constraints remain.
+- **Whole chain:** for each revision 0030–0046, inject an exception immediately before Alembic advances `alembic_version`. Assert the recorded revision remains at its parent, then retry that exact revision and assert it advances successfully. The runner advances one revision per invocation, so no later revision is executed after the injected failure.
+
+These tests run in the PostgreSQL 18 GitHub Actions service against a database explicitly named `migration_chain_rehearsal_test`; the integration fixture creates a unique temporary schema and drops it during teardown. No Railway, Neon, Render, Twilio, production, or staging credentials are present in the workflow.
+
+The tests deliberately simulate durable interruption boundaries rather than killing the GitHub runner process. The 0046 case reproduces the persistent partial-index state; the whole-chain case fails the Alembic revision-advance statement after the migration body has run, exercising rollback for transactional revisions and retry idempotency for revisions that use autocommit DDL.
