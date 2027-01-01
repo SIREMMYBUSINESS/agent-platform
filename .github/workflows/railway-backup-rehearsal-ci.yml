@@ -39,6 +39,8 @@ jobs:
         run: node --check .railway/production-backup-restore-rehearsal-sandbox.mjs
       - name: Check rehearsal Bash syntax
         run: bash -n .railway/production-backup-restore-rehearsal.sh
+      - name: Test disposable PostgreSQL initialization and diagnostics
+        run: node --test .railway/production-backup-restore-rehearsal.test.mjs
       - name: Enforce dedicated read-only URL binding
         shell: bash
         run: |

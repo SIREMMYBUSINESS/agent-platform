@@ -48,9 +48,31 @@ PG_STARTED=0
 now_ms() { date +%s%3N; }
 cleanup() {
   if [[ "$PG_STARTED" == "1" ]]; then
-    pg_ctl -D "$PGDATA" -m immediate -w stop >/dev/null 2>&1 || true
+    runuser -u postgres -- pg_ctl -D "$PGDATA" -m immediate -w stop >/dev/null 2>&1 || true
   fi
   rm -rf "$PGDATA" "$DUMP_FILE" /tmp/railway-root-ca.pem
+}
+
+# Railway Sandbox commands execute as root. PostgreSQL refuses initdb as root,
+# so the disposable cluster must be owned and started by the image's postgres
+# account. Keep command diagnostics useful but never print connection strings.
+run_with_safe_diagnostics() {
+  local label="$1"
+  local diagnostic_file="$2"
+  shift 2
+  local status=0
+  "$@" >/dev/null 2>"$diagnostic_file" || status=$?
+  if (( status != 0 )); then
+    echo "${label}_EXIT_CODE=$status" >&2
+    echo "${label}_DIAGNOSTIC_BEGIN" >&2
+    sed -E \
+      -e 's#postgres(ql)?://[^[:space:]]+#[REDACTED_POSTGRES_URL]#g' \
+      -e 's/(password|passwd|token|secret|dsn)[=:][^[:space:]]+/[REDACTED]/Ig' \
+      "$diagnostic_file" | awk 'NR <= 12' >&2
+    echo "${label}_DIAGNOSTIC_END" >&2
+    return "$status"
+  fi
+  rm -f "$diagnostic_file"
 }
 trap cleanup EXIT
 
@@ -132,13 +154,38 @@ unset PGOPTIONS
 
 # Restore to a local disposable PostgreSQL 18 instance inside the same private
 # Sandbox. It has no public listener and is destroyed with the Sandbox.
-initdb -D "$PGDATA" --username=postgres --auth-local=trust --auth-host=trust --no-sync   >/dev/null 2>/tmp/initdb.err || fail "disposable_postgres_init_failed"
-rm -f /tmp/initdb.err
-pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p $LOCAL_PORT -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off" -w start   >/dev/null 2>/tmp/pg-start.err || fail "disposable_postgres_start_failed"
+command -v runuser >/dev/null 2>&1 || fail "postgres_runuser_unavailable"
+id postgres >/dev/null 2>&1 || fail "postgres_os_account_unavailable"
+command -v initdb >/dev/null 2>&1 || fail "postgres_initdb_binary_unavailable"
+command -v pg_ctl >/dev/null 2>&1 || fail "postgres_pg_ctl_binary_unavailable"
+command -v pg_isready >/dev/null 2>&1 || fail "postgres_pg_isready_binary_unavailable"
+
+install -d -m 700 -o postgres -g postgres "$PGDATA" || fail "disposable_postgres_data_directory_failed"
+run_with_safe_diagnostics INITDB /tmp/initdb.err \
+  runuser -u postgres -- initdb -D "$PGDATA" --username=postgres --auth-local=trust --auth-host=trust --no-sync \
+  || fail "disposable_postgres_init_failed"
+
 PG_STARTED=1
-rm -f /tmp/pg-start.err
-createdb -h 127.0.0.1 -p "$LOCAL_PORT" -U postgres agent_platform_rehearsal   >/dev/null 2>/tmp/createdb.err || fail "disposable_database_create_failed"
-rm -f /tmp/createdb.err
+run_with_safe_diagnostics PG_CTL_START /tmp/pg-start.err \
+  runuser -u postgres -- pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p $LOCAL_PORT -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off" -w start \
+  || fail "disposable_postgres_start_failed"
+
+# Do not begin restore until the server accepts connections on the expected
+# loopback-only endpoint. A bounded readiness failure is distinct from initdb.
+ready=0
+for attempt in $(seq 1 30); do
+  if pg_isready -h 127.0.0.1 -p "$LOCAL_PORT" -U postgres -d postgres >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+[[ "$ready" == "1" ]] || fail "disposable_postgres_readiness_timeout"
+echo "DISPOSABLE_POSTGRES_READINESS=PASS"
+
+run_with_safe_diagnostics CREATEDB /tmp/createdb.err \
+  createdb -h 127.0.0.1 -p "$LOCAL_PORT" -U postgres agent_platform_rehearsal \
+  || fail "disposable_database_create_failed"
 
 RESTORE_START="$(now_ms)"
 pg_restore --exit-on-error --no-owner --no-acl --dbname="$LOCAL_DSN" "$DUMP_FILE"   >/dev/null 2>/tmp/pg-restore.err || fail "disposable_pg_restore_failed"
