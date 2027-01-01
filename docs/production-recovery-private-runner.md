@@ -15,6 +15,12 @@ self-hosted runner using GitHub's generate-JIT-config API and the encoded JIT
 configuration. The runner must be configured for one job and must not be a
 persistent runner installed on an API or worker production instance.
 
+The workflow targets the dedicated runner group railway-private-recovery-jit.
+That group must be restricted to this repository, contain only single-use JIT
+runners, and permit registration only by the trusted provisioner. No ordinary
+persistent self-hosted runner may be a member. Group membership and runner
+registration permissions must be reviewed before any workflow is enabled.
+
 Required controls:
 
 - Use a narrowly scoped GitHub App installation token, not a long-lived PAT.
@@ -98,18 +104,20 @@ action is included.
 
 Do not dispatch production inventory until all are independently evidenced:
 
-1. The runner uses GitHub JIT configuration and accepts only one job.
-2. The actual runner host is ephemeral and its destruction is proven.
-3. GitHub runner deregistration and short-lived credential revocation/expiry
+1. The runner group is dedicated, repository-restricted, and contains only
+   one-job JIT runners registered by the trusted provisioner.
+2. The runner uses GitHub JIT configuration and accepts only one job.
+3. The actual runner host is ephemeral and its destruction is proven.
+4. GitHub runner deregistration and short-lived credential revocation/expiry
    are proven after the job.
-4. The isolated non-production probe passes private DNS, TCP, PostgreSQL TLS
+5. The isolated non-production probe passes private DNS, TCP, PostgreSQL TLS
    hostname verification, and SELECT 1.
-5. The production DB credential is least-privilege and read-only at the role
+6. The production DB credential is least-privilege and read-only at the role
    level as well as within the transaction.
-6. GitHub production environment approval and required reviewers are active.
-7. The worker identity, region, and operator-supplied deployment SHA are
+7. GitHub production environment approval and required reviewers are active.
+8. The worker identity, region, and operator-supplied deployment SHA are
    checked against current authoritative deployment metadata.
-8. A reviewer has inspected the exact workflow commit and all CI results.
+9. A reviewer has inspected the exact workflow commit and all CI results.
 
 If any item cannot be demonstrated, keep both inventory workflows dormant.
 Production recovery remains unverified.
