@@ -1,43 +1,18 @@
-name: Approval-gated production migration (ephemeral Railway Sandbox)
+name: RETIRED — production migration path disabled pending split-service executor
 
 on:
   workflow_dispatch:
     inputs:
       release_commit:
-        description: "Exact 40-character source commit deployed to Railway production"
+        description: "Legacy input retained temporarily; this workflow cannot execute production changes"
         required: true
         type: string
         default: ""
       production_deployment_id:
-        description: "Exact currently active Railway deployment ID for read-only identity verification"
+        description: "Legacy input retained temporarily; this workflow cannot execute production changes"
         required: true
         type: string
         default: ""
-      confirm_upstream_work_drained:
-        description: "Attest upstream producers and in-flight provider/queue work are drained (do not select when waiving)"
-        required: true
-        type: boolean
-        default: false
-      waive_upstream_work_drain:
-        description: "Explicitly waive upstream/provider drain evidence; records the accepted risk and does not claim work is drained"
-        required: true
-        type: boolean
-        default: false
-      waive_wal_capacity_and_recovery_evidence:
-        description: "Explicitly waive measured peak retained-WAL capacity and verified backup/restore-recovery evidence"
-        required: true
-        type: boolean
-        default: false
-      authorize_app_worker_stop:
-        description: "Authorize stopping the combined production API/worker deployment (API downtime)"
-        required: true
-        type: boolean
-        default: false
-      authorize_production_migration:
-        description: "Authorize the one-shot production migration after verified quiescence"
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -48,36 +23,13 @@ concurrency:
 
 jobs:
   source-graph:
-    name: Validate exact release migration graph and guard tests
+    name: Validate migration graph and retired-path guard tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Validate requested release commit and deployment ID
-        shell: bash
-        env:
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
-          DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
-        run: |
-          if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::release_commit must be a full 40-character lowercase commit SHA."
-            exit 1
-          fi
-          if [[ ! "$DEPLOYMENT_ID" =~ ^[0-9a-f-]{36}$ ]]; then
-            echo "::error::production_deployment_id must be a canonical deployment UUID."
-            exit 1
-          fi
-
-      - name: Check out exact production release
+      - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_commit }}
-          path: release-source
-          persist-credentials: false
-
-      - name: Check out reviewed workflow tooling
-        uses: actions/checkout@v4
-        with:
-          path: workflow-tooling
           persist-credentials: false
 
       - name: Set up Python
@@ -85,127 +37,41 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install exact release dependencies
-        run: python -m pip install ./release-source
+      - name: Install project and test dependencies
+        run: python -m pip install -e ".[test]"
 
       - name: Verify exact Alembic graph and target
         shell: bash
         run: |
           set -euo pipefail
-          heads="$(python -m alembic -c release-source/alembic.ini heads)"
+          heads="$(python -m alembic heads)"
           printf '%s\n' "$heads"
           [[ "$heads" == "0046_redundant_index_cleanup (head)" ]] || {
             echo "::error::Expected exactly one head: 0046_redundant_index_cleanup."
             exit 1
           }
-          python -m alembic -c release-source/alembic.ini history -r 0029_single_worker_heartbeat:0046_redundant_index_cleanup
-
-      - name: Set up Node.js for guard tests
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Run mocked Railway guard and credential contract tests
-        working-directory: workflow-tooling
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs
-
-  production-migration:
-    name: Protected combined-service stop and one-shot migration
-    needs: source-graph
-    # Manual dispatch plus protected production-environment approval. The
-    # operator has explicitly accepted the existing backup-recovery gap.
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    environment: production
-    steps:
-      - name: Check out reviewed workflow tooling
-        uses: actions/checkout@v4
-        with:
-          path: workflow-tooling
-          persist-credentials: false
-
-      - name: Check out exact production release source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_commit }}
-          path: release-source
-          persist-credentials: false
+          python -m alembic history -r 0029_single_worker_heartbeat:0046_redundant_index_cleanup
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Validate all stop and recovery gates before taking API offline
-        shell: bash
-        env:
-          CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
-          WAIVE_UPSTREAM_WORK_DRAIN: ${{ inputs.waive_upstream_work_drain }}
-          AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
-          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          WAIVE_WAL_CAPACITY_AND_RECOVERY_EVIDENCE: ${{ inputs.waive_wal_capacity_and_recovery_evidence }}
+      - name: Prove retired production stop and sandbox paths cannot call Railway
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-migration-sandbox.test.mjs
+
+      - name: Prove retired one-shot executor cannot connect or upgrade
+        run: python -m pytest -q tests/test_production_migration_executor_retired.py tests/test_production_migration_preflight_query.py
+
+  production-migration:
+    name: DISABLED — legacy combined-service stop and one-shot migration
+    needs: source-graph
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    steps:
+      - name: Fail closed
         run: |
-          set -euo pipefail
-          if [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" == "true" && "$WAIVE_UPSTREAM_WORK_DRAIN" == "true" ]]; then
-            echo "::error::Choose either a verified drain attestation or an explicit waiver, never both."
-            exit 1
-          fi
-          if [[ "$CONFIRM_UPSTREAM_WORK_DRAINED" != "true" && "$WAIVE_UPSTREAM_WORK_DRAIN" != "true" ]]; then
-            echo "::error::A drain attestation or explicit upstream/provider drain waiver is required."
-            exit 1
-          fi
-          [[ "$AUTHORIZE_APP_WORKER_STOP" == "true" ]] || { echo "::error::Explicit combined API/worker stop authorization is required."; exit 1; }
-          [[ "$AUTHORIZE_PRODUCTION_MIGRATION" == "true" ]] || { echo "::error::Explicit migration authorization is required."; exit 1; }
-          [[ "$WAIVE_WAL_CAPACITY_AND_RECOVERY_EVIDENCE" == "true" ]] || { echo "::error::Explicit WAL-capacity and recovery-evidence waiver is required."; exit 1; }
-
-      - name: Request removal once; reconcile ambiguous outcomes and verify every instance STOPPED
-        working-directory: workflow-tooling
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
-          CONFIRM_UPSTREAM_WORK_DRAINED: ${{ inputs.confirm_upstream_work_drained }}
-          WAIVE_UPSTREAM_WORK_DRAIN: ${{ inputs.waive_upstream_work_drain }}
-          AUTHORIZE_APP_WORKER_STOP: ${{ inputs.authorize_app_worker_stop }}
-        run: node .railway/production-quiescence.mjs
-
-      - name: Validate combined-service worker identity
-        shell: bash
-        env:
-          WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
-        run: |
-          set -euo pipefail
-          [[ "$WORKER_SERVICE_ID" == "b7c54fa2-7baa-41af-a1f4-384f5b4a6355" ]]
-
-      - name: Install pinned Railway Sandbox SDK
-        working-directory: workflow-tooling
-        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
-
-      - name: Run guarded one-shot migration
-        working-directory: workflow-tooling
-        env:
-          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
-          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
-          AUTHORIZE_PRODUCTION_MIGRATION: ${{ inputs.authorize_production_migration }}
-          PRODUCTION_WORKER_SERVICE_ID: b7c54fa2-7baa-41af-a1f4-384f5b4a6355
-        run: node .railway/production-migration-sandbox.mjs
-
-      - name: Record safety boundary
-        if: always()
-        run: |
-          {
-            echo "### Production migration executor"
-            echo "- Deployment removal: attempted only for the exact SHA-pinned deployment after operator drain attestation or explicit drain waiver/stop attestations"
-            echo "- Upstream/provider drain: $([[ "${{ inputs.waive_upstream_work_drain }}" == "true" ]] && echo "explicitly WAIVED by operator; not represented as drained" || echo "operator attested drained")"
-            echo "- Peak retained-WAL capacity evidence: explicitly WAIVED by operator; no storage upgrade inferred from total generated WAL"
-            echo "- Backup/restore-recovery evidence: explicitly WAIVED by operator; no restore rehearsal is claimed"
-            echo "- Migration: attempted only after Railway confirms all deployment instances STOPPED and read-only database outreach quiescence passes"
-            echo "- Execution location: private ephemeral Railway Sandbox"
-            echo "- Persistent Railway service or volume created: no"
-            echo "- Postgres stopped by quiescence step: no; migration modifies Postgres only after preflight"
-            echo "- Target: exact Alembic revision 0046_redundant_index_cleanup"
-            echo "- Automatic retry or downgrade: no"
-            echo "- Restoration: separate protected workflow; no automatic restore"
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::This production migration path is retired. No production action is permitted."
+          exit 1

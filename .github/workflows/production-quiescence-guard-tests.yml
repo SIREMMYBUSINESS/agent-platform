@@ -9,11 +9,12 @@ on:
       - "pyproject.toml"
       - ".railway/production-quiescence.mjs"
       - ".railway/production-quiescence.test.mjs"
+      - ".railway/production-migration-sandbox.mjs"
+      - ".railway/production-migration-sandbox.test.mjs"
       - ".railway/production-instance-readonly.mjs"
       - ".railway/production-instance-readonly.test.mjs"
       - ".railway/production-restoration.mjs"
       - ".railway/production-restoration.test.mjs"
-      - ".railway/production-migration-sandbox.mjs"
       - ".railway/railway-auth-contract.mjs"
       - ".railway/railway-auth-contract.test.mjs"
       - ".railway/package.json"
@@ -29,6 +30,7 @@ on:
       - "scripts/verify_outreach_quiescence.py"
       - "scripts/production_migration_executor.py"
       - "scripts/production_migration_preflight.py"
+      - "tests/test_production_migration_executor_retired.py"
       - "tests/test_production_migration_preflight_query.py"
       - "tests/test_outreach_quiescence.py"
 
@@ -37,7 +39,7 @@ permissions:
 
 jobs:
   guard-tests:
-    name: Test mocked Railway, database guards, and Docker images
+    name: Test retired production paths, mocked Railway, database guards, and Docker images
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,10 +53,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run mocked Railway lifecycle, read-only instance, and credential contract tests
-        run: node --test .railway/production-quiescence.test.mjs .railway/production-instance-readonly.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-iac-workflow.test.mjs
+      - name: Run mocked Railway lifecycle and retired-path tests
+        run: node --test .railway/production-quiescence.test.mjs .railway/production-migration-sandbox.test.mjs .railway/production-instance-readonly.test.mjs .railway/production-restoration.test.mjs .railway/railway-auth-contract.test.mjs .railway/railway-iac-workflow.test.mjs
 
-      - name: Syntax-check migration and read-only inspection scripts
+      - name: Syntax-check retired migration and read-only inspection scripts
         run: |
           node --check .railway/production-migration-sandbox.mjs
           node --check .railway/production-instance-readonly.mjs
@@ -67,8 +69,8 @@ jobs:
       - name: Install project and test dependencies
         run: python -m pip install -e ".[test]"
 
-      - name: Run read-only quiescence checker unit tests
-        run: python -m pytest -q tests/test_outreach_quiescence.py tests/test_production_migration_preflight_query.py
+      - name: Run read-only quiescence and migration retirement tests
+        run: python -m pytest -q tests/test_outreach_quiescence.py tests/test_production_migration_executor_retired.py tests/test_production_migration_preflight_query.py
 
       - name: Build staging API image and verify non-root virtualenv
         run: docker build --file Dockerfile --tag agent-platform-staging-ci .
