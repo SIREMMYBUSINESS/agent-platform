@@ -177,7 +177,7 @@ def test_migration_sandbox_launcher_is_a_non_operational_retirement_stub():
 
     assert "PRODUCTION_MIGRATION_SANDBOX=BLOCKED" in source
     assert "Sandbox.create" not in source
-    assert `from "railway"` not in source
+    assert 'from "railway"' not in source
     assert "RAILWAY_TOKEN" not in source
 
 
