@@ -225,7 +225,7 @@ def collect_report(
         "record": None,
         "fresh_and_identified": False,
     }
-    if not ({"worker_id", "region_id", "status", "heartbeat_at"} - columns.get("worker_heartbeats", set())):
+    if not (REQUIRED_COLUMNS["worker_heartbeats"] - columns.get("worker_heartbeats", set())):
         cursor.execute(
             """
             SELECT worker_id, region_id, status, started_at, heartbeat_at,
