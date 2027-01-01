@@ -79,6 +79,7 @@ run_with_safe_diagnostics() {
       -e 's/(password|passwd|token|secret|dsn)[=:][^[:space:]]+/[REDACTED]/Ig' \
       "$diagnostic_file" | awk 'NR <= 12' >&2
     echo "${label}_DIAGNOSTIC_END" >&2
+    rm -f "$diagnostic_file"
     return "$status"
   fi
   rm -f "$diagnostic_file"
