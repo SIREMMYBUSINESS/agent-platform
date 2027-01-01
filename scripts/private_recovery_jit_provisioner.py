@@ -295,7 +295,7 @@ def execute(config: dict[str, Any]) -> int:
             github_request(
                 config,
                 "DELETE",
-                f"/repos/{config['repo']}/actions/runners/{runner_id}",
+                f"/orgs/{config['organization']}/actions/runners/{runner_id}",
                 allow_404=True,
             )
         except Exception as exc:
