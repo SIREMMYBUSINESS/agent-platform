@@ -120,7 +120,7 @@ SELECT
   (SELECT version_num FROM alembic_version)
 FROM pg_roles r
 WHERE r.rolname=current_user;
-" 2>/tmp/source-check.err)" || fail "read_only_source_identity_check_failed"
+")" || fail "read_only_source_identity_check_failed"
 
 
 IFS='|' read -r TX_READ_ONLY SERVER_VERSION SOURCE_DB_BYTES SOURCE_ROLE ROLE_SUPER ROLE_CREATEDB ROLE_CREATEROLE ROLE_REPLICATION ROLE_BYPASSRLS SOURCE_TABLES SOURCE_INDEXES SOURCE_CONSTRAINTS SOURCE_EXTENSIONS SOURCE_INVALID_INDEXES SOURCE_UNVALIDATED_CONSTRAINTS SOURCE_REVISION <<< "$SOURCE_META"
