@@ -1,0 +1,43 @@
+name: Railway backup rehearsal code checks
+
+on:
+  pull_request:
+    paths:
+      - ".railway/**"
+      - ".github/workflows/production-backup-restore-rehearsal.yml"
+      - ".github/workflows/railway-backup-rehearsal-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".railway/**"
+      - ".github/workflows/production-backup-restore-rehearsal.yml"
+      - ".github/workflows/railway-backup-rehearsal-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-and-script-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: .railway/package.json
+      - name: Install pinned Railway SDK dependency
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund
+      - name: Verify Railway SDK version and Sandbox API
+        working-directory: .railway
+        run: |
+          set -euo pipefail
+          npm ls railway --depth=0
+          node --input-type=module -e 'import { Sandbox } from "railway"; if (typeof Sandbox.create !== "function" || typeof Sandbox.prototype.exec !== "function" || typeof Sandbox.prototype.destroy !== "function") process.exit(1);'
+      - name: Check rehearsal JavaScript syntax
+        run: node --check .railway/production-backup-restore-rehearsal-sandbox.mjs
+      - name: Check rehearsal Bash syntax
+        run: bash -n .railway/production-backup-restore-rehearsal.sh
