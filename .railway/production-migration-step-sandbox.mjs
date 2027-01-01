@@ -85,7 +85,7 @@ try {
     result.exitCode !== 0 ||
     result.timedOut ||
     !result.stdout.includes(
-      "PRODUCTION_MIGRATION_STEP=PASS verified=" + target + " new_connection=true"
+      "PRODUCTION_MIGRATION_STEP=PASS verified=" + target + " new_connection=true invariants=true"
     )
   ) {
     throw new Error("The one-revision runner did not return its exact verified PASS marker.");
