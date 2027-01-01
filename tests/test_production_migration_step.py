@@ -71,7 +71,7 @@ def test_runner_has_lock_bounded_timeouts_and_new_connection_verification():
     assert "SET TRANSACTION READ ONLY" in source
     assert "pg_advisory_unlock" in source
     assert "alembic_command.upgrade(config, target)" in source
-    assert "command.upgrade(config, target)" not in source
+    assert source.count(".upgrade(config, target)") == 1
 
 
 def test_runner_rejects_non_private_database_host_and_requires_verify_full_tls():
