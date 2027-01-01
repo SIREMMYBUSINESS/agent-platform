@@ -24,7 +24,9 @@ jobs:
   production-inventory:
     name: Read-only inventory on single-use GitHub JIT runner
     if: ${{ inputs.authorize_read_only_recovery_inventory == true }}
-    runs-on: [self-hosted, linux, x64, railway-private-recovery]
+    runs-on:
+      group: railway-private-recovery-jit
+      labels: [self-hosted, linux, x64, railway-private-recovery]
     environment: production
     timeout-minutes: 10
     env:
@@ -53,6 +55,7 @@ jobs:
           {
             echo "### Production recovery inventory — single-use JIT runner"
             echo "- Runner identity: $RUNNER_NAME"
+            echo "- Runner group: railway-private-recovery-jit"
             echo "- Runner lifecycle: provisioner must use GitHub JIT configuration and destroy host after this one job"
             echo "- Network contract: DATABASE_URL hostname must end in .railway.internal"
             echo "- TLS: existing checker enforces sslmode=verify-full and supplied CA"
