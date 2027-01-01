@@ -5,21 +5,25 @@ on:
     paths:
       - "scripts/production_recovery_preflight.py"
       - "scripts/run_private_production_recovery_inventory.py"
+      - "scripts/private_recovery_network_probe.py"
       - "tests/test_production_recovery_preflight.py"
       - "tests/test_private_recovery_runner.py"
       - ".railway/production-recovery-preflight-sandbox.mjs"
       - ".github/workflows/production-recovery-preflight*.yml"
       - ".github/workflows/production-recovery-inventory-private-runner.yml"
+      - ".github/workflows/private-recovery-network-probe.yml"
   push:
     branches: [main]
     paths:
       - "scripts/production_recovery_preflight.py"
       - "scripts/run_private_production_recovery_inventory.py"
+      - "scripts/private_recovery_network_probe.py"
       - "tests/test_production_recovery_preflight.py"
       - "tests/test_private_recovery_runner.py"
       - ".railway/production-recovery-preflight-sandbox.mjs"
       - ".github/workflows/production-recovery-preflight*.yml"
       - ".github/workflows/production-recovery-inventory-private-runner.yml"
+      - ".github/workflows/private-recovery-network-probe.yml"
 
 permissions:
   contents: read
@@ -37,6 +41,8 @@ jobs:
           python-version: "3.12"
       - name: Run private recovery launcher contract tests
         run: python -m unittest discover -s tests -p 'test_private_recovery_runner.py'
+      - name: Compile non-production network probe
+        run: python -m py_compile scripts/private_recovery_network_probe.py
 
   postgres:
     runs-on: ubuntu-latest
