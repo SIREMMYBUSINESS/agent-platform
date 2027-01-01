@@ -1,0 +1,79 @@
+name: Production recovery inventory (ephemeral private runner)
+
+on:
+  workflow_dispatch:
+    inputs:
+      production_deployment_source_sha:
+        description: "Exact 40-character source commit SHA shown for the active Railway production deployment (recorded as operator-supplied provenance; not independently verified)"
+        required: true
+        type: string
+      authorize_read_only_recovery_inventory:
+        description: "Explicitly authorize the read-only production recovery inventory"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-recovery-inventory
+  cancel-in-progress: false
+
+jobs:
+  safety-tests:
+    name: Private-runner safety contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run private-runner safety tests
+        run: python -m unittest discover -s tests -p 'test_private_recovery_runner.py'
+
+  production-inventory:
+    name: Read-only inventory on ephemeral Railway-private runner
+    needs: safety-tests
+    if: ${{ inputs.authorize_read_only_recovery_inventory == true }}
+    runs-on: [self-hosted, linux, x64, railway-private-recovery, ephemeral]
+    environment: production
+    timeout-minutes: 10
+    env:
+      RECOVERY_RUNNER_EPHEMERAL: ${{ vars.RECOVERY_RUNNER_EPHEMERAL }}
+      DATABASE_URL: ${{ secrets.PRODUCTION_RECOVERY_DATABASE_URL }}
+      DATABASE_SSL_ROOT_CERT_B64: ${{ secrets.DATABASE_SSL_ROOT_CERT_B64 }}
+      EXPECTED_WORKER_ID: ${{ vars.PRODUCTION_EXPECTED_WORKER_ID }}
+      EXPECTED_DATABASE_REGION_ID: ${{ vars.PRODUCTION_EXPECTED_DATABASE_REGION_ID }}
+      WORKER_HEARTBEAT_MAX_AGE_SECONDS: "45"
+      QUEUE_STALE_RUNNING_SECONDS: "120"
+      PRODUCTION_DEPLOYMENT_SOURCE_SHA: ${{ inputs.production_deployment_source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned PostgreSQL driver
+        run: python -m pip install --no-cache-dir "psycopg[binary]==3.3.9"
+      - name: Validate runner and execute read-only inventory
+        run: python scripts/run_private_production_recovery_inventory.py
+      - name: Record execution boundary
+        if: always()
+        run: |
+          {
+            echo "### Production recovery inventory — private runner"
+            echo "- Runner contract: externally provisioned ephemeral self-hosted runner"
+            echo "- Network contract: DATABASE_URL hostname must end in .railway.internal"
+            echo "- TLS: existing checker enforces sslmode=verify-full and supplied CA"
+            echo "- SQL: existing checker starts a PostgreSQL READ ONLY transaction"
+            echo "- Migrations, queue mutations, retries, and provider calls: not invoked"
+            echo "- Persistent production service or public endpoint: not created by this workflow"
+            echo "- Checker source commit: $GITHUB_SHA"
+            echo "- Operator-supplied production deployment source SHA: $PRODUCTION_DEPLOYMENT_SOURCE_SHA (not independently verified)"
+          } >> "$GITHUB_STEP_SUMMARY"
