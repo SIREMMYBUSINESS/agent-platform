@@ -1,0 +1,79 @@
+name: Production backup and disposable restore rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_backup_rehearsal:
+        description: "Authorize a read-only production dump and isolated disposable restore rehearsal"
+        required: true
+        type: boolean
+        default: false
+      expected_alembic_revision:
+        description: "Expected exact production Alembic revision"
+        required: true
+        type: string
+        default: "0029_single_worker_heartbeat"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-backup-restore-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  backup-restore-rehearsal:
+    name: Dump production and restore in disposable private Sandbox
+    if: ${{ inputs.authorize_backup_rehearsal == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: production
+    steps:
+      - name: Check out reviewed workflow source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Validate exact expected revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ inputs.expected_alembic_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_REVISION" != "0029_single_worker_heartbeat" ]]; then
+            echo "::error::This migration-readiness rehearsal is pinned to 0029_single_worker_heartbeat."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pinned Railway Sandbox SDK
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+
+      - name: Run dump and restore entirely inside private Railway Sandbox
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+          EXPECTED_ALEMBIC_REVISION: ${{ inputs.expected_alembic_revision }}
+        run: node .railway/production-backup-restore-rehearsal-sandbox.mjs
+
+      - name: Record safety boundary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Production backup and restore rehearsal"
+            echo "- Trigger: manual workflow_dispatch with explicit authorization"
+            echo "- Protected environment: production"
+            echo "- Production access: dedicated read-only database URL only"
+            echo "- Dump destination: ephemeral private Railway Sandbox"
+            echo "- Restore destination: disposable local PostgreSQL instance inside that Sandbox"
+            echo "- Production writes, migrations, service changes, queue operations and provider calls: not invoked"
+            echo "- Dump artifact uploaded to GitHub: no"
+            echo "- Persistent Railway service, volume or public domain created: no"
+          } >> "$GITHUB_STEP_SUMMARY"
