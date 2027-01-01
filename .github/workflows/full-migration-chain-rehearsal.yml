@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# New commits supersede earlier rehearsals on this PR branch. Cancel only the
+# older run in this workflow so stale benchmark matrices do not occupy runners.
+concurrency:
+  group: full-migration-chain-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   full-chain:
     name: Disposable PostgreSQL 18 full-chain rehearsal
