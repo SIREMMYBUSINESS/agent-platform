@@ -68,6 +68,7 @@ def test_runner_has_lock_bounded_timeouts_and_new_connection_verification():
     assert "SET statement_timeout" in source
     assert "SET idle_in_transaction_session_timeout" in source
     assert "_verify_new_connection(engine, target)" in source
+    assert "verify_revision_invariants(verification, expected_revision)" in source
     assert "SET TRANSACTION READ ONLY" in source
     assert "pg_advisory_unlock" in source
     assert "alembic_command.upgrade(config, target)" in source
