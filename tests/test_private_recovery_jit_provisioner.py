@@ -22,6 +22,38 @@ BASE = {
 
 
 class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
+    def test_wait_for_job_requires_the_expected_jit_runner(self):
+        completed = {
+            "id": BASE["job_id"],
+            "status": "completed",
+            "conclusion": "success",
+            "runner_id": 77,
+        }
+        with patch.object(provisioner, "github_request", return_value=completed):
+            self.assertEqual(provisioner.wait_for_job(BASE, 77), completed)
+
+    def test_wait_for_job_rejects_a_different_runner(self):
+        completed = {
+            "id": BASE["job_id"],
+            "status": "completed",
+            "conclusion": "success",
+            "runner_id": 88,
+        }
+        with patch.object(provisioner, "github_request", return_value=completed):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "unexpected runner"):
+                provisioner.wait_for_job(BASE, 77)
+
+    def test_wait_for_job_rejects_missing_runner_identity_on_completion(self):
+        completed = {
+            "id": BASE["job_id"],
+            "status": "completed",
+            "conclusion": "success",
+            "runner_id": None,
+        }
+        with patch.object(provisioner, "github_request", return_value=completed):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "does not identify"):
+                provisioner.wait_for_job(BASE, 77)
+
     def test_runner_group_must_be_repository_and_workflow_restricted(self):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
