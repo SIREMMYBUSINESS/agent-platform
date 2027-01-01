@@ -1216,20 +1216,18 @@ def test_public_demo_postgres_session_isolation_and_persistent_turns(migrated_po
 
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0042_tenant_default_business"], indirect=True)
 @pytest.mark.postgres
-def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(migrated_postgres_schema):
+def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(postgres_schema_at_revision):
     """Rehearse the 0043/0044 schema and prove an ambiguous send is never requeued."""
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     alembic_config = Config(str(config_path))
 
-    # The fixture creates a disposable, isolated schema. Rewind only that
-    # schema to the exact pre-outreach revision, then replay the two production
-    # migrations under test. No shared or production database is reachable.
+    # Start at the exact pre-outreach revision in an isolated disposable schema,
+    # then exercise only the forward 0043/0044 migration path.
     with engine.connect() as connection:
         alembic_config.attributes["connection"] = connection
-        command.downgrade(alembic_config, "0042_tenant_default_business")
-        connection.commit()
         command.upgrade(alembic_config, "0044_outreach_delivery_leases")
         connection.commit()
         validate_outreach_recovery_schema(connection)
