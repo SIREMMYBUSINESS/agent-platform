@@ -5,11 +5,46 @@ import pytest
 from app.workers.outreach_schema import validate_outreach_recovery_schema
 
 
+STATUS_SQL = (
+    "status IN ('scheduled', 'sending', 'sent', 'delivered', 'failed', "
+    "'outcome_unknown', 'dry_run')"
+)
+OUTCOME_SQL = (
+    "outcome IN ('claimed', 'accepted', 'definite_failure', 'retryable', "
+    "'outcome_unknown', 'not_started')"
+)
+
+
 class FakeInspector:
-    def __init__(self, *, missing_table=None, missing_columns=None, valid=True):
+    def __init__(
+        self, *, missing_table=None, missing_columns=None, constraints=None,
+        unique_constraints=None,
+    ):
         self.missing_table = missing_table
         self.missing_columns = missing_columns or {}
-        self.valid = valid
+        self.constraints = constraints or {
+            "outreach_messages": [{
+                "name": "ck_outreach_messages_status",
+                "sqltext": STATUS_SQL,
+                "dialect_options": {"not_valid": False},
+            }],
+            "outreach_delivery_attempts": [
+                {
+                    "name": "ck_outreach_delivery_attempts_outcome",
+                    "sqltext": OUTCOME_SQL,
+                    "dialect_options": {"not_valid": False},
+                },
+                {
+                    "name": "ck_outreach_delivery_attempts_number",
+                    "sqltext": "attempt_number >= 1",
+                    "dialect_options": {"not_valid": False},
+                },
+            ],
+        }
+        self.unique_constraints = unique_constraints or [{
+            "name": "uq_outreach_delivery_attempts_number",
+            "column_names": ["message_id", "attempt_number"],
+        }]
 
     def get_table_names(self):
         names = {"outreach_messages", "outreach_delivery_attempts"}
@@ -33,20 +68,10 @@ class FakeInspector:
         return [{"name": name} for name in sorted(required - self.missing_columns.get(table, set()))]
 
     def get_check_constraints(self, table):
-        if not self.valid:
-            return []
-        return [{
-            "name": "ck_outreach_messages_status",
-            "sqltext": "status IN ('scheduled', 'sending', 'sent', 'delivered', 'failed', 'outcome_unknown', 'dry_run')",
-        }]
+        return self.constraints.get(table, [])
 
     def get_unique_constraints(self, table):
-        if not self.valid:
-            return []
-        return [{
-            "name": "uq_outreach_delivery_attempts_number",
-            "column_names": ["message_id", "attempt_number"],
-        }]
+        return self.unique_constraints
 
 
 @pytest.fixture
@@ -80,9 +105,74 @@ def test_recovery_schema_rejects_missing_attempt_ledger_columns(inspector_factor
         validate_outreach_recovery_schema(object())
 
 
-def test_recovery_schema_rejects_missing_at_most_once_constraints(inspector_factory):
-    inspector_factory(FakeInspector(valid=False))
-    with pytest.raises(RuntimeError, match="outcome_unknown status constraint"):
+@pytest.mark.parametrize(
+    ("table", "constraint_name", "constraint"),
+    [
+        ("outreach_messages", "ck_outreach_messages_status", {
+            "name": "ck_outreach_messages_status", "sqltext": "status IN ('sending')",
+            "dialect_options": {"not_valid": False},
+        }),
+        ("outreach_messages", "ck_outreach_messages_status", {
+            "name": "ck_outreach_messages_status", "sqltext": STATUS_SQL,
+            "dialect_options": {"not_valid": True},
+        }),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_outcome", {
+            "name": "ck_outreach_delivery_attempts_outcome",
+            "sqltext": "outcome IN ('claimed', 'accepted')",
+            "dialect_options": {"not_valid": False},
+        }),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_outcome", {
+            "name": "ck_outreach_delivery_attempts_outcome", "sqltext": OUTCOME_SQL,
+            "dialect_options": {"not_valid": True},
+        }),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_number", {
+            "name": "ck_outreach_delivery_attempts_number", "sqltext": "attempt_number >= 0",
+            "dialect_options": {"not_valid": False},
+        }),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_number", {
+            "name": "ck_outreach_delivery_attempts_number", "sqltext": "attempt_number >= 1",
+            "dialect_options": {"not_valid": True},
+        }),
+    ],
+)
+def test_recovery_schema_rejects_missing_incorrect_or_unvalidated_checks(
+    inspector_factory, table, constraint_name, constraint
+):
+    constraints = {
+        "outreach_messages": [{
+            "name": "ck_outreach_messages_status",
+            "sqltext": STATUS_SQL,
+            "dialect_options": {"not_valid": False},
+        }],
+        "outreach_delivery_attempts": [
+            {
+                "name": "ck_outreach_delivery_attempts_outcome",
+                "sqltext": OUTCOME_SQL,
+                "dialect_options": {"not_valid": False},
+            },
+            {
+                "name": "ck_outreach_delivery_attempts_number",
+                "sqltext": "attempt_number >= 1",
+                "dialect_options": {"not_valid": False},
+            },
+        ],
+    }
+    constraints[table] = [item for item in constraints[table] if item["name"] != constraint_name]
+    if constraint is not None:
+        constraints[table].append(constraint)
+    inspector_factory(FakeInspector(constraints=constraints))
+    expected = {
+        "ck_outreach_messages_status": "outcome_unknown status constraint",
+        "ck_outreach_delivery_attempts_outcome": "delivery outcome constraint",
+        "ck_outreach_delivery_attempts_number": "positive attempt-number constraint",
+    }[constraint_name]
+    with pytest.raises(RuntimeError, match=expected):
+        validate_outreach_recovery_schema(object())
+
+
+def test_recovery_schema_rejects_missing_attempt_unique_constraint(inspector_factory):
+    inspector_factory(FakeInspector(unique_constraints=[]))
+    with pytest.raises(RuntimeError, match="unique \(message_id, attempt_number\)"):
         validate_outreach_recovery_schema(object())
 
 
