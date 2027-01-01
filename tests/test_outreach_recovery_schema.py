@@ -108,6 +108,9 @@ def test_recovery_schema_rejects_missing_attempt_ledger_columns(inspector_factor
 @pytest.mark.parametrize(
     ("table", "constraint_name", "constraint"),
     [
+        ("outreach_messages", "ck_outreach_messages_status", None),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_outcome", None),
+        ("outreach_delivery_attempts", "ck_outreach_delivery_attempts_number", None),
         ("outreach_messages", "ck_outreach_messages_status", {
             "name": "ck_outreach_messages_status", "sqltext": "status IN ('sending')",
             "dialect_options": {"not_valid": False},
