@@ -1,0 +1,133 @@
+name: Production migration — one reviewed revision (Railway private Sandbox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_parent:
+        description: "Exact current Alembic revision; must be the immediate parent of target"
+        required: true
+        type: choice
+        options:
+          - "0029_single_worker_heartbeat"
+          - "0030_tenant_db_route"
+          - "0031_voice_number_routes"
+          - "0032_workspace_identity_magic_links"
+          - "0033_business_voice_rate_limits"
+          - "0034_workspace_staff_mappings"
+          - "0035_message_sent_by_staff"
+          - "0036_nullable_event_log_conversation"
+          - "0037_booking_slot_overlap_protection"
+          - "0038_staff_availability_and_holidays"
+          - "0039_voice_transcription_consent_and_call_capture"
+          - "0040_voice_call_booking_turns"
+          - "0041_tenant_directory_audit"
+          - "0042_tenant_default_business"
+          - "0043_outreach_provider_outcomes"
+          - "0044_outreach_delivery_leases"
+          - "0045_public_demo_chat"
+      target:
+        description: "Exactly one literal next revision; never head or a range"
+        required: true
+        type: choice
+        options:
+          - "0030_tenant_db_route"
+          - "0031_voice_number_routes"
+          - "0032_workspace_identity_magic_links"
+          - "0033_business_voice_rate_limits"
+          - "0034_workspace_staff_mappings"
+          - "0035_message_sent_by_staff"
+          - "0036_nullable_event_log_conversation"
+          - "0037_booking_slot_overlap_protection"
+          - "0038_staff_availability_and_holidays"
+          - "0039_voice_transcription_consent_and_call_capture"
+          - "0040_voice_call_booking_turns"
+          - "0041_tenant_directory_audit"
+          - "0042_tenant_default_business"
+          - "0043_outreach_provider_outcomes"
+          - "0044_outreach_delivery_leases"
+          - "0045_public_demo_chat"
+          - "0046_redundant_index_cleanup"
+      authorize_production_migration:
+        description: "Explicitly authorize this one revision after production environment approval"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-migration-one-revision
+  cancel-in-progress: false
+
+jobs:
+  migrate-one-revision:
+    name: Apply exactly one revision in a private Railway Sandbox
+    if: ${{ github.ref == 'refs/heads/main' && inputs.authorize_production_migration == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - name: Check out immutable reviewed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Railway Sandbox SDK
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+
+      - name: Validate exact revision edge before Sandbox creation
+        env:
+          EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          python - <<'PY'
+          import os
+          from scripts.production_migration_chain import EXPECTED_PARENTS
+          parent = os.environ["EXPECTED_PARENT"]
+          target = os.environ["TARGET"]
+          if EXPECTED_PARENTS.get(target) != parent:
+              raise SystemExit("Selected target is not the exact next revision after expected_parent.")
+          PY
+
+      - name: Validate Railway workspace-token contract
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
+
+      - name: Run exactly one revision in private Railway Sandbox
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+          MIGRATION_EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          MIGRATION_TARGET: ${{ inputs.target }}
+        run: node .railway/production-migration-step-sandbox.mjs
+
+      - name: Record narrow execution boundary
+        if: always()
+        env:
+          EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          {
+            echo "### One-revision production migration"
+            echo "- Requested edge: `$EXPECTED_PARENT` → `$TARGET`"
+            echo "- Execution environment: protected `production` approval + private Railway Sandbox"
+            echo "- Maximum Alembic upgrade calls: one"
+            echo "- Automatic retry / next-revision continuation: none"
+            echo "- No backup/restore, service control, deployment/restart, queue/provider, or outreach operations are included"
+          } >> "$GITHUB_STEP_SUMMARY"

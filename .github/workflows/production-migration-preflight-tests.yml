@@ -1,13 +1,19 @@
-name: Production migration preflight contract tests
+name: Production migration runner and preflight contract tests
 
 on:
   pull_request:
     paths:
       - "scripts/production_migration_chain.py"
       - "scripts/production_migration_preflight.py"
+      - "scripts/production_migration_step.py"
+      - "scripts/production_migration_step_checks.py"
       - "migrations/versions/**"
       - "tests/test_production_migration_chain.py"
       - "tests/test_production_migration_preflight_query.py"
+      - "tests/test_production_migration_step.py"
+      - "tests/test_production_migration_step_checks.py"
+      - ".railway/production-migration-step-sandbox.mjs"
+      - ".github/workflows/railway-production-migration-step.yml"
       - ".github/workflows/production-migration-preflight-tests.yml"
 
 permissions:
@@ -38,4 +44,6 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_production_migration_preflight_query.py \
-            tests/test_production_migration_chain.py
+            tests/test_production_migration_chain.py \
+            tests/test_production_migration_step.py \
+            tests/test_production_migration_step_checks.py
