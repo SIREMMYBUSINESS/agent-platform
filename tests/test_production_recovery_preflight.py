@@ -14,11 +14,12 @@ def test_classification_never_treats_ambiguous_outcomes_as_healthy():
         "schema_contract": {"ok": True},
         "revision_contract": {"ok": True},
         "worker": {"fresh_and_identified": True},
-        "queue": {"stale_running_tasks": 0, "retryable_tasks": 0, "due_waiting_tasks": 0},
+        "queue": {"status_counts": {}, "stale_running_tasks": 0, "retryable_tasks": 0, "due_waiting_tasks": 0},
         "ambiguous_provider_outcomes": {
             "messages_outcome_unknown": 0,
             "messages_sending_after_provider_call_start": 0,
             "messages_sending_with_expired_lease_and_no_call_start": 0,
+            "messages_sending_with_expired_lease_after_call_start": 0,
             "attempts_outcome_unknown": 0,
             "attempts_claimed_with_call_started_but_unfinished": 0,
         },
@@ -138,9 +139,12 @@ def test_recovery_report_reads_exact_revision_schema_worker_queue_and_attempts()
                 assert report["outreach"]["attempt_outcome_counts"]["claimed"] == 1
                 assert report["ambiguous_provider_outcomes"]["messages_sending_after_provider_call_start"] == 1
                 assert report["ambiguous_provider_outcomes"]["messages_sending_with_expired_lease_and_no_call_start"] == 1
+                assert report["ambiguous_provider_outcomes"]["messages_sending_with_expired_lease_after_call_start"] == 1
                 assert report["ambiguous_provider_outcomes"]["attempts_outcome_unknown"] == 1
                 assert report["ambiguous_provider_outcomes"]["attempts_claimed_with_call_started_but_unfinished"] == 1
                 assert report["overall_status"] == "REVIEW_REQUIRED"
+                with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+                    cursor.execute("INSERT INTO worker_heartbeats VALUES ('forbidden','eu-west-1','running',now(),now())")
             connection.rollback()
     finally:
         with psycopg.connect(dsn, autocommit=True) as admin:
