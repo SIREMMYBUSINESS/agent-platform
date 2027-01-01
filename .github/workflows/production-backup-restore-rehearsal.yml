@@ -52,7 +52,14 @@ jobs:
           node-version: "22"
 
       - name: Install pinned Railway Sandbox SDK
-        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund
+
+      - name: Verify installed Railway Sandbox SDK
+        working-directory: .railway
+        run: |
+          set -euo pipefail
+          npm ls railway --depth=0
+          node --input-type=module -e 'import { Sandbox } from "railway"; if (typeof Sandbox.create !== "function") process.exit(1);'
 
       - name: Run dump and restore entirely inside private Railway Sandbox
         env:
