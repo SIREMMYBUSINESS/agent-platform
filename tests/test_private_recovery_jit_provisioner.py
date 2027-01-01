@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+from scripts import private_recovery_jit_provisioner as provisioner
+
+
+BASE = {
+    "repo": "SIREMMYBUSINESS/agent-platform",
+    "token": "never-print-this",
+    "group_id": 42,
+    "run_id": 1234,
+    "job_id": 5678,
+    "adapter": "/tmp/fake-host-adapter",
+    "online_timeout": 1,
+    "job_timeout": 1,
+    "cleanup_timeout": 1,
+    "poll_interval": 1,
+}
+
+
+class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
+    def test_runner_group_must_be_repository_and_workflow_restricted(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+        }
+        repository = {"id": 99}
+        selected = {"repositories": [{"id": 99}]}
+        with patch.object(
+            provisioner, "github_request", side_effect=[group, repository, selected]
+        ) as request:
+            provisioner.validate_runner_group(BASE)
+        self.assertEqual(request.call_count, 3)
+
+    def test_runner_group_rejects_public_visibility(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "all",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+        }
+        with patch.object(provisioner, "github_request", return_value=group):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "selected repositories"):
+                provisioner.validate_runner_group(BASE)
+
+    def test_runner_group_rejects_additional_repository_members(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+        }
+        with patch.object(
+            provisioner,
+            "github_request",
+            side_effect=[group, {"id": 99}, {"repositories": [{"id": 99}, {"id": 100}]}],
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "exclusively"):
+                provisioner.validate_runner_group(BASE)
+
+    def test_only_manually_dispatched_allowlisted_workflows_are_eligible(self):
+        with patch.object(
+            provisioner,
+            "github_request",
+            side_effect=[
+                {"event": "workflow_dispatch",
+                 "path": ".github/workflows/private-recovery-network-probe.yml"},
+                {"jobs": [{
+                    "id": 5678,
+                    "status": "queued",
+                    "labels": sorted(provisioner.REQUIRED_LABELS),
+                    "runner_id": None,
+                }]},
+            ],
+        ):
+            self.assertEqual(
+                provisioner.validate_queued_job(BASE),
+                ".github/workflows/private-recovery-network-probe.yml",
+            )
+
+    def test_rejects_non_manual_workflow(self):
+        with patch.object(provisioner, "github_request", return_value={"event": "push"}):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "not manually dispatched"):
+                provisioner.validate_queued_job(BASE)
+
+    def test_rejects_unapproved_workflow_path(self):
+        with patch.object(
+            provisioner, "github_request",
+            return_value={"event": "workflow_dispatch", "path": ".github/workflows/ci.yml"},
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "not allowlisted"):
+                provisioner.validate_queued_job(BASE)
+
+    def test_rejects_job_without_required_labels(self):
+        with patch.object(
+            provisioner, "github_request",
+            side_effect=[
+                {"event": "workflow_dispatch",
+                 "path": ".github/workflows/private-recovery-network-probe.yml"},
+                {"jobs": [{"id": 5678, "status": "queued", "labels": ["ubuntu-latest"]}]},
+            ],
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "labels"):
+                provisioner.validate_queued_job(BASE)
+
+    def test_rejects_job_that_is_not_queued_or_is_already_assigned(self):
+        for job in (
+            {"id": 5678, "status": "in_progress", "labels": sorted(provisioner.REQUIRED_LABELS)},
+            {"id": 5678, "status": "queued", "labels": sorted(provisioner.REQUIRED_LABELS), "runner_id": 7},
+        ):
+            with self.subTest(job=job), patch.object(
+                provisioner, "github_request",
+                side_effect=[
+                    {"event": "workflow_dispatch",
+                     "path": ".github/workflows/private-recovery-network-probe.yml"},
+                    {"jobs": [job]},
+                ],
+            ):
+                with self.assertRaises(provisioner.ProvisioningError):
+                    provisioner.validate_queued_job(BASE)
+
+    def test_adapter_receives_jit_payload_on_stdin_not_argv(self):
+        completed = type("Completed", (), {"returncode": 0, "stdout": '{"host_id":"host-1"}'})()
+        with patch.object(provisioner.subprocess, "run", return_value=completed) as run:
+            result = provisioner.invoke_host_adapter(
+                BASE, "provision", {"encoded_jit_config": "sensitive-one-time-value"}
+            )
+        self.assertEqual(result, {"host_id": "host-1"})
+        self.assertEqual(run.call_args.args[0], [BASE["adapter"], "provision"])
+        self.assertIn("sensitive-one-time-value", run.call_args.kwargs["input"])
+        self.assertNotIn("sensitive-one-time-value", str(run.call_args.args[0]))
+
+    def test_adapter_stderr_is_not_exposed(self):
+        completed = type("Completed", (), {"returncode": 1, "stdout": "", "stderr": "secret details"})()
+        with patch.object(provisioner.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "adapter provision operation failed"):
+                provisioner.invoke_host_adapter(BASE, "provision", {})
+
+    def test_github_http_error_does_not_expose_response_body(self):
+        from urllib.error import HTTPError
+        error = HTTPError("https://api.github.com/private", 403, "forbidden", {}, None)
+        with patch.object(provisioner, "urlopen", side_effect=error):
+            with self.assertRaises(provisioner.ProvisioningError) as raised:
+                provisioner.github_request(BASE, "GET", "/repos/example/repo")
+        self.assertNotIn("never-print-this", str(raised.exception))
+        self.assertNotIn("forbidden", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
