@@ -1,98 +1,115 @@
 # Production recovery inventory: private-runner execution contract
 
-## Why this exists
+## Scope and current status
 
-The Railway Sandbox inventory workflow can complete its disposable PostgreSQL
-tests but may be blocked before database access when Railway refuses Sandbox
-provisioning. The alternative workflow in
-`.github/workflows/production-recovery-inventory-private-runner.yml` reuses
-the existing `scripts/production_recovery_preflight.py` checker. It does not
-replace or weaken that checker.
+The Railway Sandbox inventory workflow may be blocked before database access
+when Railway refuses Sandbox provisioning. The alternative workflow
+'.github/workflows/production-recovery-inventory-private-runner.yml' reuses
+the existing read-only checker. It does not provision compute and remains
+manually gated. No production inventory is authorized by this document.
 
-## Required execution environment
+## Required runner model: GitHub JIT, single-use
 
-The workflow intentionally does not provision compute. Before it can run, an
-operator/platform administrator must provide a **short-lived, ephemeral
-GitHub self-hosted runner** that:
+A trusted external provisioner must create a GitHub just-in-time (JIT)
+self-hosted runner using GitHub's generate-JIT-config API and the encoded JIT
+configuration. The runner must be configured for one job and must not be a
+persistent runner installed on an API or worker production instance.
 
-- runs inside a Railway runtime/network context that can resolve and reach the
-  production PostgreSQL service through its `.railway.internal` hostname;
-- is registered with the exact labels
-  `self-hosted`, `linux`, `x64`, `railway-private-recovery`, and
-  `ephemeral`;
-- is genuinely ephemeral (one job, then destroyed), not a persistent runner
-  installed on an API or worker production instance;
-- has outbound connectivity needed for GitHub Actions registration and job
-  execution, but no public inbound endpoint;
-- is not an application service and does not expose a public domain.
+Required controls:
 
-The runner must be provisioned outside this workflow. The workflow does not
-create a Railway service, VM, tunnel, public TCP proxy, or network route. A
-runner label is only a scheduling selector; it is not proof of ephemeral
-lifecycle. The environment variable `RECOVERY_RUNNER_EPHEMERAL=true` is an
-operator attestation and must only be configured by the trusted runner
-provisioning system after enforcing one-job destruction.
+- Use a narrowly scoped GitHub App installation token, not a long-lived PAT.
+  Grant only the repository permissions needed to create a JIT runner and
+  observe its lifecycle. Keep the App private key and installation token in
+  the provisioner's secret store, never on the runner.
+- Generate a unique runner name and labels: self-hosted, linux, x64, and
+  railway-private-recovery.
+- Start the runner with the one-time JIT configuration. Do not register a
+  reusable runner with config.sh or retain a runner registration token.
+- Place the runner process in an authorized Railway private-network context
+  that can resolve and reach the test PostgreSQL service through its
+  .railway.internal hostname. Do not attach it to the production API or
+  worker process.
+- Do not expose inbound ports, a public domain, a public database endpoint,
+  or a TCP proxy. Restrict outbound access to what GitHub Actions and the
+  approved test require.
+- Destroy the runner host after the job. A GitHub runner label or environment
+  variable is not evidence of ephemerality.
 
-**Important feasibility gate:** Railway private networking is scoped to
-Railway workloads. A generic GitHub-hosted runner or an unrelated cloud
-runner cannot be assumed to reach a `.railway.internal` hostname. If an
-ephemeral runner cannot be placed in an authorized Railway network context
-without creating a persistent production service, this workflow must remain
-unusable. Do not substitute a public database endpoint, public TCP proxy,
-long-lived runner, production API/worker shell, or weakened TLS settings.
+GitHub JIT registration is a one-job runner mechanism; it does not itself
+create or destroy the compute host. The provisioner remains responsible for
+host lifecycle and must produce independently reviewable evidence.
 
-## GitHub environment configuration
+## Required teardown and credential-revocation evidence
 
-Configure these values only in the protected `production` environment:
+For every runner execution, retain a sanitized audit record containing:
 
-| Name | Type | Purpose |
-| --- | --- | --- |
-| `PRODUCTION_RECOVERY_DATABASE_URL` | Secret | Read-only database connection string using the Railway private hostname |
-| `DATABASE_SSL_ROOT_CERT_B64` | Secret | Base64-encoded trusted PostgreSQL CA certificate |
-| `PRODUCTION_EXPECTED_WORKER_ID` | Variable | Exact worker service identity expected in heartbeat rows |
-| `PRODUCTION_EXPECTED_DATABASE_REGION_ID` | Variable | Expected database region, if used by the checker |
-| `RECOVERY_RUNNER_EPHEMERAL` | Variable | Must be `true`, set only by trusted ephemeral runner provisioning |
+1. JIT runner creation request timestamp, unique runner name, returned runner
+   ID, runner group, labels, and confirmation that JIT configuration was used.
+2. The GitHub Actions workflow run ID and job ID assigned to that runner.
+3. Job completion timestamp and terminal conclusion.
+4. A post-job GitHub API query showing the runner ID is no longer registered.
+5. Host/provider evidence showing the runner process and host were destroyed.
+6. Confirmation that the one-time JIT configuration was discarded and the
+   GitHub App installation token was revoked or allowed to expire; the App
+   private key was never present on the runner.
+7. Confirmation that no reusable runner credential, disk snapshot, or
+   runner workspace containing credentials was retained.
 
-The database credential must be a dedicated least-privilege role with SELECT
-access to the inventory's required catalog and application tables. Do not use
-a general application owner credential. Keep GitHub environment approval
-enabled. Do not place secrets in repository variables, command-line
-arguments, logs, artifacts, or workflow summaries.
+If the job is canceled, times out, or loses connectivity, the provisioner
+must still destroy the host, revoke/expire its short-lived credentials, and
+verify runner deregistration. A failed teardown is a security incident and
+blocks further use.
 
-## Execution guarantees and limitations
+## Private-network feasibility test — non-production only
 
-The launcher rejects execution unless the ephemeral attestation is present,
-the DSN hostname ends in `.railway.internal`, the CA secret exists, the
-expected worker identity is configured, and the supplied source SHA is
-well-formed. The existing checker then independently validates the CA,
-connects with `sslmode=verify-full`, starts `SET TRANSACTION READ ONLY`,
-sets a statement timeout, runs SELECT-only inventory queries, rolls back,
-and emits the existing structured aggregate report.
+Before any production workflow dispatch, run the separately gated
+private-recovery-network-probe.yml workflow on the same JIT runner runtime,
+using only a disposable non-production PostgreSQL service in the same
+authorized Railway private-network context. The test must demonstrate:
 
-The source SHA remains operator-supplied provenance; this workflow does not
-independently verify the deployed Railway image/source. The runner marker is
-also an attestation, not cryptographic proof. These facts must remain visible
-in the execution summary.
+- DNS resolution of the test service's .railway.internal hostname to
+  non-public addresses;
+- TCP connection to the test PostgreSQL port;
+- PostgreSQL TLS negotiation with sslmode=verify-full, the supplied test
+  CA, and hostname verification;
+- a harmless SELECT 1 against the disposable test database.
 
-No migration, deployment, restart, queue mutation, retry, message mutation,
-provider call, or automatic recovery action is part of this workflow.
+The probe must not receive production DB credentials, production CA
+secrets, or production environment access. A GitHub-hosted runner is not
+evidence of Railway private-network reachability. Capture sanitized hostname,
+resolved IPs, TCP result, TLS result, runner name/ID, workflow run/job IDs,
+and teardown evidence. Never print DSNs, passwords, certificates, or tokens.
 
-## Pre-activation checklist
+## Production inventory workflow boundary
 
-Do not dispatch the production inventory until all items are independently
-confirmed:
+The production inventory workflow remains manually dispatched with a
+false-by-default authorization input and a protected production environment.
+It uses a separate least-privilege database credential with SELECT access only.
+The existing checker enforces sslmode=verify-full, CA verification, a
+PostgreSQL READ ONLY transaction, statement timeout, SELECT-only inventory
+queries, and rollback.
 
-1. The runner is truly one-job ephemeral and destroyed after the job.
-2. The runner has private DNS and TCP reachability to the production DB using
-   the private Railway hostname.
-3. TLS hostname verification succeeds with the supplied CA; never use
-   `sslmode=require`, `prefer`, or `disable`.
-4. The database credential is least-privilege and read-only at the role level
-   as well as within the transaction.
-5. GitHub `production` environment approval and required reviewers are active.
-6. The worker identity, region, and operator-supplied deployment SHA are
+The production deployment SHA is operator-supplied provenance; it is not
+independently verified by this workflow. No migration, deployment, restart,
+queue mutation, retry, message mutation, provider call, or automatic recovery
+action is included.
+
+## Activation gates
+
+Do not dispatch production inventory until all are independently evidenced:
+
+1. The runner uses GitHub JIT configuration and accepts only one job.
+2. The actual runner host is ephemeral and its destruction is proven.
+3. GitHub runner deregistration and short-lived credential revocation/expiry
+   are proven after the job.
+4. The isolated non-production probe passes private DNS, TCP, PostgreSQL TLS
+   hostname verification, and SELECT 1.
+5. The production DB credential is least-privilege and read-only at the role
+   level as well as within the transaction.
+6. GitHub production environment approval and required reviewers are active.
+7. The worker identity, region, and operator-supplied deployment SHA are
    checked against current authoritative deployment metadata.
-7. A reviewer has inspected the exact workflow commit and its safety tests.
+8. A reviewer has inspected the exact workflow commit and all CI results.
 
-If any item cannot be demonstrated, keep the existing Railway Sandbox workflow
-and this alternative dormant. Production recovery remains unverified.
+If any item cannot be demonstrated, keep both inventory workflows dormant.
+Production recovery remains unverified.
