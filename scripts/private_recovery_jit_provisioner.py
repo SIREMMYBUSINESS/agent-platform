@@ -49,6 +49,9 @@ def load_config() -> dict[str, Any]:
     repo = _required("GITHUB_REPOSITORY")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ProvisioningError("GITHUB_REPOSITORY is malformed")
+    organization = _required("GITHUB_ORGANIZATION")
+    if repo.split("/", 1)[0].lower() != organization.lower():
+        raise ProvisioningError("repository must be transferred to the configured GitHub organization")
     token = _required("GITHUB_APP_INSTALLATION_TOKEN")
     group_id = _required("GITHUB_RUNNER_GROUP_ID")
     if not group_id.isdigit():
@@ -62,6 +65,7 @@ def load_config() -> dict[str, Any]:
         raise ProvisioningError("PRIVATE_RUNNER_HOST_ADAPTER must be an executable absolute path")
     return {
         "repo": repo,
+        "organization": organization,
         "token": token,
         "group_id": int(group_id),
         "run_id": int(run_id),
@@ -110,8 +114,12 @@ def github_request(
 def validate_runner_group(config: dict[str, Any]) -> None:
     repo = config["repo"]
     group_id = config["group_id"]
+    organization = config["organization"]
+    org = github_request(config, "GET", f"/orgs/{organization}")
+    if not org or org.get("login", "").lower() != organization.lower():
+        raise ProvisioningError("configured GitHub owner is not an accessible organization")
     group = github_request(
-        config, "GET", f"/repos/{repo}/actions/runner-groups/{group_id}"
+        config, "GET", f"/orgs/{organization}/actions/runner-groups/{group_id}"
     )
     if not group or group.get("name") != RUNNER_GROUP_NAME:
         raise ProvisioningError("configured runner group is not the dedicated recovery group")
@@ -121,11 +129,12 @@ def validate_runner_group(config: dict[str, Any]) -> None:
         raise ProvisioningError("runner group must not allow public repositories")
     if group.get("restricted_to_workflows") is not True:
         raise ProvisioningError("runner group must be restricted to approved workflows")
-    selected_workflows = group.get("selected_workflows") or []
-    if not selected_workflows or not all(
-        any(path in item for item in selected_workflows) for path in ALLOWED_WORKFLOWS
-    ):
-        raise ProvisioningError("runner group workflow allowlist is incomplete")
+    selected_workflows = set(group.get("selected_workflows") or [])
+    required_workflows = {
+        f"{repo}/{path}@refs/heads/main" for path in ALLOWED_WORKFLOWS
+    }
+    if not required_workflows.issubset(selected_workflows):
+        raise ProvisioningError("runner group must allow only the reviewed main-branch recovery workflows")
 
     repository = github_request(config, "GET", f"/repos/{repo}")
     repo_id = repository.get("id") if repository else None
@@ -134,7 +143,7 @@ def validate_runner_group(config: dict[str, Any]) -> None:
     selected = github_request(
         config,
         "GET",
-        f"/repos/{repo}/actions/runner-groups/{group_id}/repositories?per_page=100",
+        f"/orgs/{organization}/actions/runner-groups/{group_id}/repositories?per_page=100",
     )
     selected_ids = sorted(
         item.get("id") for item in (selected or {}).get("repositories", [])
@@ -153,8 +162,8 @@ def validate_queued_job(config: dict[str, Any]) -> str:
         raise ProvisioningError("expected workflow run is missing or not manually dispatched")
     # GitHub workflow-run paths may append @refs/heads/<branch>.
     workflow_path = (run.get("path") or "").split("@", 1)[0]
-    if workflow_path not in ALLOWED_WORKFLOWS:
-        raise ProvisioningError("workflow is not allowlisted for private recovery runners")
+    if workflow_path not in ALLOWED_WORKFLOWS or run.get("head_branch") != "main":
+        raise ProvisioningError("workflow must be an allowlisted recovery workflow dispatched from main")
 
     jobs = github_request(
         config,
@@ -205,7 +214,7 @@ def wait_for_runner(
     config: dict[str, Any], runner_id: int, *, online: bool, timeout: int
 ) -> dict[str, Any] | None:
     deadline = time.monotonic() + timeout
-    path = f"/repos/{config['repo']}/actions/runners/{runner_id}"
+    path = f"/orgs/{config['organization']}/actions/runners/{runner_id}"
     while time.monotonic() < deadline:
         runner = github_request(config, "GET", path, allow_404=True)
         if online and runner and runner.get("status") == "online":
@@ -235,7 +244,7 @@ def execute(config: dict[str, Any]) -> int:
     generated = github_request(
         config,
         "POST",
-        f"/repos/{config['repo']}/actions/runners/generate-jitconfig",
+        f"/orgs/{config['organization']}/actions/runners/generate-jitconfig",
         {
             "name": runner_name,
             "runner_group_id": config["group_id"],
