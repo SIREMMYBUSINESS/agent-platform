@@ -1,0 +1,95 @@
+name: Production recovery inventory (Railway Sandbox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_read_only_recovery_inventory:
+        description: "Explicitly authorize the read-only production recovery inventory"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-recovery-inventory
+  cancel-in-progress: false
+
+jobs:
+  postgres-tests:
+    name: Disposable PostgreSQL recovery-inventory tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: recovery_preflight_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recovery_preflight_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      POSTGRES_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/recovery_preflight_test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --no-cache-dir "psycopg[binary]==3.3.9" "pytest>=8.0"
+      - name: Run recovery inventory tests
+        run: python -m pytest -q tests/test_production_recovery_preflight.py
+
+  production-inventory:
+    name: Read-only inventory in ephemeral private Railway Sandbox
+    needs: postgres-tests
+    if: ${{ inputs.authorize_read_only_recovery_inventory == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Check out reviewed checker
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned Railway Sandbox SDK
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Validate workspace-token environment contract
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
+      - name: Run read-only inventory and destroy Sandbox
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node .railway/production-recovery-preflight-sandbox.mjs
+      - name: Record safety boundary
+        if: always()
+        run: |
+          {
+            echo "### Production recovery inventory"
+            echo "- Database access: PostgreSQL READ ONLY transaction"
+            echo "- Network: ephemeral Railway Sandbox with PRIVATE isolation"
+            echo "- Database writes/migrations: not invoked"
+            echo "- Queue/message/provider actions: not invoked"
+            echo "- Persistent Railway service or public domain: not created"
+            echo "- Source/checker commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
