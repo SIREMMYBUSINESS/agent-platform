@@ -61,7 +61,7 @@ repository, workflow path, one-time encoded JIT configuration,
 \`one_job_only: true\`, and the required network context
 \`authorized-railway-private-network\`.
 
-The provision command must create an ephemeral host in the authorized
+If the provision command fails after partially creating a host but before it can return a host ID, the adapter itself must roll back that partial host before exiting nonzero. The provision command must create an ephemeral host in the authorized
 Railway private-network context, start the runner using the supplied JIT
 configuration, and return JSON containing a non-empty \`host_id\`. It must not
 create a public endpoint, inbound listener, TCP proxy, or persistent runner.
