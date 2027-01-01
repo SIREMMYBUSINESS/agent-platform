@@ -148,6 +148,9 @@ def run_one_revision(expected_parent: str, target: str) -> int:
         migration_connection.exec_driver_sql(
             f"SET idle_in_transaction_session_timeout = '{IDLE_TRANSACTION_TIMEOUT}'"
         )
+        # End the read/setup transaction before Alembic starts its own migration
+        # transaction. Session-level timeouts and the advisory lock remain active.
+        migration_connection.commit()
 
         config = Config(str(ROOT / "alembic.ini"))
         config.attributes["connection"] = migration_connection
