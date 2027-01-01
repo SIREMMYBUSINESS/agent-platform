@@ -1,0 +1,75 @@
+name: Production private connectivity smoke test (Railway Sandbox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_read_only_connectivity_smoke:
+        description: "Authorize one ephemeral private Sandbox and a read-only PostgreSQL SELECT 1 connectivity check"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-platform-production-connectivity-smoke
+  cancel-in-progress: false
+
+jobs:
+  source-check:
+    name: Validate smoke-test source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check JavaScript syntax
+        run: node --check .railway/production-connectivity-smoke.mjs
+
+  production-connectivity-smoke:
+    name: Private Sandbox TLS and SELECT 1
+    needs: source-check
+    if: ${{ inputs.authorize_read_only_connectivity_smoke == true && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned Railway Sandbox SDK
+        run: npm install --prefix .railway --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Validate workspace-token environment contract
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
+      - name: Run bounded private connectivity smoke test and destroy Sandbox
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
+          RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
+        run: node .railway/production-connectivity-smoke.mjs
+      - name: Record strict scope
+        if: always()
+        run: |
+          {
+            echo "### Production private connectivity smoke test"
+            echo "- Sandbox: one ephemeral Railway Sandbox; PRIVATE isolation required"
+            echo "- Database operation: PostgreSQL TLS verify-full, READ ONLY transaction, SELECT 1, rollback"
+            echo "- Schema/Alembic/queue/outreach inventory: not queried"
+            echo "- Writes/migrations/worker operations/provider calls: not performed"
+            echo "- Persistent Railway services/domains: not created"
+            echo "- Source commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
