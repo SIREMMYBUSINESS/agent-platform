@@ -153,5 +153,99 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         self.assertNotIn("forbidden", str(raised.exception))
 
 
+    def test_execute_runs_one_job_and_tears_down_host_and_registration(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+        }
+        responses = [
+            group,
+            {"id": 99},
+            {"total_count": 1, "repositories": [{"id": 99}]},
+            {"event": "workflow_dispatch",
+             "path": ".github/workflows/private-recovery-network-probe.yml@refs/heads/main"},
+            {"jobs": [{
+                "id": 5678,
+                "status": "queued",
+                "labels": sorted(provisioner.REQUIRED_LABELS),
+                "runner_id": None,
+            }]},
+            {"runner": {"id": 77}, "encoded_jit_config": "one-time-jit-config"},
+            {},
+        ]
+        with (
+            patch.object(provisioner, "github_request", side_effect=responses) as api,
+            patch.object(
+                provisioner,
+                "invoke_host_adapter",
+                side_effect=[{"host_id": "ephemeral-1"}, {"destroyed": True}],
+            ) as adapter,
+            patch.object(
+                provisioner,
+                "wait_for_runner",
+                side_effect=[{"id": 77, "status": "online"}, None],
+            ),
+            patch.object(
+                provisioner,
+                "wait_for_job",
+                return_value={"status": "completed", "conclusion": "success"},
+            ),
+        ):
+            self.assertEqual(provisioner.execute(BASE), 0)
+
+        self.assertEqual([call.args[1] for call in adapter.call_args_list], ["provision", "destroy"])
+        provision_payload = adapter.call_args_list[0].args[2]
+        self.assertEqual(provision_payload["encoded_jit_config"], "one-time-jit-config")
+        self.assertTrue(provision_payload["one_job_only"])
+        self.assertEqual(adapter.call_args_list[1].args[2]["host_id"], "ephemeral-1")
+        self.assertEqual(api.call_args_list[-1].args[1], "DELETE")
+
+    def test_execute_attempts_teardown_when_job_wait_fails(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+        }
+        responses = [
+            group,
+            {"id": 99},
+            {"total_count": 1, "repositories": [{"id": 99}]},
+            {"event": "workflow_dispatch",
+             "path": ".github/workflows/private-recovery-network-probe.yml"},
+            {"jobs": [{
+                "id": 5678,
+                "status": "queued",
+                "labels": sorted(provisioner.REQUIRED_LABELS),
+                "runner_id": None,
+            }]},
+            {"runner": {"id": 77}, "encoded_jit_config": "one-time-jit-config"},
+            {},
+        ]
+        with (
+            patch.object(provisioner, "github_request", side_effect=responses) as api,
+            patch.object(
+                provisioner,
+                "invoke_host_adapter",
+                side_effect=[{"host_id": "ephemeral-1"}, {"destroyed": True}],
+            ) as adapter,
+            patch.object(provisioner, "wait_for_runner", return_value={"id": 77, "status": "online"}),
+            patch.object(
+                provisioner,
+                "wait_for_job",
+                side_effect=provisioner.ProvisioningError("job timeout"),
+            ),
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "job timeout"):
+                provisioner.execute(BASE)
+
+        self.assertEqual([call.args[1] for call in adapter.call_args_list], ["provision", "destroy"])
+        self.assertEqual(api.call_args_list[-1].args[1], "DELETE")
+
+
 if __name__ == "__main__":
     unittest.main()
