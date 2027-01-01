@@ -44,6 +44,8 @@ def test_recovery_report_reads_exact_revision_schema_worker_queue_and_attempts()
     dsn = os.environ.get("POSTGRES_TEST_DATABASE_URL")
     if not dsn:
         pytest.skip("POSTGRES_TEST_DATABASE_URL is not configured")
+    if dsn.startswith("postgresql+psycopg://"):
+        dsn = dsn.replace("postgresql+psycopg://", "postgresql://", 1)
     schema = f"recovery_preflight_{uuid4().hex}"
     with psycopg.connect(dsn, autocommit=True) as admin:
         admin.execute(f'CREATE SCHEMA "{schema}"')
