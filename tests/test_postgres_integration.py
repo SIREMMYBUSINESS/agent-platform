@@ -97,11 +97,28 @@ def _temporary_postgres_schema(target_revision: str):
         admin_connection.commit()
         target_engine = create_engine(
             database_url,
-            connect_args={"options": f"-csearch_path={schema_name},public"},
+            connect_args={"options": f"-c search_path={schema_name},public"},
             poolclass=NullPool,
         )
+
+        # Apply the isolated schema on every DBAPI connection. This is
+        # deliberately independent of libpq startup-option parsing so a new
+        # SQLModel Session cannot fall back to the shared public schema.
+        def set_temporary_search_path(dbapi_connection, _connection_record):
+            with dbapi_connection.cursor() as cursor:
+                cursor.execute(f'SET search_path TO "{schema_name}", public')
+            dbapi_connection.commit()
+
+        event.listen(target_engine, "connect", set_temporary_search_path)
+
         config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
         with target_engine.connect() as connection:
+            current_schema = connection.execute(
+                text("SELECT current_schema()")
+            ).scalar_one()
+            assert current_schema == schema_name, (
+                f"connection escaped disposable schema: {current_schema!r}"
+            )
             alembic_config = Config(str(config_path))
             alembic_config.attributes["connection"] = connection
             command.upgrade(alembic_config, target_revision)
@@ -1568,7 +1585,7 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgr
     }
     dsn = make_conninfo(
         **{key: value for key, value in dsn_options.items() if value is not None},
-        options=f"-csearch_path={schema_name},public",
+        options=f"-c search_path={schema_name},public",
     )
     _seed_base(dsn, 1000)
     script = ScriptDirectory.from_config(Config(str(config_path)))
