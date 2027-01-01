@@ -41,10 +41,10 @@ class FakeInspector:
                 },
             ],
         }
-        self.unique_constraints = unique_constraints or [{
+        self.unique_constraints = ([{
             "name": "uq_outreach_delivery_attempts_number",
             "column_names": ["message_id", "attempt_number"],
-        }]
+        }] if unique_constraints is None else unique_constraints)
 
     def get_table_names(self):
         names = {"outreach_messages", "outreach_delivery_attempts"}
