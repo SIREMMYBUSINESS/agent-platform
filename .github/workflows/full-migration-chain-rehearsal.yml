@@ -75,6 +75,7 @@ jobs:
           tests/test_migration_failure_contracts.py
 
       - name: Run disposable PostgreSQL migration failure-injection tests
+        if: matrix.outreach_rows == 10000 && matrix.producer_writes == 0
         run: >-
           python -m pytest -v -p no:cacheprovider -m postgres
           tests/test_postgres_integration.py
