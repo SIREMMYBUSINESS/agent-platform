@@ -68,7 +68,7 @@ run_with_safe_diagnostics() {
     sed -E \
       -e 's#postgres(ql)?://[^[:space:]]+#[REDACTED_POSTGRES_URL]#g' \
       -e 's/(password|passwd|token|secret|dsn)[=:][^[:space:]]+/[REDACTED]/Ig' \
-      "$diagnostic_file" | head -n 12 >&2
+      "$diagnostic_file" | awk 'NR <= 12' >&2
     echo "${label}_DIAGNOSTIC_END" >&2
     return "$status"
   fi
@@ -165,10 +165,10 @@ run_with_safe_diagnostics INITDB /tmp/initdb.err \
   runuser -u postgres -- initdb -D "$PGDATA" --username=postgres --auth-local=trust --auth-host=trust --no-sync \
   || fail "disposable_postgres_init_failed"
 
+PG_STARTED=1
 run_with_safe_diagnostics PG_CTL_START /tmp/pg-start.err \
   runuser -u postgres -- pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p $LOCAL_PORT -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off" -w start \
   || fail "disposable_postgres_start_failed"
-PG_STARTED=1
 
 # Do not begin restore until the server accepts connections on the expected
 # loopback-only endpoint. A bounded readiness failure is distinct from initdb.
