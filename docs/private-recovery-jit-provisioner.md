@@ -11,6 +11,10 @@ A trusted external host adapter is required because the actual compute and
 Railway private-network attachment provider is not configured in this
 repository. The adapter is an executable supplied by that host environment.
 
+## GitHub account prerequisite
+
+Runner groups are an organization/enterprise feature. The current repository owner, `SIREMMYBUSINESS`, is a personal GitHub account, so the existing `railway-private-recovery-jit` organization-group design cannot be activated against the repository in its current location. Before provisioning, the repository must be transferred to a GitHub organization that can create a dedicated selected-repository, selected-workflow runner group. Do not replace this boundary with a personal-repository runner that is available to arbitrary workflows in this public repository. This PR does not create an organization or transfer the repository.
+
 ## Invocation contract
 
 The provisioner requires:
@@ -28,10 +32,7 @@ The provisioner requires:
   \`RUNNER_CLEANUP_TIMEOUT_SECONDS\`, and
   \`RUNNER_POLL_INTERVAL_SECONDS\`.
 
-The token must have only the repository permissions required to inspect
-workflow jobs, inspect runner-group scope, generate JIT runner configuration,
-and remove a runner registration. The provisioner does not create or dispatch
-workflow runs.
+The GitHub App installation token must be short-lived and scoped to the target organization/repository. Grant organization `Self-hosted runners: write`, repository `Actions: read`, and `Metadata: read` as needed for the group and job checks. The JIT API requires runner-management write permission. Do not grant workflow dispatch or repository contents write. The provisioner does not create or dispatch workflow runs.
 
 ## Preflight checks
 
