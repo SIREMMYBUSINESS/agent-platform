@@ -8,6 +8,7 @@ from scripts.production_migration_step_checks import (
     REMOVED_INDEXES,
     SUPPORTED_REVISIONS,
     TABLES,
+    TRIGGERS,
     verify_revision_invariants,
 )
 
@@ -27,9 +28,9 @@ def test_revision_contracts_cover_required_schema_and_special_invariants():
     assert "ex_appointment_slots_no_staff_overlap" in CONSTRAINTS[
         "0037_booking_slot_overlap_protection"
     ]
-    assert "trg_tenant_database_assignment_audit_append_only" in str(
-        TABLES.get("0041_tenant_directory_audit", ())
-    ) or "0041_tenant_directory_audit" in INDEXES
+    assert ("tenant_database_assignment_audits", "trg_tenant_database_assignment_audit_append_only") in TRIGGERS[
+        "0041_tenant_directory_audit"
+    ]
     assert "0042_tenant_default_business" in DATA_CHECKS
     assert "0043_outreach_provider_outcomes" in DATA_CHECKS
     assert REMOVED_INDEXES["0046_redundant_index_cleanup"] == (
