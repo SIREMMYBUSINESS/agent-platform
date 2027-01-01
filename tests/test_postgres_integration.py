@@ -105,16 +105,21 @@ def migrated_postgres_schema():
         with target_engine.connect() as connection:
             alembic_config.attributes["connection"] = connection
             command.upgrade(alembic_config, "head")
-            assert "appointment_slots" in inspect(connection).get_table_names()
-            # SQLAlchemy inspection autobegins a transaction on the supplied
-            # connection. End it before Alembic starts the next command: the
-            # migration chain contains PostgreSQL CONCURRENTLY DDL, whose
+            assert connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one() == "0046_redundant_index_cleanup"
+            # End the transaction before Alembic starts the next command:
+            # the migration chain contains PostgreSQL CONCURRENTLY DDL, whose
             # autocommit block must own the connection transaction lifecycle.
             connection.commit()
             command.downgrade(alembic_config, "0001_initial")
-            assert "appointment_slots" not in inspect(connection).get_table_names()
+            connection.commit()
+            assert connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one() == "0001_initial"
             connection.commit()
             command.upgrade(alembic_config, "head")
+            connection.commit()
 
         yield target_engine
     finally:
