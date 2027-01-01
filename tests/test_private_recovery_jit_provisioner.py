@@ -7,7 +7,8 @@ from scripts import private_recovery_jit_provisioner as provisioner
 
 
 BASE = {
-    "repo": "SIREMMYBUSINESS/agent-platform",
+    "repo": "ExampleOrg/agent-platform",
+    "organization": "ExampleOrg",
     "token": "never-print-this",
     "group_id": 42,
     "run_id": 1234,
@@ -27,15 +28,18 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "visibility": "selected",
             "allows_public_repositories": False,
             "restricted_to_workflows": True,
-            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+            "selected_workflows": sorted(
+                f"{BASE['repo']}/{path}@refs/heads/main"
+                for path in provisioner.ALLOWED_WORKFLOWS
+            ),
         }
         repository = {"id": 99}
         selected = {"total_count": 1, "repositories": [{"id": 99}]}
         with patch.object(
-            provisioner, "github_request", side_effect=[group, repository, selected]
+            provisioner, "github_request", side_effect=[{"login": "ExampleOrg"}, group, repository, selected]
         ) as request:
             provisioner.validate_runner_group(BASE)
-        self.assertEqual(request.call_count, 3)
+        self.assertEqual(request.call_count, 4)
 
     def test_runner_group_rejects_public_visibility(self):
         group = {
@@ -45,7 +49,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "restricted_to_workflows": True,
             "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
         }
-        with patch.object(provisioner, "github_request", return_value=group):
+        with patch.object(provisioner, "github_request", side_effect=[{"login": "ExampleOrg"}, group]):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "selected repositories"):
                 provisioner.validate_runner_group(BASE)
 
@@ -60,7 +64,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         with patch.object(
             provisioner,
             "github_request",
-            side_effect=[group, {"id": 99}, {"total_count": 2, "repositories": [{"id": 99}, {"id": 100}]}],
+            side_effect=[{"login": "ExampleOrg"}, group, {"id": 99}, {"total_count": 2, "repositories": [{"id": 99}, {"id": 100}]}],
         ):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "exclusively"):
                 provisioner.validate_runner_group(BASE)
@@ -70,7 +74,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             provisioner,
             "github_request",
             side_effect=[
-                {"event": "workflow_dispatch",
+                {"event": "workflow_dispatch", "head_branch": "main",
                  "path": ".github/workflows/private-recovery-network-probe.yml@refs/heads/main"},
                 {"jobs": [{
                     "id": 5678,
@@ -102,7 +106,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         with patch.object(
             provisioner, "github_request",
             side_effect=[
-                {"event": "workflow_dispatch",
+                {"event": "workflow_dispatch", "head_branch": "main",
                  "path": ".github/workflows/private-recovery-network-probe.yml"},
                 {"jobs": [{"id": 5678, "status": "queued", "labels": ["ubuntu-latest"]}]},
             ],
@@ -162,10 +166,11 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
+            {"login": "ExampleOrg"},
             group,
             {"id": 99},
             {"total_count": 1, "repositories": [{"id": 99}]},
-            {"event": "workflow_dispatch",
+            {"event": "workflow_dispatch", "head_branch": "main",
              "path": ".github/workflows/private-recovery-network-probe.yml@refs/heads/main"},
             {"jobs": [{
                 "id": 5678,
@@ -212,10 +217,11 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
+            {"login": "ExampleOrg"},
             group,
             {"id": 99},
             {"total_count": 1, "repositories": [{"id": 99}]},
-            {"event": "workflow_dispatch",
+            {"event": "workflow_dispatch", "head_branch": "main",
              "path": ".github/workflows/private-recovery-network-probe.yml"},
             {"jobs": [{
                 "id": 5678,
