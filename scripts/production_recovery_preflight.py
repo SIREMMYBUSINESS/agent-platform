@@ -6,6 +6,7 @@ requires a PostgreSQL READ ONLY transaction and emits aggregate counts only.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import os
 from pathlib import Path
@@ -130,10 +131,6 @@ def _status_counts(cursor, table: str, column: str) -> dict[str, int]:
     return {row["state"]: int(row["count"]) for row in cursor.fetchall()}
 
 
-def _sum_counts(values: dict[str, int], states: tuple[str, ...]) -> int:
-    return sum(values.get(state, 0) for state in states)
-
-
 def classify_report(report: dict[str, Any]) -> str:
     """Classify evidence only; this function never initiates recovery actions."""
     if not report["schema_contract"]["ok"] or not report["revision_contract"]["ok"]:
@@ -141,7 +138,11 @@ def classify_report(report: dict[str, Any]) -> str:
     if not report["worker"]["fresh_and_identified"]:
         return "WORKER_UNHEALTHY"
     ambiguous = report["ambiguous_provider_outcomes"]
-    if any(ambiguous.values()) or report["queue"]["stale_running_tasks"] > 0:
+    if (
+        any(ambiguous.values())
+        or report["queue"]["stale_running_tasks"] > 0
+        or report["queue"]["status_counts"].get("dead_letter", 0) > 0
+    ):
         return "REVIEW_REQUIRED"
     if report["queue"]["retryable_tasks"] > 0 or report["queue"]["due_waiting_tasks"] > 0:
         return "WORK_PENDING"
@@ -301,6 +302,7 @@ def collect_report(
         "messages_outcome_unknown": 0,
         "messages_sending_after_provider_call_start": 0,
         "messages_sending_with_expired_lease_and_no_call_start": 0,
+        "messages_sending_with_expired_lease_after_call_start": 0,
         "attempts_outcome_unknown": 0,
         "attempts_claimed_with_call_started_but_unfinished": 0,
     }
@@ -318,7 +320,12 @@ def collect_report(
                 WHERE status = 'sending'
                   AND provider_call_started_at IS NULL
                   AND delivery_lease_expires_at < transaction_timestamp()
-              ) AS expired_lease_without_call_start
+              ) AS expired_lease_without_call_start,
+              COUNT(*) FILTER (
+                WHERE status = 'sending'
+                  AND provider_call_started_at IS NOT NULL
+                  AND delivery_lease_expires_at < transaction_timestamp()
+              ) AS expired_lease_after_call_start
             FROM outreach_messages
             """
         )
@@ -326,6 +333,7 @@ def collect_report(
         ambiguous["messages_outcome_unknown"] = int(row["outcome_unknown"])
         ambiguous["messages_sending_after_provider_call_start"] = int(row["sending_after_call_start"])
         ambiguous["messages_sending_with_expired_lease_and_no_call_start"] = int(row["expired_lease_without_call_start"])
+        ambiguous["messages_sending_with_expired_lease_after_call_start"] = int(row["expired_lease_after_call_start"])
 
     attempt_required = REQUIRED_COLUMNS["outreach_delivery_attempts"]
     if not (attempt_required - columns.get("outreach_delivery_attempts", set())):
@@ -390,7 +398,7 @@ def _prepare_tls() -> str:
         certificate = base64.b64decode(encoded, validate=True)
         if b"-----BEGIN CERTIFICATE-----" not in certificate:
             raise ValueError
-    except (ValueError, base64.binascii.Error):
+    except (ValueError, binascii.Error):
         raise RuntimeError("DATABASE_SSL_ROOT_CERT_B64 is invalid") from None
     fd, path = tempfile.mkstemp(prefix="recovery-preflight-", suffix=".crt")
     try:
