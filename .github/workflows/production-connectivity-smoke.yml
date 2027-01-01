@@ -1,6 +1,7 @@
 name: Production private connectivity smoke test (Railway Sandbox)
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       authorize_read_only_connectivity_smoke:
