@@ -39,3 +39,10 @@ jobs:
         run: node --check .railway/production-backup-restore-rehearsal-sandbox.mjs
       - name: Check rehearsal Bash syntax
         run: bash -n .railway/production-backup-restore-rehearsal.sh
+      - name: Enforce dedicated read-only URL binding
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq '"${{Postgres.READONLY_DATABASE_URL}}"' .railway/production-backup-restore-rehearsal-sandbox.mjs
+          ! grep -Fq '"${{Postgres.DATABASE_URL}}"' .railway/production-backup-restore-rehearsal-sandbox.mjs
+          grep -Fq 'PRODUCTION_READONLY_DATABASE_URL' .railway/production-backup-restore-rehearsal.sh
