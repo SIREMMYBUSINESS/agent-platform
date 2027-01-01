@@ -1614,7 +1614,7 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgr
                 statement.lower().replace('"', "").split()
             )
             version_update = re.search(
-                r"\\bupdate\\s+(?:[a-z_][a-z0-9_]*\\.)?alembic_version\\b",
+                r"\bupdate\s+(?:[a-z_][a-z0-9_]*\.)?alembic_version\b",
                 normalized_statement,
             )
             if version_update and not fired["value"]:
