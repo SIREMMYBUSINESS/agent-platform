@@ -133,7 +133,7 @@ def validate_runner_group(config: dict[str, Any]) -> None:
     required_workflows = {
         f"{repo}/{path}@refs/heads/main" for path in ALLOWED_WORKFLOWS
     }
-    if not required_workflows.issubset(selected_workflows):
+    if selected_workflows != required_workflows:
         raise ProvisioningError("runner group must allow only the reviewed main-branch recovery workflows")
 
     repository = github_request(config, "GET", f"/repos/{repo}")
@@ -163,7 +163,7 @@ def validate_queued_job(config: dict[str, Any]) -> str:
     # GitHub workflow-run paths may append @refs/heads/<branch>.
     workflow_path = (run.get("path") or "").split("@", 1)[0]
     if workflow_path not in ALLOWED_WORKFLOWS or run.get("head_branch") != "main":
-        raise ProvisioningError("workflow must be an allowlisted recovery workflow dispatched from main")
+        raise ProvisioningError("workflow path is not allowlisted or dispatch must target main")
 
     jobs = github_request(
         config,
