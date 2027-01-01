@@ -10,7 +10,7 @@ It does **not** stop or restart production services, pause producers, run migrat
 
 1. GitHub Actions checks out the reviewed `main` revision.
 2. The workflow creates one short-lived Railway Sandbox with `networkIsolation: PRIVATE`.
-3. Railway resolves a dedicated `Postgres.PRODUCTION_READONLY_DATABASE_URL` and the existing Railway PostgreSQL CA into that Sandbox. The production URL and CA are not passed to the GitHub runner.
+3. Railway resolves the generated `Postgres.READONLY_DATABASE_URL` and the existing Railway PostgreSQL CA into that Sandbox. The Sandbox creation code maps the generated URL to its internal `PRODUCTION_READONLY_DATABASE_URL` contract. The production URL and CA are not passed to the GitHub runner.
 4. The script forces libpq connections into read-only transactions and uses TLS `verify-full`.
 5. `pg_dump` creates a custom-format snapshot inside the private Sandbox.
 6. A disposable PostgreSQL 18 server is initialized on loopback inside that same Sandbox. `pg_restore --exit-on-error` restores the archive into a new local database.
@@ -22,14 +22,17 @@ The archive and restored customer data exist only inside the short-lived private
 
 ## Required Railway configuration
 
-Before dispatch, provision a **dedicated read-only production database credential** and expose it to the Railway Sandbox as:
+The Railway read-only credential operation provisions these variables on the Postgres service:
 
-- `Postgres.PRODUCTION_READONLY_DATABASE_URL`
-- Existing `agent-platform.DATABASE_SSL_ROOT_CERT_B64` for TLS verification
+- `READONLY_DATABASE_URL` — the generated read-only connection URL used by the Sandbox.
+- `READONLY_POSTGRES_USER` and `READONLY_POSTGRES_PASSWORD` — generated credential components; do not expose them in logs or copy them into GitHub Actions secrets.
+- Existing `agent-platform.DATABASE_SSL_ROOT_CERT_B64` — used for TLS verification.
+
+The Sandbox code maps `Postgres.READONLY_DATABASE_URL` to `PRODUCTION_READONLY_DATABASE_URL`, which is the script's required input name. This is an in-Sandbox variable mapping, not a second credential and not a GitHub secret. Do not create or rotate credentials to satisfy the old variable name.
 
 The database role must be a non-superuser without CREATEDB, CREATEROLE, REPLICATION, or BYPASSRLS. It must have sufficient SELECT privileges to dump the intended production database. The script rejects elevated role flags, forces `default_transaction_read_only=on`, checks `transaction_read_only=on`, and refuses connection strings that try to override its TLS parameters.
 
-**Do not point this variable at `Postgres.DATABASE_URL`, the application `DATABASE_URL`, or another writer credential.** If the dedicated read-only variable is missing or cannot read the full database, the workflow fails closed. It does not create or rotate credentials.
+**Never substitute `Postgres.DATABASE_URL`, the application `DATABASE_URL`, or another writer credential.** If the generated read-only URL is missing or cannot read the full database, the workflow fails closed. It does not create or rotate credentials.
 
 The source PostgreSQL major version is pinned to 18 for this rehearsal. A different production major version requires a reviewed image and compatibility change before use.
 
