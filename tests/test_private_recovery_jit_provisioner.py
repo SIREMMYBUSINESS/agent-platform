@@ -26,15 +26,15 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "selected",
-            "allows_public_repositories": False,
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(
                 f"{BASE['repo']}/{path}@refs/heads/main"
                 for path in provisioner.ALLOWED_WORKFLOWS
             ),
         }
-        repository = {"id": 99}
-        selected = {"total_count": 1, "repositories": [{"id": 99}]}
+        repository = {"id": 99, "private": False}
+        selected = {"total_count": 1, "repositories": [{"id": 99, "private": False}]}
         with patch.object(
             provisioner, "github_request", side_effect=[{"login": "ExampleOrg"}, group, repository, selected]
         ) as request:
@@ -45,7 +45,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "selected",
-            "allows_public_repositories": False,
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(
                 [f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS]
@@ -62,7 +62,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "all",
-            "allows_public_repositories": False,
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
@@ -70,18 +70,37 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "selected repositories"):
                 provisioner.validate_runner_group(BASE)
 
-    def test_runner_group_rejects_additional_repository_members(self):
+    def test_runner_group_public_access_must_match_public_repo(self):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "selected",
             "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(
+                f"{BASE['repo']}/{path}@refs/heads/main"
+                for path in provisioner.ALLOWED_WORKFLOWS
+            ),
+        }
+        with patch.object(
+            provisioner,
+            "github_request",
+            side_effect=[{"login": "ExampleOrg"}, group, {"id": 99, "private": False}],
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "public-repository setting"):
+                provisioner.validate_runner_group(BASE)
+
+    def test_runner_group_rejects_additional_repository_members(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         with patch.object(
             provisioner,
             "github_request",
-            side_effect=[{"login": "ExampleOrg"}, group, {"id": 99}, {"total_count": 2, "repositories": [{"id": 99}, {"id": 100}]}],
+            side_effect=[{"login": "ExampleOrg"}, group, {"id": 99, "private": False}, {"total_count": 2, "repositories": [{"id": 99, "private": False}, {"id": 100}]}],
         ):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "exclusively"):
                 provisioner.validate_runner_group(BASE)
@@ -178,15 +197,15 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "selected",
-            "allows_public_repositories": False,
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
             {"login": "ExampleOrg"},
             group,
-            {"id": 99},
-            {"total_count": 1, "repositories": [{"id": 99}]},
+            {"id": 99, "private": False},
+            {"total_count": 1, "repositories": [{"id": 99, "private": False}]},
             {"event": "workflow_dispatch", "head_branch": "main",
              "path": ".github/workflows/private-recovery-network-probe.yml@refs/heads/main"},
             {"jobs": [{
@@ -229,15 +248,15 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
             "visibility": "selected",
-            "allows_public_repositories": False,
+            "allows_public_repositories": True,
             "restricted_to_workflows": True,
             "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
             {"login": "ExampleOrg"},
             group,
-            {"id": 99},
-            {"total_count": 1, "repositories": [{"id": 99}]},
+            {"id": 99, "private": False},
+            {"total_count": 1, "repositories": [{"id": 99, "private": False}]},
             {"event": "workflow_dispatch", "head_branch": "main",
              "path": ".github/workflows/private-recovery-network-probe.yml"},
             {"jobs": [{
