@@ -25,7 +25,7 @@ test("checks PostgreSQL readiness before creating the restore database", () => {
 });
 
 test("captures initdb exit status and bounded sanitized diagnostics", () => {
-  assert.match(script, /INITDB_EXIT_CODE=\$status/);
+  assert.match(script, /\\$\\{label\\}_EXIT_CODE=\\$status/);
   assert.match(script, /INITDB_DIAGNOSTIC_BEGIN/);
   assert.match(script, /awk 'NR <= 12'/);
   assert.match(script, /disposable_postgres_init_failed/);
