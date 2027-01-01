@@ -18,10 +18,11 @@ try {
     networkIsolation: "PRIVATE",
     idleTimeoutMinutes: 10,
     env: {
-      // This variable must be a dedicated, non-superuser, read-only DB role.
-      // Do not substitute Postgres.DATABASE_URL or an application writer URL.
+      // Railway's read-only credential action publishes READONLY_DATABASE_URL.
+      // Map that exact generated variable to the script's explicit contract.
+      // Never substitute Postgres.DATABASE_URL or an application writer URL.
       PRODUCTION_READONLY_DATABASE_URL:
-        "${{Postgres.PRODUCTION_READONLY_DATABASE_URL}}",
+        "${{Postgres.READONLY_DATABASE_URL}}",
       DATABASE_SSL_ROOT_CERT_B64:
         "${{agent-platform.DATABASE_SSL_ROOT_CERT_B64}}",
       EXPECTED_ALEMBIC_REVISION:
