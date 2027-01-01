@@ -41,6 +41,23 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             provisioner.validate_runner_group(BASE)
         self.assertEqual(request.call_count, 4)
 
+    def test_runner_group_rejects_unapproved_workflow(self):
+        group = {
+            "name": provisioner.RUNNER_GROUP_NAME,
+            "visibility": "selected",
+            "allows_public_repositories": False,
+            "restricted_to_workflows": True,
+            "selected_workflows": sorted(
+                [f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS]
+                + ["ExampleOrg/agent-platform/.github/workflows/other.yml@refs/heads/main"]
+            ),
+        }
+        with patch.object(
+            provisioner, "github_request", side_effect=[{"login": "ExampleOrg"}, group]
+        ):
+            with self.assertRaisesRegex(provisioner.ProvisioningError, "workflow allowlist"):
+                provisioner.validate_runner_group(BASE)
+
     def test_runner_group_rejects_public_visibility(self):
         group = {
             "name": provisioner.RUNNER_GROUP_NAME,
