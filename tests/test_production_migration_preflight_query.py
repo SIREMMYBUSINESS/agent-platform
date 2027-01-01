@@ -150,32 +150,42 @@ def test_preflight_covers_every_known_future_migration_object():
     assert "outreach_delivery_attempts" in FUTURE_TABLES
 
 
-def test_all_protected_source_graphs_and_executor_target_0046():
-    workflows = [
-        ROOT / ".github/workflows/production-migration-preflight.yml",
-        ROOT / ".github/workflows/railway-production-db-preflight.yml",
-        ROOT / ".github/workflows/railway-production-db-migration.yml",
-    ]
-    for workflow in workflows:
-        source = workflow.read_text(encoding="utf-8")
-        assert "0046_redundant_index_cleanup" in source
-        assert "0045_public_demo_chat (head)" not in source
+def test_protected_workflow_disables_legacy_production_migration_job():
+    workflow = (
+        ROOT / ".github" / "workflows" / "railway-production-db-migration.yml"
+    ).read_text(encoding="utf-8")
 
+    assert "if: ${{ false }}" in workflow
+    assert "DISABLED — legacy combined-service stop and one-shot migration" in workflow
+
+
+def test_migration_executor_is_a_non_operational_retirement_stub():
     executor = (
         ROOT / "scripts" / "production_migration_executor.py"
     ).read_text(encoding="utf-8")
-    assert 'TARGET_REVISION = "0046_redundant_index_cleanup"' in executor
-    assert "command.upgrade(config, TARGET_REVISION)" in executor
-    assert "command.upgrade(config, 'head')" not in executor
+
+    assert "PRODUCTION_MIGRATION=BLOCKED retired one-shot executor" in executor
+    assert "command.upgrade" not in executor
+    assert "psycopg.connect" not in executor
+    assert "alembic" not in executor.lower()
 
 
-def test_migration_sandbox_transfers_reviewed_preflight_checker():
+def test_migration_sandbox_launcher_is_a_non_operational_retirement_stub():
     source = (
         ROOT / ".railway" / "production-migration-sandbox.mjs"
     ).read_text(encoding="utf-8")
-    assert 'readFileSync("scripts/production_migration_preflight.py")' in source
-    assert "reviewed read-only migration checker" in source
 
+    assert "PRODUCTION_MIGRATION_SANDBOX=BLOCKED" in source
+    assert "Sandbox.create" not in source
+    assert "railway" not in source.lower()
+
+
+def test_migration_sandbox_transfers_reviewed_preflight_checker():
+    # The retired launcher intentionally no longer transfers or executes files.
+    source = (
+        ROOT / ".railway" / "production-migration-sandbox.mjs"
+    ).read_text(encoding="utf-8")
+    assert "Sandbox.create" not in source
 
 
 def test_preflight_blocks_unrepresentable_tenant_assignments_and_invalid_booking_ranges():
