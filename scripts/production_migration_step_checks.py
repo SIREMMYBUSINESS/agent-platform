@@ -8,6 +8,10 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from scripts.production_migration_chain import EXPECTED_PARENTS
+
+SUPPORTED_REVISIONS = tuple(EXPECTED_PARENTS)
+
 
 # Exact table names created by each migration.
 TABLES = {
@@ -241,18 +245,7 @@ DATA_CHECKS = {
 
 def verify_revision_invariants(connection, revision: str) -> None:
     """Raise RuntimeError unless all required objects and data checks pass."""
-    if revision not in {
-        "0030_tenant_db_route", "0031_voice_number_routes",
-        "0032_workspace_identity_magic_links", "0033_business_voice_rate_limits",
-        "0034_workspace_staff_mappings", "0035_message_sent_by_staff",
-        "0036_nullable_event_log_conversation", "0037_booking_slot_overlap_protection",
-        "0038_staff_availability_and_holidays",
-        "0039_voice_transcription_consent_and_call_capture",
-        "0040_voice_call_booking_turns", "0041_tenant_directory_audit",
-        "0042_tenant_default_business", "0043_outreach_provider_outcomes",
-        "0044_outreach_delivery_leases", "0045_public_demo_chat",
-        "0046_redundant_index_cleanup",
-    }:
+    if revision not in EXPECTED_PARENTS:
         raise RuntimeError("no post-migration invariant contract exists for target revision")
 
     for table in TABLES.get(revision, ()):
