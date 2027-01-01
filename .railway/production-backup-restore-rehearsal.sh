@@ -57,11 +57,20 @@ cleanup() {
 # so the disposable cluster must be owned and started by the image's postgres
 # account. Keep command diagnostics useful but never print connection strings.
 run_with_safe_diagnostics() {
+  local capture_stdout=0
+  if [[ "$1" == "--capture-stdout" ]]; then
+    capture_stdout=1
+    shift
+  fi
   local label="$1"
   local diagnostic_file="$2"
   shift 2
   local status=0
-  "$@" >/dev/null 2>"$diagnostic_file" || status=$?
+  if [[ "$capture_stdout" == "1" ]]; then
+    "$@" 2>"$diagnostic_file" || status=$?
+  else
+    "$@" >/dev/null 2>"$diagnostic_file" || status=$?
+  fi
   if (( status != 0 )); then
     echo "${label}_EXIT_CODE=$status" >&2
     echo "${label}_DIAGNOSTIC_BEGIN" >&2
@@ -83,7 +92,8 @@ echo "PRODUCTION_TLS_MODE=verify-full"
 # PGOPTIONS forces every production connection opened by libpq into a
 # read-only transaction. The separate credential must also be non-superuser.
 export PGOPTIONS="-c default_transaction_read_only=on"
-SOURCE_META="$(psql "$PRODUCTION_DSN" -X -qAt -v ON_ERROR_STOP=1 -F '|' -c "
+SOURCE_META="$(run_with_safe_diagnostics --capture-stdout SOURCE_IDENTITY /tmp/source-check.err \
+  psql "$PRODUCTION_DSN" -X -qAt -v ON_ERROR_STOP=1 -F '|' -c "
 SELECT
   current_setting('transaction_read_only'),
   current_setting('server_version_num'),
@@ -111,7 +121,7 @@ SELECT
 FROM pg_roles r
 WHERE r.rolname=current_user;
 " 2>/tmp/source-check.err)" || fail "read_only_source_identity_check_failed"
-rm -f /tmp/source-check.err
+
 
 IFS='|' read -r TX_READ_ONLY SERVER_VERSION SOURCE_DB_BYTES SOURCE_ROLE ROLE_SUPER ROLE_CREATEDB ROLE_CREATEROLE ROLE_REPLICATION ROLE_BYPASSRLS SOURCE_TABLES SOURCE_INDEXES SOURCE_CONSTRAINTS SOURCE_EXTENSIONS SOURCE_INVALID_INDEXES SOURCE_UNVALIDATED_CONSTRAINTS SOURCE_REVISION <<< "$SOURCE_META"
 
