@@ -226,13 +226,20 @@ def wait_for_runner(
     raise ProvisioningError("timed out waiting for the expected runner lifecycle state")
 
 
-def wait_for_job(config: dict[str, Any]) -> dict[str, Any]:
+def wait_for_job(config: dict[str, Any], expected_runner_id: int) -> dict[str, Any]:
+    """Wait for completion and prove the exact JIT runner executed this job."""
     deadline = time.monotonic() + config["job_timeout"]
     path = f"/repos/{config['repo']}/actions/jobs/{config['job_id']}"
     while time.monotonic() < deadline:
         job = github_request(config, "GET", path)
-        if job and job.get("status") == "completed":
-            return job
+        if job:
+            assigned_runner_id = job.get("runner_id")
+            if assigned_runner_id is not None and assigned_runner_id != expected_runner_id:
+                raise ProvisioningError("queued workflow job was assigned to an unexpected runner")
+            if job.get("status") == "completed":
+                if assigned_runner_id != expected_runner_id:
+                    raise ProvisioningError("completed workflow job does not identify the expected JIT runner")
+                return job
         time.sleep(config["poll_interval"])
     raise ProvisioningError("timed out waiting for the queued workflow job to finish")
 
@@ -284,7 +291,7 @@ def execute(config: dict[str, Any]) -> int:
         wait_for_runner(
             config, runner_id, online=True, timeout=config["online_timeout"]
         )
-        job = wait_for_job(config)
+        job = wait_for_job(config, runner_id)
         wait_for_runner(
             config, runner_id, online=False, timeout=config["cleanup_timeout"]
         )
