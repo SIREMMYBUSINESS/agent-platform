@@ -1,0 +1,35 @@
+name: Private recovery JIT provisioner tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/private_recovery_jit_provisioner.py"
+      - "tests/test_private_recovery_jit_provisioner.py"
+      - ".github/workflows/private-recovery-jit-provisioner-tests.yml"
+      - "docs/production-recovery-private-runner.md"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/private_recovery_jit_provisioner.py"
+      - "tests/test_private_recovery_jit_provisioner.py"
+      - ".github/workflows/private-recovery-jit-provisioner-tests.yml"
+      - "docs/production-recovery-private-runner.md"
+
+permissions:
+  contents: read
+
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile provisioner
+        run: python -m py_compile scripts/private_recovery_jit_provisioner.py
+      - name: Run provisioner contract tests
+        run: python -m unittest discover -s tests -p 'test_private_recovery_jit_provisioner.py'
