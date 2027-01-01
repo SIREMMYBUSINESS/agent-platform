@@ -132,7 +132,7 @@ unset PGOPTIONS
 
 # Restore to a local disposable PostgreSQL 18 instance inside the same private
 # Sandbox. It has no public listener and is destroyed with the Sandbox.
-initdb -D "$PGDATA" --username=postgres --auth-local=trust --auth-host=reject --no-sync   >/dev/null 2>/tmp/initdb.err || fail "disposable_postgres_init_failed"
+initdb -D "$PGDATA" --username=postgres --auth-local=trust --auth-host=trust --no-sync   >/dev/null 2>/tmp/initdb.err || fail "disposable_postgres_init_failed"
 rm -f /tmp/initdb.err
 pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p $LOCAL_PORT -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off" -w start   >/dev/null 2>/tmp/pg-start.err || fail "disposable_postgres_start_failed"
 PG_STARTED=1
