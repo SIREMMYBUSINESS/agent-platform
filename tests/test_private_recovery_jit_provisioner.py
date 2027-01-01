@@ -30,7 +30,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
         }
         repository = {"id": 99}
-        selected = {"repositories": [{"id": 99}]}
+        selected = {"total_count": 1, "repositories": [{"id": 99}]}
         with patch.object(
             provisioner, "github_request", side_effect=[group, repository, selected]
         ) as request:
@@ -60,7 +60,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
         with patch.object(
             provisioner,
             "github_request",
-            side_effect=[group, {"id": 99}, {"repositories": [{"id": 99}, {"id": 100}]}],
+            side_effect=[group, {"id": 99}, {"total_count": 2, "repositories": [{"id": 99}, {"id": 100}]}],
         ):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "exclusively"):
                 provisioner.validate_runner_group(BASE)
@@ -71,7 +71,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "github_request",
             side_effect=[
                 {"event": "workflow_dispatch",
-                 "path": ".github/workflows/private-recovery-network-probe.yml"},
+                 "path": ".github/workflows/private-recovery-network-probe.yml@refs/heads/main"},
                 {"jobs": [{
                     "id": 5678,
                     "status": "queued",
