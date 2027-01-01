@@ -7,6 +7,7 @@ run this test. It creates and drops only a temporary schema in that database.
 from __future__ import annotations
 
 import os
+import re
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, time, timedelta
@@ -1609,7 +1610,14 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgr
         def inject_before_revision_advance(
             connection, cursor, statement, parameters, context, executemany,
         ):
-            if "update alembic_version" in statement.lower() and not fired["value"]:
+            normalized_statement = " ".join(
+                statement.lower().replace('"', "").split()
+            )
+            version_update = re.search(
+                r"\\bupdate\\s+(?:[a-z_][a-z0-9_]*\\.)?alembic_version\\b",
+                normalized_statement,
+            )
+            if version_update and not fired["value"]:
                 fired["value"] = True
                 raise RuntimeError(f"injected version-advance failure: {revision}")
 
