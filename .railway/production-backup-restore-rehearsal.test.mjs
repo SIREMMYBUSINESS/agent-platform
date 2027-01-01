@@ -28,7 +28,7 @@ test("captures initdb exit status and bounded sanitized diagnostics", () => {
   assert.ok(script.includes('echo "${label}_EXIT_CODE=$status"'));
   assert.ok(script.includes('echo "${label}_DIAGNOSTIC_BEGIN"'));
   assert.match(script, /awk 'NR <= 12'/);
-  assert.match(script, /rm -f "\\$diagnostic_file"\\n    return "\\$status"/);
+  assert.ok(script.includes('rm -f "$diagnostic_file"\n    return "$status"'));
   assert.match(script, /disposable_postgres_init_failed/);
   const redacted = execFileSync("sed", [
     "-E",
