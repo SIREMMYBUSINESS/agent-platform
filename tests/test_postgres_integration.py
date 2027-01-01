@@ -84,6 +84,10 @@ def _bind_alembic_connection_to_current_schema(config: Config, connection) -> No
     schema_name = connection.execute(
         text("SELECT current_schema()")
     ).scalar_one()
+    # The schema lookup autobegins a SQLAlchemy transaction. End it before
+    # handing the connection to Alembic, which must own migration transactions
+    # so autocommit_block() can safely commit PostgreSQL CONCURRENTLY DDL.
+    connection.commit()
     config.attributes["connection"] = connection
     config.attributes["version_table_schema"] = schema_name
 
