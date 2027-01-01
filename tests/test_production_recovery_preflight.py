@@ -6,7 +6,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from scripts.production_recovery_preflight import classify_report, collect_report
+from scripts.production_recovery_preflight import classify_report, collect_report, report_exit_code
 
 
 def test_classification_never_treats_ambiguous_outcomes_as_healthy():
@@ -37,6 +37,22 @@ def test_classification_never_treats_ambiguous_outcomes_as_healthy():
 
     blocked = {**base, "schema_contract": {"ok": False}}
     assert classify_report(blocked) == "BLOCKED_SCHEMA"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_exit"),
+    [
+        ("HEALTHY_NO_AMBIGUOUS_WORK", 0),
+        ("BLOCKED_SCHEMA", 2),
+        ("WORKER_UNHEALTHY", 2),
+        ("REVIEW_REQUIRED", 2),
+        ("WORK_PENDING", 2),
+        ("UNRECOGNIZED_STATUS", 2),
+    ],
+)
+def test_inventory_exit_code_is_success_only_for_fully_healthy_report(status, expected_exit):
+    # The caller still prints and preserves the complete report before using this code.
+    assert report_exit_code({"overall_status": status, "read_only": True}) == expected_exit
 
 
 @pytest.mark.postgres

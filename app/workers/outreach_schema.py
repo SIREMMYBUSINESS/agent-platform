@@ -55,10 +55,51 @@ def validate_outreach_recovery_schema(bind) -> None:
             (item for item in checks if item.get("name") == "ck_outreach_messages_status"),
             None,
         )
-        if status_check is None or "outcome_unknown" not in (status_check.get("sqltext") or ""):
-            failures.append("outreach_messages missing validated outcome_unknown status constraint")
+        status_options = (status_check or {}).get("dialect_options") or {}
+        if (
+            status_check is None
+            or "outcome_unknown" not in (status_check.get("sqltext") or "")
+            or status_options.get("not_valid", False)
+        ):
+            failures.append(
+                "outreach_messages missing validated outcome_unknown status constraint"
+            )
 
     if "outreach_delivery_attempts" in tables:
+        checks = inspector.get_check_constraints("outreach_delivery_attempts")
+        attempt_outcome = next(
+            (item for item in checks if item.get("name") == "ck_outreach_delivery_attempts_outcome"),
+            None,
+        )
+        outcome_options = (attempt_outcome or {}).get("dialect_options") or {}
+        outcome_sql = (attempt_outcome or {}).get("sqltext") or ""
+        required_outcomes = (
+            "claimed", "accepted", "definite_failure",
+            "retryable", "outcome_unknown", "not_started",
+        )
+        if (
+            attempt_outcome is None
+            or outcome_options.get("not_valid", False)
+            or not all(value in outcome_sql for value in required_outcomes)
+        ):
+            failures.append(
+                "outreach_delivery_attempts missing validated delivery outcome constraint"
+            )
+
+        attempt_number = next(
+            (item for item in checks if item.get("name") == "ck_outreach_delivery_attempts_number"),
+            None,
+        )
+        number_options = (attempt_number or {}).get("dialect_options") or {}
+        if (
+            attempt_number is None
+            or number_options.get("not_valid", False)
+            or "attempt_number >= 1" not in (attempt_number.get("sqltext") or "")
+        ):
+            failures.append(
+                "outreach_delivery_attempts missing validated positive attempt-number constraint"
+            )
+
         uniques = inspector.get_unique_constraints("outreach_delivery_attempts")
         if not any(
             item.get("name") == "uq_outreach_delivery_attempts_number"

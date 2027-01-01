@@ -149,6 +149,11 @@ def classify_report(report: dict[str, Any]) -> str:
     return "HEALTHY_NO_AMBIGUOUS_WORK"
 
 
+def report_exit_code(report: dict[str, Any]) -> int:
+    """Only a fully healthy, ambiguity-free inventory is a successful run."""
+    return 0 if report.get("overall_status") == "HEALTHY_NO_AMBIGUOUS_WORK" else 2
+
+
 def collect_report(
     cursor,
     *,
@@ -447,7 +452,7 @@ def main() -> int:
             connection.rollback()
         print(json.dumps(report, indent=2, sort_keys=True))
         print(f"PRODUCTION_RECOVERY_PREFLIGHT={report['overall_status']}")
-        return 0 if report["read_only"] else 1
+        return report_exit_code(report)
     except Exception as exc:
         # Never print connection strings, credentials, or arbitrary SQL errors.
         safe = {
