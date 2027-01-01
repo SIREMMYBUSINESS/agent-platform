@@ -39,11 +39,11 @@ The GitHub App installation token must be short-lived and scoped to the target o
 Before creating a runner, the controller verifies that:
 
 1. The runner group is named \`railway-private-recovery-jit\`.
-2. Group visibility is selected-repository only, public repositories are
-   disallowed, and workflow restrictions are enabled.
+2. Group visibility is selected-repository only, its public-repository
+   setting matches the repository visibility, and workflow restrictions are enabled.
 3. The selected repository list contains exactly this repository.
-4. The group workflow allowlist contains both approved private-recovery
-   workflows.
+4. The group workflow allowlist contains exactly the two approved private-recovery
+   workflows, pinned to `refs/heads/main`.
 5. The exact target run is a \`workflow_dispatch\` run from one of those
    workflows.
 6. The exact target job is queued, unassigned, and requests all four required
