@@ -15,7 +15,9 @@ permissions:
 jobs:
   probe:
     if: ${{ inputs.authorize_nonproduction_network_probe == true }}
-    runs-on: [self-hosted, linux, x64, railway-private-recovery]
+    runs-on:
+      group: railway-private-recovery-jit
+      labels: [self-hosted, linux, x64, railway-private-recovery]
     environment: private-network-validation
     timeout-minutes: 8
     env:
@@ -40,6 +42,7 @@ jobs:
             echo "- Target: disposable non-production PostgreSQL only"
             echo "- Production credentials and production CA: not supplied"
             echo "- Runner: $RUNNER_NAME"
+            echo "- Runner group: railway-private-recovery-jit"
             echo "- JIT one-job lifecycle and host teardown: externally attested by provisioner"
             echo "- Probe checks: private DNS, TCP, verify-full PostgreSQL TLS, SELECT 1"
           } >> "$GITHUB_STEP_SUMMARY"
