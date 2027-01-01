@@ -78,6 +78,15 @@ from app.services.voice_booking_service import VoiceBookingService
 from app.main import app
 
 
+def _bind_alembic_connection_to_current_schema(config: Config, connection) -> None:
+    """Keep Alembic's revision ledger inside the disposable test schema."""
+    schema_name = connection.execute(
+        text("SELECT current_schema()")
+    ).scalar_one()
+    config.attributes["connection"] = connection
+    config.attributes["version_table_schema"] = schema_name
+
+
 @contextmanager
 def _temporary_postgres_schema(target_revision: str):
     database_url = os.environ.get("POSTGRES_TEST_DATABASE_URL")
@@ -120,7 +129,7 @@ def _temporary_postgres_schema(target_revision: str):
                 f"connection escaped disposable schema: {current_schema!r}"
             )
             alembic_config = Config(str(config_path))
-            alembic_config.attributes["connection"] = connection
+            _bind_alembic_connection_to_current_schema(alembic_config, connection)
             command.upgrade(alembic_config, target_revision)
             connection.commit()
             actual_revision = connection.execute(
@@ -1244,7 +1253,7 @@ def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(postgres_schema
     # Start at the exact pre-outreach revision in an isolated disposable schema,
     # then exercise only the forward 0043/0044 migration path.
     with engine.connect() as connection:
-        alembic_config.attributes["connection"] = connection
+        _bind_alembic_connection_to_current_schema(alembic_config, connection)
         command.upgrade(alembic_config, "0044_outreach_delivery_leases")
         connection.commit()
         validate_outreach_recovery_schema(connection)
@@ -1327,7 +1336,7 @@ def test_postgres_0044_concurrent_expired_lease_recovery_has_one_transition(post
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     config = Config(str(config_path))
     with engine.connect() as connection:
-        config.attributes["connection"] = connection
+        _bind_alembic_connection_to_current_schema(config, connection)
         command.upgrade(config, "0044_outreach_delivery_leases")
         connection.commit()
 
@@ -1468,7 +1477,7 @@ def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_hal
 
     with engine.connect() as connection:
         failed_config = Config(str(config_path))
-        failed_config.attributes["connection"] = connection
+        _bind_alembic_connection_to_current_schema(failed_config, connection)
         with pytest.raises(RuntimeError, match="existing reserved/booked slots overlap"):
             command.upgrade(failed_config, "0037_booking_slot_overlap_protection")
         connection.rollback()
@@ -1490,7 +1499,7 @@ def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_hal
 
     with engine.connect() as connection:
         retry_config = Config(str(config_path))
-        retry_config.attributes["connection"] = connection
+        _bind_alembic_connection_to_current_schema(retry_config, connection)
         command.upgrade(retry_config, "0037_booking_slot_overlap_protection")
         connection.commit()
 
@@ -1542,7 +1551,7 @@ def test_postgres_0046_recovers_after_first_concurrent_index_drop(postgres_schem
 
     with engine.connect() as connection:
         retry_config = Config(str(config_path))
-        retry_config.attributes["connection"] = connection
+        _bind_alembic_connection_to_current_schema(retry_config, connection)
         command.upgrade(retry_config, "0046_redundant_index_cleanup")
         connection.commit()
 
@@ -1608,7 +1617,7 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgr
         try:
             with engine.connect() as connection:
                 failed_config = Config(str(config_path))
-                failed_config.attributes["connection"] = connection
+                _bind_alembic_connection_to_current_schema(failed_config, connection)
                 with pytest.raises(RuntimeError, match="injected version-advance failure"):
                     command.upgrade(failed_config, revision)
                 connection.rollback()
@@ -1622,7 +1631,7 @@ def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgr
 
         with engine.connect() as connection:
             retry_config = Config(str(config_path))
-            retry_config.attributes["connection"] = connection
+            _bind_alembic_connection_to_current_schema(retry_config, connection)
             command.upgrade(retry_config, revision)
             connection.commit()
         with engine.connect() as connection:
