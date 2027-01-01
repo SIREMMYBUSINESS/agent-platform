@@ -111,7 +111,7 @@ try {
   }
 
   const transfer = sandbox.exec(
-    "python -c 'import sys; open("/tmp/connectivity_smoke.py", "w", encoding="utf-8").write(sys.stdin.read())'",
+    `python -c 'import sys; open("/tmp/connectivity_smoke.py", "w", encoding="utf-8").write(sys.stdin.read())'`,
     { cwd: "/tmp", stdin: true, timeoutSec: 30, maxOutputBytes: 8192 },
   );
   await transfer.stdin.write(PYTHON_SMOKE);
