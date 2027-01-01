@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import unittest
 from unittest.mock import patch
 
@@ -21,17 +20,13 @@ BASE_ENV = {
 
 def _workflow_trigger_names(path: str) -> list[str]:
     lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
-    start = next(
-        index for index, line in enumerate(lines)
-        if line == "on:"
-    )
+    start = next(index for index, line in enumerate(lines) if line == "on:")
     triggers = []
     for line in lines[start + 1:]:
         if line and not line[0].isspace():
             break
-        match = re.match(r"^  ([A-Za-z0-9_-]+):\\s*$", line)
-        if match:
-            triggers.append(match.group(1))
+        if line.startswith("  ") and not line.startswith("   ") and line.strip().endswith(":"):
+            triggers.append(line.strip()[:-1])
     return triggers
 
 
