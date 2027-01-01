@@ -6,7 +6,7 @@ This is a read-only inventory, not a migration preflight and not a recovery work
 
 Use the manual **Production outreach recovery inventory (Railway Sandbox)** workflow.
 Supply the exact 40-character source SHA currently deployed to Railway production and set
-the explicit authorization input to \`true\`. The GitHub \`production\` environment approval
+the explicit authorization input to `true\`. The GitHub \`production\` environment approval
 is also required. The workflow checks out that exact source SHA before creating the Sandbox.
 
 The runner creates a short-lived Railway Sandbox with \`networkIsolation: PRIVATE\`,
