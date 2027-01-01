@@ -112,6 +112,7 @@ def _constraint_contract(cursor, schema: str) -> dict[str, Any]:
         "attempt_number_positive": bool(
             attempt_number and attempt_number["contype"] == "c"
             and attempt_number["convalidated"]
+            and "attempt_number >= 1" in attempt_number["definition"]
         ),
         "unique_message_attempt_number": bool(
             attempt_unique and attempt_unique["contype"] == "u"
@@ -171,7 +172,7 @@ def collect_report(
 
     cursor.execute(
         """
-        SELECT version_num
+        SELECT 1
         FROM information_schema.tables t
         JOIN information_schema.columns c
           ON c.table_schema = t.table_schema AND c.table_name = t.table_name
@@ -445,7 +446,7 @@ def main() -> int:
             "overall_status": "PREFLIGHT_ERROR",
             "error_type": type(exc).__name__,
             "actions_taken": [],
-            "read_only": True,
+            "read_only": False,
         }
         print(json.dumps(safe, indent=2, sort_keys=True))
         print("PRODUCTION_RECOVERY_PREFLIGHT=PREFLIGHT_ERROR", flush=True)
