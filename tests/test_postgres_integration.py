@@ -7,6 +7,7 @@ run this test. It creates and drops only a temporary schema in that database.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -77,8 +78,8 @@ from app.services.voice_booking_service import VoiceBookingService
 from app.main import app
 
 
-@pytest.fixture
-def migrated_postgres_schema():
+@contextmanager
+def _temporary_postgres_schema(target_revision: str):
     database_url = os.environ.get("POSTGRES_TEST_DATABASE_URL")
     if not database_url:
         pytest.skip("POSTGRES_TEST_DATABASE_URL is not configured")
@@ -100,25 +101,17 @@ def migrated_postgres_schema():
             poolclass=NullPool,
         )
         config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
-        alembic_config = Config(str(config_path))
-
         with target_engine.connect() as connection:
+            alembic_config = Config(str(config_path))
             alembic_config.attributes["connection"] = connection
-            command.upgrade(alembic_config, "head")
-            assert connection.execute(
+            command.upgrade(alembic_config, target_revision)
+            connection.commit()
+            actual_revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0046_redundant_index_cleanup"
-            # End the transaction before Alembic starts the next command:
-            # the migration chain contains PostgreSQL CONCURRENTLY DDL, whose
-            # autocommit block must own the connection transaction lifecycle.
-            connection.commit()
-            command.downgrade(alembic_config, "0001_initial")
-            connection.commit()
-            assert connection.execute(
-                text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0001_initial"
-            connection.commit()
-            command.upgrade(alembic_config, "head")
+            ).scalar_one()
+            assert actual_revision == target_revision, (
+                f"schema stopped at {actual_revision}; expected {target_revision}"
+            )
             connection.commit()
 
         yield target_engine
@@ -131,6 +124,16 @@ def migrated_postgres_schema():
         admin_engine.dispose()
 
 
+@pytest.fixture
+def migrated_postgres_schema():
+    with _temporary_postgres_schema("0046_redundant_index_cleanup") as engine:
+        yield engine
+
+
+@pytest.fixture
+def postgres_schema_at_revision(request):
+    with _temporary_postgres_schema(request.param) as engine:
+        yield engine
 
 
 @pytest.fixture
@@ -1301,16 +1304,15 @@ def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(migrated_postgr
 
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0042_tenant_default_business"], indirect=True)
 @pytest.mark.postgres
-def test_postgres_0044_concurrent_expired_lease_recovery_has_one_transition(migrated_postgres_schema):
+def test_postgres_0044_concurrent_expired_lease_recovery_has_one_transition(postgres_schema_at_revision):
     """Two recovery workers race one expired lease; stale completion cannot overwrite recovery."""
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     config = Config(str(config_path))
     with engine.connect() as connection:
         config.attributes["connection"] = connection
-        command.downgrade(config, "0042_tenant_default_business")
-        connection.commit()
         command.upgrade(config, "0044_outreach_delivery_leases")
         connection.commit()
 
@@ -1394,18 +1396,15 @@ def test_postgres_0044_concurrent_expired_lease_recovery_has_one_transition(migr
     assert final.provider_message_id is None
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0036_nullable_event_log_conversation"], indirect=True)
 @pytest.mark.postgres
 def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_half_open_ranges(
-    migrated_postgres_schema,
+    postgres_schema_at_revision,
 ):
     """A pre-existing conflict blocks 0037; after repair, adjacent ranges pass and overlap is 23P01."""
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     config = Config(str(config_path))
-    with engine.connect() as connection:
-        config.attributes["connection"] = connection
-        command.downgrade(config, "0036_nullable_event_log_conversation")
-        connection.commit()
 
     tenant_id, business_id = f"overlap-{uuid4()}", f"overlap-business-{uuid4()}"
     staff_id, service_id = uuid4(), uuid4()
@@ -1513,16 +1512,12 @@ def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_hal
         session.rollback()
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0045_public_demo_chat"], indirect=True)
 @pytest.mark.postgres
-def test_postgres_0046_recovers_after_first_concurrent_index_drop(migrated_postgres_schema):
+def test_postgres_0046_recovers_after_first_concurrent_index_drop(postgres_schema_at_revision):
     """Simulate process loss after the first DROP INDEX CONCURRENTLY and rerun 0046."""
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
-    with engine.connect() as connection:
-        config = Config(str(config_path))
-        config.attributes["connection"] = connection
-        command.downgrade(config, "0045_public_demo_chat")
-        connection.commit()
 
     # This is the durable state left by a process interrupted between 0046's
     # two concurrent DROP statements.
@@ -1551,19 +1546,16 @@ def test_postgres_0046_recovers_after_first_concurrent_index_drop(migrated_postg
     assert "uq_contact_channel_consent_scope" in unique_constraints
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0029_single_worker_heartbeat"], indirect=True)
 @pytest.mark.postgres
-def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(migrated_postgres_schema):
+def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgres_schema_at_revision):
     """Inject a failure at every alembic_version advance, verify parent, then retry."""
     from alembic.script import ScriptDirectory
     from scripts.benchmark_full_migration_chain import START, TARGETS, _seed_base
 
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     with engine.connect() as connection:
-        config = Config(str(config_path))
-        config.attributes["connection"] = connection
-        command.downgrade(config, START)
-        connection.commit()
         schema_name = connection.execute(text("SELECT current_schema()")).scalar_one()
 
     # psycopg.make_conninfo expects keyword-style conninfo, not a URI.
