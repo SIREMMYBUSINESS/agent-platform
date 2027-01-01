@@ -63,7 +63,7 @@ concurrency:
 jobs:
   migrate-one-revision:
     name: Apply exactly one revision in a private Railway Sandbox
-    if: \${{ github.ref == 'refs/heads/main' && inputs.authorize_production_migration == true }}
+    if: ${{ github.ref == 'refs/heads/main' && inputs.authorize_production_migration == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: production
@@ -71,7 +71,7 @@ jobs:
       - name: Check out immutable reviewed source
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Python
@@ -89,8 +89,8 @@ jobs:
 
       - name: Validate exact revision edge before Sandbox creation
         env:
-          EXPECTED_PARENT: \${{ inputs.expected_parent }}
-          TARGET: \${{ inputs.target }}
+          EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          TARGET: ${{ inputs.target }}
         run: |
           python - <<'PY'
           import os
@@ -103,30 +103,30 @@ jobs:
 
       - name: Validate Railway workspace-token contract
         env:
-          RAILWAY_API_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: node --input-type=module -e 'import { assertWorkspaceTokenEnvironment } from "./.railway/railway-auth-contract.mjs"; assertWorkspaceTokenEnvironment(); console.log("RAILWAY_WORKSPACE_TOKEN_CONTRACT=PASS");'
 
       - name: Run exactly one revision in private Railway Sandbox
         env:
-          RAILWAY_API_TOKEN: \${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
-          MIGRATION_EXPECTED_PARENT: \${{ inputs.expected_parent }}
-          MIGRATION_TARGET: \${{ inputs.target }}
+          MIGRATION_EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          MIGRATION_TARGET: ${{ inputs.target }}
         run: node .railway/production-migration-step-sandbox.mjs
 
       - name: Record narrow execution boundary
         if: always()
         env:
-          EXPECTED_PARENT: \${{ inputs.expected_parent }}
-          TARGET: \${{ inputs.target }}
+          EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          TARGET: ${{ inputs.target }}
         run: |
           {
             echo "### One-revision production migration"
-            echo "- Requested edge: \`$EXPECTED_PARENT\` → \`$TARGET\`"
-            echo "- Execution environment: protected \`production\` approval + private Railway Sandbox"
+            echo "- Requested edge: `$EXPECTED_PARENT` → `$TARGET`"
+            echo "- Execution environment: protected `production` approval + private Railway Sandbox"
             echo "- Maximum Alembic upgrade calls: one"
             echo "- Automatic retry / next-revision continuation: none"
             echo "- No backup/restore, service control, deployment/restart, queue/provider, or outreach operations are included"
