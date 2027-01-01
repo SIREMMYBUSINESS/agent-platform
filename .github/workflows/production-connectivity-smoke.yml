@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - name: Check JavaScript syntax
         run: node --check .railway/production-connectivity-smoke.mjs
+      - name: Test smoke-test safety contracts
+        run: node --test .railway/production-connectivity-smoke.test.mjs
 
   production-connectivity-smoke:
     name: Private Sandbox TLS and SELECT 1
