@@ -47,7 +47,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "visibility": "all",
             "allows_public_repositories": False,
             "restricted_to_workflows": True,
-            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+            "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         with patch.object(provisioner, "github_request", side_effect=[{"login": "ExampleOrg"}, group]):
             with self.assertRaisesRegex(provisioner.ProvisioningError, "selected repositories"):
@@ -59,7 +59,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "visibility": "selected",
             "allows_public_repositories": False,
             "restricted_to_workflows": True,
-            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+            "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         with patch.object(
             provisioner,
@@ -163,7 +163,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "visibility": "selected",
             "allows_public_repositories": False,
             "restricted_to_workflows": True,
-            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+            "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
             {"login": "ExampleOrg"},
@@ -214,7 +214,7 @@ class PrivateRecoveryJitProvisionerTests(unittest.TestCase):
             "visibility": "selected",
             "allows_public_repositories": False,
             "restricted_to_workflows": True,
-            "selected_workflows": sorted(provisioner.ALLOWED_WORKFLOWS),
+            "selected_workflows": sorted(f"{BASE['repo']}/{path}@refs/heads/main" for path in provisioner.ALLOWED_WORKFLOWS),
         }
         responses = [
             {"login": "ExampleOrg"},
