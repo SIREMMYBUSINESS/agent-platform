@@ -37,6 +37,9 @@ def run_migrations_online() -> None:
             connection=supplied_connection,
             target_metadata=target_metadata,
             compare_type=True,
+            # Keep Alembic's revision ledger inside an explicitly selected
+            # disposable schema rather than reusing public.alembic_version.
+            version_table_schema=config.attributes.get("version_table_schema"),
             # Isolate each revision's transaction. Revisions using
             # autocommit_block() (for PostgreSQL CONCURRENTLY DDL) must not
             # leave the caller's outer migration transaction inconsistent.
@@ -58,6 +61,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            version_table_schema=config.attributes.get("version_table_schema"),
             transaction_per_migration=True,
         )
         with context.begin_transaction():

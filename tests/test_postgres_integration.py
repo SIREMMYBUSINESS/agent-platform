@@ -7,6 +7,8 @@ run this test. It creates and drops only a temporary schema in that database.
 from __future__ import annotations
 
 import os
+import re
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -15,9 +17,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
+from psycopg.conninfo import make_conninfo
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, text, update
+from sqlalchemy import create_engine, event, inspect, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
@@ -75,8 +79,21 @@ from app.services.voice_booking_service import VoiceBookingService
 from app.main import app
 
 
-@pytest.fixture
-def migrated_postgres_schema():
+def _bind_alembic_connection_to_current_schema(config: Config, connection) -> None:
+    """Keep Alembic's revision ledger inside the disposable test schema."""
+    schema_name = connection.execute(
+        text("SELECT current_schema()")
+    ).scalar_one()
+    # The schema lookup autobegins a SQLAlchemy transaction. End it before
+    # handing the connection to Alembic, which must own migration transactions
+    # so autocommit_block() can safely commit PostgreSQL CONCURRENTLY DDL.
+    connection.commit()
+    config.attributes["connection"] = connection
+    config.attributes["version_table_schema"] = schema_name
+
+
+@contextmanager
+def _temporary_postgres_schema(target_revision: str):
     database_url = os.environ.get("POSTGRES_TEST_DATABASE_URL")
     if not database_url:
         pytest.skip("POSTGRES_TEST_DATABASE_URL is not configured")
@@ -94,25 +111,39 @@ def migrated_postgres_schema():
         admin_connection.commit()
         target_engine = create_engine(
             database_url,
-            connect_args={"options": f"-csearch_path={schema_name},public"},
+            connect_args={"options": f"-c search_path={schema_name},public"},
             poolclass=NullPool,
         )
-        config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
-        alembic_config = Config(str(config_path))
 
+        # Apply the isolated schema on every DBAPI connection. This is
+        # deliberately independent of libpq startup-option parsing so a new
+        # SQLModel Session cannot fall back to the shared public schema.
+        def set_temporary_search_path(dbapi_connection, _connection_record):
+            with dbapi_connection.cursor() as cursor:
+                cursor.execute(f'SET search_path TO "{schema_name}", public')
+            dbapi_connection.commit()
+
+        event.listen(target_engine, "connect", set_temporary_search_path)
+
+        config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
         with target_engine.connect() as connection:
-            alembic_config.attributes["connection"] = connection
-            command.upgrade(alembic_config, "head")
-            assert "appointments" in inspect(connection).get_table_names()
-            # SQLAlchemy inspection autobegins a transaction on the supplied
-            # connection. End it before Alembic starts the next command: the
-            # migration chain contains PostgreSQL CONCURRENTLY DDL, whose
-            # autocommit block must own the connection transaction lifecycle.
+            current_schema = connection.execute(
+                text("SELECT current_schema()")
+            ).scalar_one()
+            assert current_schema == schema_name, (
+                f"connection escaped disposable schema: {current_schema!r}"
+            )
+            alembic_config = Config(str(config_path))
+            _bind_alembic_connection_to_current_schema(alembic_config, connection)
+            command.upgrade(alembic_config, target_revision)
             connection.commit()
-            command.downgrade(alembic_config, "0001_initial")
-            assert "appointments" not in inspect(connection).get_table_names()
+            actual_revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+            assert actual_revision == target_revision, (
+                f"schema stopped at {actual_revision}; expected {target_revision}"
+            )
             connection.commit()
-            command.upgrade(alembic_config, "head")
 
         yield target_engine
     finally:
@@ -124,6 +155,16 @@ def migrated_postgres_schema():
         admin_engine.dispose()
 
 
+@pytest.fixture
+def migrated_postgres_schema():
+    with _temporary_postgres_schema("0046_redundant_index_cleanup") as engine:
+        yield engine
+
+
+@pytest.fixture
+def postgres_schema_at_revision(request):
+    with _temporary_postgres_schema(request.param) as engine:
+        yield engine
 
 
 @pytest.fixture
@@ -1206,20 +1247,18 @@ def test_public_demo_postgres_session_isolation_and_persistent_turns(migrated_po
 
 
 
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0042_tenant_default_business"], indirect=True)
 @pytest.mark.postgres
-def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(migrated_postgres_schema):
+def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(postgres_schema_at_revision):
     """Rehearse the 0043/0044 schema and prove an ambiguous send is never requeued."""
-    engine = migrated_postgres_schema
+    engine = postgres_schema_at_revision
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     alembic_config = Config(str(config_path))
 
-    # The fixture creates a disposable, isolated schema. Rewind only that
-    # schema to the exact pre-outreach revision, then replay the two production
-    # migrations under test. No shared or production database is reachable.
+    # Start at the exact pre-outreach revision in an isolated disposable schema,
+    # then exercise only the forward 0043/0044 migration path.
     with engine.connect() as connection:
-        alembic_config.attributes["connection"] = connection
-        command.downgrade(alembic_config, "0042_tenant_default_business")
-        connection.commit()
+        _bind_alembic_connection_to_current_schema(alembic_config, connection)
         command.upgrade(alembic_config, "0044_outreach_delivery_leases")
         connection.commit()
         validate_outreach_recovery_schema(connection)
@@ -1291,3 +1330,322 @@ def test_postgres_0042_to_0044_outreach_recovery_is_at_most_once(migrated_postgr
     assert recovered.delivery_lease_expires_at is None
     assert attempt.outcome == "outcome_unknown"
     assert retry is None, "ambiguous provider outcomes must never be automatically resent"
+
+
+
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0042_tenant_default_business"], indirect=True)
+@pytest.mark.postgres
+def test_postgres_0044_concurrent_expired_lease_recovery_has_one_transition(postgres_schema_at_revision):
+    """Two recovery workers race one expired lease; stale completion cannot overwrite recovery."""
+    engine = postgres_schema_at_revision
+    config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+    config = Config(str(config_path))
+    with engine.connect() as connection:
+        _bind_alembic_connection_to_current_schema(config, connection)
+        command.upgrade(config, "0044_outreach_delivery_leases")
+        connection.commit()
+
+    now = datetime.now(UTC)
+    tenant_id, business_id = f"lease-race-{uuid4()}", f"lease-business-{uuid4()}"
+    contact_id, campaign_id, message_id = f"lease-contact-{uuid4()}", uuid4(), uuid4()
+    with Session(engine) as session:
+        session.add(Tenant(id=tenant_id, name="Lease race tenant"))
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Lease race business",
+            vertical="general",
+        ))
+        session.flush()
+        session.add(Contact(
+            id=contact_id, tenant_id=tenant_id, business_id=business_id,
+            full_name="Synthetic lease contact", email="lease@example.test",
+        ))
+        session.add(Campaign(
+            id=campaign_id, tenant_id=tenant_id, business_id=business_id,
+            name="Synthetic lease campaign", channel="email", status="active",
+        ))
+        session.flush()
+        session.add(OutreachMessage(
+            id=message_id, tenant_id=tenant_id, business_id=business_id,
+            campaign_id=campaign_id, contact_id=contact_id, channel="email",
+            idempotency_key=f"lease-race-{message_id}", content={"body": "synthetic"},
+            content_hash="lease-race-payload", status="sending", attempts=1,
+            provider_call_started_at=None,
+            delivery_lease_expires_at=now - timedelta(minutes=1),
+            scheduled_at=now - timedelta(minutes=2),
+        ))
+        session.flush()
+        session.add(OutreachDeliveryAttempt(
+            id=uuid4(), tenant_id=tenant_id, business_id=business_id,
+            message_id=message_id, attempt_number=1, outcome="claimed",
+            call_started_at=None, created_at=now - timedelta(minutes=2),
+        ))
+        session.commit()
+
+    service = OutreachExecutionService(
+        uow_factory=lambda: UnitOfWork(lambda: Session(engine)),
+        now_provider=lambda: now,
+    )
+    barrier = Barrier(2)
+
+    def recover():
+        barrier.wait(timeout=15)
+        return service.recover_stale_sends(limit=10)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        list(executor.map(lambda _: recover(), range(2)))
+
+    with Session(engine) as session:
+        message = session.get(OutreachMessage, message_id)
+        attempt = session.exec(select(OutreachDeliveryAttempt).where(
+            OutreachDeliveryAttempt.message_id == message_id,
+            OutreachDeliveryAttempt.attempt_number == 1,
+        )).one()
+        retry_tasks = session.exec(select(QueueTaskRecord).where(
+            QueueTaskRecord.idempotency_key == f"outreach:{message_id}:attempt:2",
+        )).all()
+
+    assert message.status == "scheduled"
+    assert message.delivery_lease_expires_at is None
+    assert attempt.outcome == "not_started"
+    assert len(retry_tasks) == 1, "concurrent recovery must enqueue one idempotent retry"
+
+    # Model a late completion callback from the worker that lost the lease.
+    # The repository compare-and-set must reject its stale expected state.
+    with pytest.raises(ValueError, match="state changed"):
+        with UnitOfWork(lambda: Session(engine)) as uow:
+            uow.outreach_messages.set_state(
+                tenant_id=tenant_id, business_id=business_id, message_id=message_id,
+                expected_status="sending", status="sent", at=now,
+                provider_message_id="synthetic-stale-provider-id",
+            )
+    with Session(engine) as session:
+        final = session.get(OutreachMessage, message_id)
+    assert final.status == "scheduled"
+    assert final.provider_message_id is None
+
+
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0036_nullable_event_log_conversation"], indirect=True)
+@pytest.mark.postgres
+def test_postgres_0037_existing_overlap_fails_atomically_then_retry_enforces_half_open_ranges(
+    postgres_schema_at_revision,
+):
+    """A pre-existing conflict blocks 0037; after repair, adjacent ranges pass and overlap is 23P01."""
+    engine = postgres_schema_at_revision
+    config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+    config = Config(str(config_path))
+
+    tenant_id, business_id = f"overlap-{uuid4()}", f"overlap-business-{uuid4()}"
+    staff_id, service_id = uuid4(), uuid4()
+    conflict_a, conflict_b = uuid4(), uuid4()
+    start = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+    with Session(engine) as session:
+        # Use only columns present at revision 0036. The current ORM model also
+        # maps fields introduced by later migrations (notably default_business_id).
+        session.execute(text("""
+            INSERT INTO tenants
+                (id, name, region, default_timezone, default_region_id, supported_region_ids)
+            VALUES (:id, :name, 'US', 'UTC', 'us-east-1', '[]'::jsonb)
+        """), {"id": tenant_id, "name": "Overlap preflight tenant"})
+        session.flush()
+        session.add(Business(
+            id=business_id, tenant_id=tenant_id, name="Overlap preflight business",
+            vertical="general", region="US", timezone="UTC",
+        ))
+        session.flush()
+        session.execute(text("""
+            INSERT INTO staff (id, tenant_id, business_id, display_name, email, active, created_at)
+            VALUES (:id, :tenant, :business, :name, NULL, TRUE, CURRENT_TIMESTAMP)
+        """), {
+            "id": str(staff_id), "tenant": tenant_id, "business": business_id,
+            "name": "Synthetic overlap staff",
+        })
+        session.add(Service(
+            id=service_id, tenant_id=tenant_id, business_id=business_id,
+            name="Synthetic service", duration_minutes=30,
+        ))
+        session.flush()
+        session.execute(text("""
+            INSERT INTO appointment_slots
+                (id, tenant_id, business_id, staff_id, service_id, starts_at, ends_at, status)
+            VALUES
+                (:a, :tenant, :business, :staff, :service, :start, :end_a, 'reserved'),
+                (:b, :tenant, :business, :staff, :service, :start_b, :end_b, 'booked')
+        """), {
+            "a": str(conflict_a), "b": str(conflict_b), "tenant": tenant_id,
+            "business": business_id, "staff": str(staff_id), "service": str(service_id),
+            "start": start, "end_a": start + timedelta(hours=1),
+            "start_b": start + timedelta(minutes=30),
+            "end_b": start + timedelta(hours=1, minutes=30),
+        })
+        session.commit()
+
+    with engine.connect() as connection:
+        failed_config = Config(str(config_path))
+        _bind_alembic_connection_to_current_schema(failed_config, connection)
+        with pytest.raises(RuntimeError, match="existing reserved/booked slots overlap"):
+            command.upgrade(failed_config, "0037_booking_slot_overlap_protection")
+        connection.rollback()
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            "0036_nullable_event_log_conversation"
+        )
+        assert connection.execute(text("""
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'appointment_slots'
+              AND column_name IN ('buffer_before_minutes', 'buffer_after_minutes')
+        """)).scalar_one() == 0
+
+    with Session(engine) as session:
+        session.execute(text("DELETE FROM appointment_slots WHERE id=:id"), {"id": str(conflict_b)})
+        session.commit()
+
+    with engine.connect() as connection:
+        retry_config = Config(str(config_path))
+        _bind_alembic_connection_to_current_schema(retry_config, connection)
+        command.upgrade(retry_config, "0037_booking_slot_overlap_protection")
+        connection.commit()
+
+    adjacent_start = start + timedelta(hours=3)
+    with Session(engine) as session:
+        session.execute(text("""
+            INSERT INTO appointment_slots
+                (id, tenant_id, business_id, staff_id, service_id, starts_at, ends_at, status)
+            VALUES
+                (:a, :tenant, :business, :staff, :service, :start, :middle, 'booked'),
+                (:b, :tenant, :business, :staff, :service, :middle, :end, 'reserved')
+        """), {
+            "a": str(uuid4()), "b": str(uuid4()), "tenant": tenant_id,
+            "business": business_id, "staff": str(staff_id), "service": str(service_id),
+            "start": adjacent_start, "middle": adjacent_start + timedelta(hours=1),
+            "end": adjacent_start + timedelta(hours=2),
+        })
+        session.commit()
+
+    with Session(engine) as session:
+        with pytest.raises(IntegrityError) as conflict:
+            session.execute(text("""
+                INSERT INTO appointment_slots
+                    (id, tenant_id, business_id, staff_id, service_id, starts_at, ends_at, status)
+                VALUES (:id, :tenant, :business, :staff, :service, :start, :end, 'booked')
+            """), {
+                "id": str(uuid4()), "tenant": tenant_id, "business": business_id,
+                "staff": str(staff_id), "service": str(service_id),
+                "start": adjacent_start + timedelta(minutes=30),
+                "end": adjacent_start + timedelta(hours=1, minutes=30),
+            })
+        sqlstate = getattr(conflict.value.orig, "sqlstate", None)
+        assert sqlstate == "23P01"
+        session.rollback()
+
+
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0045_public_demo_chat"], indirect=True)
+@pytest.mark.postgres
+def test_postgres_0046_recovers_after_first_concurrent_index_drop(postgres_schema_at_revision):
+    """Simulate process loss after the first DROP INDEX CONCURRENTLY and rerun 0046."""
+    engine = postgres_schema_at_revision
+    config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+    # This is the durable state left by a process interrupted between 0046's
+    # two concurrent DROP statements.
+    with engine.connect() as connection:
+        autocommit = connection.execution_options(isolation_level="AUTOCOMMIT")
+        autocommit.exec_driver_sql("DROP INDEX CONCURRENTLY IF EXISTS ix_businesses_tenant_id")
+
+    with engine.connect() as connection:
+        retry_config = Config(str(config_path))
+        _bind_alembic_connection_to_current_schema(retry_config, connection)
+        command.upgrade(retry_config, "0046_redundant_index_cleanup")
+        connection.commit()
+
+    with engine.connect() as connection:
+        assert connection.execute(text("""
+            SELECT
+              to_regclass('ix_businesses_tenant_id') IS NULL,
+              to_regclass('ix_contact_channel_consents_lookup') IS NULL
+        """)).one() == (True, True)
+        unique_constraints = set(connection.execute(text("""
+            SELECT conname FROM pg_constraint
+            WHERE conrelid IN ('businesses'::regclass, 'contact_channel_consents'::regclass)
+              AND contype = 'u'
+        """)).scalars())
+    assert "uq_businesses_tenant_id" in unique_constraints
+    assert "uq_contact_channel_consent_scope" in unique_constraints
+
+
+@pytest.mark.parametrize("postgres_schema_at_revision", ["0029_single_worker_heartbeat"], indirect=True)
+@pytest.mark.postgres
+def test_postgres_full_chain_revision_failure_stays_at_parent_and_retries(postgres_schema_at_revision):
+    """Inject a failure at every alembic_version advance, verify parent, then retry."""
+    from alembic.script import ScriptDirectory
+    from scripts.benchmark_full_migration_chain import START, TARGETS, _seed_base
+
+    engine = postgres_schema_at_revision
+    config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+    with engine.connect() as connection:
+        schema_name = connection.execute(text("SELECT current_schema()")).scalar_one()
+
+    # psycopg.make_conninfo expects keyword-style conninfo, not a URI.
+    # Convert the PostgreSQL URL first, then add the temporary-schema search path.
+    sqlalchemy_url = make_url(os.environ["POSTGRES_TEST_DATABASE_URL"])
+    dsn_options = {
+        "host": sqlalchemy_url.host,
+        "port": sqlalchemy_url.port,
+        "dbname": sqlalchemy_url.database,
+        "user": sqlalchemy_url.username,
+        "password": sqlalchemy_url.password,
+    }
+    dsn = make_conninfo(
+        **{key: value for key, value in dsn_options.items() if value is not None},
+        options=f"-c search_path={schema_name},public",
+    )
+    _seed_base(dsn, 1000)
+    script = ScriptDirectory.from_config(Config(str(config_path)))
+
+    for revision in TARGETS:
+        revision_obj = script.get_revision(revision)
+        parent = revision_obj.down_revision
+        assert isinstance(parent, str), f"{revision} must remain a linear migration"
+
+        fired = {"value": False}
+
+        def inject_before_revision_advance(
+            connection, cursor, statement, parameters, context, executemany,
+        ):
+            normalized_statement = " ".join(
+                statement.lower().replace('"', "").split()
+            )
+            version_update = re.search(
+                r"\bupdate\s+(?:[a-z_][a-z0-9_]*\.)?alembic_version\b",
+                normalized_statement,
+            )
+            if version_update and not fired["value"]:
+                fired["value"] = True
+                raise RuntimeError(f"injected version-advance failure: {revision}")
+
+        event.listen(engine, "before_cursor_execute", inject_before_revision_advance)
+        try:
+            with engine.connect() as connection:
+                failed_config = Config(str(config_path))
+                _bind_alembic_connection_to_current_schema(failed_config, connection)
+                with pytest.raises(RuntimeError, match="injected version-advance failure"):
+                    command.upgrade(failed_config, revision)
+                connection.rollback()
+        finally:
+            event.remove(engine, "before_cursor_execute", inject_before_revision_advance)
+
+        assert fired["value"], f"failure hook did not fire for {revision}"
+        with engine.connect() as connection:
+            current = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert current == parent, f"{revision} failure advanced Alembic to {current}"
+
+        with engine.connect() as connection:
+            retry_config = Config(str(config_path))
+            _bind_alembic_connection_to_current_schema(retry_config, connection)
+            command.upgrade(retry_config, revision)
+            connection.commit()
+        with engine.connect() as connection:
+            current = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert current == revision, f"{revision} retry did not complete"
