@@ -167,3 +167,42 @@ def test_recovery_report_reads_exact_revision_schema_worker_queue_and_attempts()
     finally:
         with psycopg.connect(dsn, autocommit=True) as admin:
             admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+@pytest.mark.postgres
+def test_missing_worker_started_at_is_reported_as_blocked_schema():
+    dsn = os.environ.get("POSTGRES_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("POSTGRES_TEST_DATABASE_URL is not configured")
+    if dsn.startswith("postgresql+psycopg://"):
+        dsn = dsn.replace("postgresql+psycopg://", "postgresql://", 1)
+    schema = f"recovery_missing_worker_column_{uuid4().hex}"
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(f'CREATE SCHEMA "{schema}"')
+    try:
+        options = f"-c search_path={schema},public"
+        with psycopg.connect(dsn, options=options) as setup:
+            setup.execute("""
+                CREATE TABLE worker_heartbeats (
+                    worker_id varchar(120) PRIMARY KEY,
+                    region_id varchar(64) NOT NULL,
+                    status varchar(16) NOT NULL,
+                    heartbeat_at timestamptz NOT NULL
+                )
+            """)
+            setup.commit()
+
+        with psycopg.connect(dsn, options=options, row_factory=psycopg.rows.dict_row) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION READ ONLY")
+                report = collect_report(
+                    cursor,
+                    expected_worker_id="worker-service-id",
+                    expected_region_id="eu-west-1",
+                )
+                assert report["schema_contract"]["ok"] is False
+                assert report["schema_contract"]["missing_columns"]["worker_heartbeats"] == ["started_at"]
+                assert report["overall_status"] == "BLOCKED_SCHEMA"
+            connection.rollback()
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
