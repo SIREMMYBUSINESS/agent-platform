@@ -140,7 +140,7 @@ def validate_runner_group(config: dict[str, Any]) -> None:
         item.get("id") for item in (selected or {}).get("repositories", [])
         if isinstance(item.get("id"), int)
     )
-    if selected_ids != [repo_id]:
+    if (selected or {}).get("total_count") != 1 or selected_ids != [repo_id]:
         raise ProvisioningError("runner group must be scoped exclusively to this repository")
 
 
@@ -151,7 +151,8 @@ def validate_queued_job(config: dict[str, Any]) -> str:
     )
     if not run or run.get("event") != "workflow_dispatch":
         raise ProvisioningError("expected workflow run is missing or not manually dispatched")
-    workflow_path = run.get("path")
+    # GitHub workflow-run paths may append @refs/heads/<branch>.
+    workflow_path = (run.get("path") or "").split("@", 1)[0]
     if workflow_path not in ALLOWED_WORKFLOWS:
         raise ProvisioningError("workflow is not allowlisted for private recovery runners")
 
