@@ -194,6 +194,12 @@ REMOVED_INDEXES = {
     ),
 }
 
+CONSTRAINT_DEFINITIONS = {
+    "0043_outreach_provider_outcomes": {
+        "ck_outreach_messages_status": "outcome_unknown",
+    },
+}
+
 DATA_CHECKS = {
     "0030_tenant_db_route": """
         SELECT
@@ -219,6 +225,9 @@ DATA_CHECKS = {
     """,
     "0043_outreach_provider_outcomes": """
         SELECT NOT EXISTS (
+          SELECT 1 FROM outreach_messages WHERE status = 'sending'
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM outreach_messages m
           WHERE m.status = 'outcome_unknown'
             AND NOT EXISTS (
@@ -269,14 +278,20 @@ def verify_revision_invariants(connection, revision: str) -> None:
     for name, expected_type in CONSTRAINTS.get(revision, {}).items():
         row = connection.execute(
             text("""
-                SELECT contype, convalidated
-                FROM pg_constraint
-                WHERE connamespace = 'public'::regnamespace AND conname = :name
+                SELECT c.contype, c.convalidated,
+                       COALESCE(i.indisvalid, true), COALESCE(i.indisready, true),
+                       pg_get_constraintdef(c.oid)
+                FROM pg_constraint c
+                LEFT JOIN pg_index i ON i.indexrelid = c.conindid
+                WHERE c.connamespace = 'public'::regnamespace AND c.conname = :name
             """),
             {"name": name},
         ).one_or_none()
-        if row is None or row[0] != expected_type or not row[1]:
-            raise RuntimeError("required post-migration constraint is missing or unvalidated: " + name)
+        if row is None or row[0] != expected_type or not row[1] or not row[2] or not row[3]:
+            raise RuntimeError("required post-migration constraint or backing index is missing or invalid: " + name)
+        required_fragment = CONSTRAINT_DEFINITIONS.get(revision, {}).get(name)
+        if required_fragment and required_fragment not in row[4]:
+            raise RuntimeError("post-migration constraint definition is missing a required clause: " + name)
 
     for name in INDEXES.get(revision, ()):
         row = connection.execute(
