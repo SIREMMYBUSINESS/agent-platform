@@ -40,6 +40,38 @@ test("captures initdb exit status and bounded sanitized diagnostics", () => {
   assert.equal(redacted, "initdb failed [REDACTED_POSTGRES_URL] [REDACTED]\n");
 });
 
+test("routes source identity query failures through bounded sanitized diagnostics", () => {
+  assert.match(
+    script,
+    /SOURCE_META="\\$\\(run_with_safe_diagnostics --capture-stdout SOURCE_IDENTITY \/tmp\/source-check\\.err \\\\s+psql "\\$PRODUCTION_DSN"/s,
+  );
+  assert.match(script, /read_only_source_identity_check_failed/);
+  assert.match(script, /SOURCE_IDENTITY/);
+
+  const helper = script.match(/run_with_safe_diagnostics\\(\\) \\{[\\s\\S]*?\\n\\}/)?.[0];
+  assert.ok(helper, "diagnostics helper must remain available");
+
+  const invocation = `${helper}
+diagnostic_file="$(mktemp)"
+run_with_safe_diagnostics --capture-stdout TEST "$diagnostic_file" bash -c 'printf "%s\\n" "ERROR: 42501 password=hunter2 postgres://user:pass@example/db" >&2; printf "source|meta\\n"; exit 7'
+`;
+  assert.throws(
+    () => execFileSync("bash", ["-c", invocation], { encoding: "utf8" }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(stderr, /TEST_EXIT_CODE=7/);
+      assert.match(stderr, /42501/);
+      assert.match(stderr, /\\[REDACTED\\]/);
+      assert.match(stderr, /\\[REDACTED_POSTGRES_URL\\]/);
+      assert.match(stderr, /TEST_DIAGNOSTIC_BEGIN/);
+      assert.match(stderr, /TEST_DIAGNOSTIC_END/);
+      assert.doesNotMatch(stderr, /hunter2|user:pass/);
+      assert.match(String(error.stdout), /source\\|meta/);
+      return true;
+    },
+  );
+});
+
 test("keeps production operations outside the restore procedure", () => {
   assert.match(script, /PRODUCTION_MUTATION_MODE=READ_ONLY/);
   assert.match(script, /PRODUCTION_WRITE_STATEMENTS=NOT_ISSUED/);
