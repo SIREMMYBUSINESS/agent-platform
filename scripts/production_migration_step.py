@@ -100,6 +100,8 @@ def _verify_new_connection(engine, expected_revision: str) -> None:
             raise RuntimeError("new-connection database identity verification failed")
         if _read_revision(verification) != [expected_revision]:
             raise RuntimeError("new-connection verification did not find exactly the target revision")
+        from scripts.production_migration_step_checks import verify_revision_invariants
+        verify_revision_invariants(verification, expected_revision)
 
 
 def run_one_revision(expected_parent: str, target: str) -> int:
@@ -167,7 +169,7 @@ def run_one_revision(expected_parent: str, target: str) -> int:
         # The version row is checked through a fresh, read-only DB connection.
         _verify_new_connection(engine, target)
         print(
-            f"PRODUCTION_MIGRATION_STEP=PASS verified={target} new_connection=true",
+            f"PRODUCTION_MIGRATION_STEP=PASS verified={target} new_connection=true invariants=true",
             flush=True,
         )
         return 0
