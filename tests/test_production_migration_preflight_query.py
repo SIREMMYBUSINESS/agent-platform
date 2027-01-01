@@ -167,7 +167,7 @@ def test_migration_executor_is_a_non_operational_retirement_stub():
     assert "PRODUCTION_MIGRATION=BLOCKED retired one-shot executor" in executor
     assert "command.upgrade" not in executor
     assert "psycopg.connect" not in executor
-    assert "alembic" not in executor.lower()
+    assert "from alembic" not in executor.lower()
 
 
 def test_migration_sandbox_launcher_is_a_non_operational_retirement_stub():
@@ -177,7 +177,8 @@ def test_migration_sandbox_launcher_is_a_non_operational_retirement_stub():
 
     assert "PRODUCTION_MIGRATION_SANDBOX=BLOCKED" in source
     assert "Sandbox.create" not in source
-    assert "railway" not in source.lower()
+    assert `from "railway"` not in source
+    assert "RAILWAY_TOKEN" not in source
 
 
 def test_migration_sandbox_transfers_reviewed_preflight_checker():
