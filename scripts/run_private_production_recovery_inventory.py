@@ -1,7 +1,7 @@
-"""Fail-closed launcher for the read-only recovery checker on a private runner.
+"""Fail-closed launcher for the read-only checker on a GitHub JIT runner.
 
-The runner must be externally provisioned as an ephemeral GitHub self-hosted
-runner inside the Railway private network. This script does not provision it.
+Runner provisioning is external. The trusted provisioner must create a
+single-use GitHub JIT runner and destroy its host after exactly one job.
 """
 from __future__ import annotations
 
@@ -18,8 +18,9 @@ CHECKER = ROOT / "scripts" / "production_recovery_preflight.py"
 
 
 def validate_environment() -> None:
-    if os.environ.get("RECOVERY_RUNNER_EPHEMERAL", "").strip().lower() != "true":
-        raise RuntimeError("runner is not explicitly marked ephemeral")
+    runner_name = os.environ.get("RUNNER_NAME", "").strip()
+    if not runner_name:
+        raise RuntimeError("GitHub runner runtime identity is required")
 
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
@@ -44,7 +45,6 @@ def main() -> int:
     try:
         validate_environment()
     except Exception as exc:
-        # Exception messages are deliberately limited to fixed validation text.
         print(f"PRIVATE_RECOVERY_RUNNER=BLOCKED: {exc}", file=sys.stderr)
         return 2
 

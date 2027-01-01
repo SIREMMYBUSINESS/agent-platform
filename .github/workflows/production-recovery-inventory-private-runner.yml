@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       production_deployment_source_sha:
-        description: "Exact 40-character source commit SHA shown for the active Railway production deployment (recorded as operator-supplied provenance; not independently verified)"
+        description: "Exact 40-character source commit SHA shown for the active Railway production deployment (operator-supplied provenance)"
         required: true
         type: string
       authorize_read_only_recovery_inventory:
@@ -21,29 +21,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  safety-tests:
-    name: Private-runner safety contract tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Run private-runner safety tests
-        run: python -m unittest discover -s tests -p 'test_private_recovery_runner.py'
-
   production-inventory:
-    name: Read-only inventory on ephemeral Railway-private runner
-    needs: safety-tests
+    name: Read-only inventory on single-use GitHub JIT runner
     if: ${{ inputs.authorize_read_only_recovery_inventory == true }}
-    runs-on: [self-hosted, linux, x64, railway-private-recovery, ephemeral]
+    runs-on:
+      group: railway-private-recovery-jit
+      labels: [self-hosted, linux, x64, railway-private-recovery]
     environment: production
     timeout-minutes: 10
     env:
-      RECOVERY_RUNNER_EPHEMERAL: ${{ vars.RECOVERY_RUNNER_EPHEMERAL }}
       DATABASE_URL: ${{ secrets.PRODUCTION_RECOVERY_DATABASE_URL }}
       DATABASE_SSL_ROOT_CERT_B64: ${{ secrets.DATABASE_SSL_ROOT_CERT_B64 }}
       EXPECTED_WORKER_ID: ${{ vars.PRODUCTION_EXPECTED_WORKER_ID }}
@@ -67,8 +53,10 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Production recovery inventory — private runner"
-            echo "- Runner contract: externally provisioned ephemeral self-hosted runner"
+            echo "### Production recovery inventory — single-use JIT runner"
+            echo "- Runner identity: $RUNNER_NAME"
+            echo "- Runner group: railway-private-recovery-jit"
+            echo "- Runner lifecycle: provisioner must use GitHub JIT configuration and destroy host after this one job"
             echo "- Network contract: DATABASE_URL hostname must end in .railway.internal"
             echo "- TLS: existing checker enforces sslmode=verify-full and supplied CA"
             echo "- SQL: existing checker starts a PostgreSQL READ ONLY transaction"

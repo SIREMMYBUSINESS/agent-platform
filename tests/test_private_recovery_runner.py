@@ -8,23 +8,23 @@ from scripts.run_private_production_recovery_inventory import validate_environme
 
 
 BASE_ENV = {
-    "RECOVERY_RUNNER_EPHEMERAL": "true",
     "DATABASE_URL": "postgresql://readonly:secret@db.railway.internal:5432/app",
     "DATABASE_SSL_ROOT_CERT_B64": "c2FtcGxl",
     "EXPECTED_WORKER_ID": "worker-service-id",
     "PRODUCTION_DEPLOYMENT_SOURCE_SHA": "a" * 40,
+    "RUNNER_NAME": "jit-recovery-runner-123",
 }
 
 
 class PrivateRecoveryRunnerTests(unittest.TestCase):
-    def test_accepts_explicit_ephemeral_private_configuration(self):
+    def test_accepts_jit_runner_runtime_metadata_and_private_configuration(self):
         with patch.dict(os.environ, BASE_ENV, clear=True):
             validate_environment()
 
-    def test_rejects_runner_without_ephemeral_attestation(self):
-        env = {**BASE_ENV, "RECOVERY_RUNNER_EPHEMERAL": "false"}
+    def test_rejects_missing_github_runner_identity(self):
+        env = {key: value for key, value in BASE_ENV.items() if key != "RUNNER_NAME"}
         with patch.dict(os.environ, env, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "explicitly marked ephemeral"):
+            with self.assertRaisesRegex(RuntimeError, "GitHub runner runtime"):
                 validate_environment()
 
     def test_rejects_public_or_non_railway_database_host(self):
