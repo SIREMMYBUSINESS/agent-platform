@@ -66,8 +66,8 @@ run_with_safe_diagnostics() {
     echo "${label}_EXIT_CODE=$status" >&2
     echo "${label}_DIAGNOSTIC_BEGIN" >&2
     sed -E \
-      -e 's#(postgres(ql)?://)[^[:space:]]+#\\1[REDACTED]#g' \
-      -e 's/(password|passwd|token|secret|dsn)[=:][^[:space:]]+/\\1=[REDACTED]/Ig' \
+      -e 's#postgres(ql)?://[^[:space:]]+#[REDACTED_POSTGRES_URL]#g' \
+      -e 's/(password|passwd|token|secret|dsn)[=:][^[:space:]]+/[REDACTED]/Ig' \
       "$diagnostic_file" | head -n 12 >&2
     echo "${label}_DIAGNOSTIC_END" >&2
     return "$status"
