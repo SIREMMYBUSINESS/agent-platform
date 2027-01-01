@@ -125,8 +125,6 @@ def validate_runner_group(config: dict[str, Any]) -> None:
         raise ProvisioningError("configured runner group is not the dedicated recovery group")
     if group.get("visibility") != "selected":
         raise ProvisioningError("runner group must be restricted to selected repositories")
-    if group.get("allows_public_repositories") is not False:
-        raise ProvisioningError("runner group must not allow public repositories")
     if group.get("restricted_to_workflows") is not True:
         raise ProvisioningError("runner group must be restricted to approved workflows")
     selected_workflows = set(group.get("selected_workflows") or [])
@@ -140,6 +138,9 @@ def validate_runner_group(config: dict[str, Any]) -> None:
     repo_id = repository.get("id") if repository else None
     if not isinstance(repo_id, int):
         raise ProvisioningError("could not verify repository identity for runner-group scope")
+    expected_public_access = repository.get("private") is False
+    if group.get("allows_public_repositories") is not expected_public_access:
+        raise ProvisioningError("runner group public-repository setting must match repository visibility")
     selected = github_request(
         config,
         "GET",
