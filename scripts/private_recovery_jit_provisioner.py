@@ -134,7 +134,7 @@ def validate_runner_group(config: dict[str, Any]) -> None:
         f"{repo}/{path}@refs/heads/main" for path in ALLOWED_WORKFLOWS
     }
     if selected_workflows != required_workflows:
-        raise ProvisioningError("runner group must allow only the reviewed main-branch recovery workflows")
+        raise ProvisioningError("runner group workflow allowlist must exactly match the reviewed main-branch recovery workflows")
 
     repository = github_request(config, "GET", f"/repos/{repo}")
     repo_id = repository.get("id") if repository else None
