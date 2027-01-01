@@ -224,7 +224,7 @@ def collect_report(
         cursor.execute(
             """
             SELECT worker_id, region_id, status, started_at, heartbeat_at,
-                   GREATEST(0, EXTRACT(EPOCH FROM (transaction_timestamp() - heartbeat_at)))::bigint
+                   EXTRACT(EPOCH FROM (transaction_timestamp() - heartbeat_at))::bigint
                        AS age_seconds
             FROM worker_heartbeats
             WHERE worker_id = %s
@@ -233,7 +233,7 @@ def collect_report(
         )
         row = cursor.fetchone() if expected_worker_id else None
         if row:
-            fresh = int(row["age_seconds"]) <= heartbeat_max_age_seconds
+            fresh = 0 <= int(row["age_seconds"]) <= heartbeat_max_age_seconds
             identity_matches = (
                 row["worker_id"] == expected_worker_id
                 and (expected_region_id is None or row["region_id"] == expected_region_id)
@@ -279,7 +279,7 @@ def collect_report(
             SELECT
               COUNT(*) FILTER (
                 WHERE status = 'running'
-                  AND started_at < transaction_timestamp() - (%s * INTERVAL '1 second')
+                  AND (started_at IS NULL OR started_at < transaction_timestamp() - (%s * INTERVAL '1 second'))
               ) AS stale_running,
               COUNT(*) FILTER (
                 WHERE status = 'retrying' AND attempts < max_attempts
