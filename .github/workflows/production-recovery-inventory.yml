@@ -3,6 +3,10 @@ name: Production recovery inventory (Railway Sandbox)
 on:
   workflow_dispatch:
     inputs:
+      production_deployment_source_sha:
+        description: "Exact 40-character source commit SHA shown for the active Railway production deployment (recorded as operator-supplied provenance; not independently verified)"
+        required: true
+        type: string
       authorize_read_only_recovery_inventory:
         description: "Explicitly authorize the read-only production recovery inventory"
         required: true
@@ -37,10 +41,20 @@ jobs:
           --health-retries 20
     env:
       POSTGRES_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/recovery_preflight_test
+      PRODUCTION_DEPLOYMENT_SOURCE_SHA: ${{ inputs.production_deployment_source_sha }}
     steps:
+      - name: Validate supplied production deployment source SHA
+        shell: bash
+        run: |
+          if [[ ! "$PRODUCTION_DEPLOYMENT_SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::production_deployment_source_sha must be exactly 40 hexadecimal characters."
+            exit 1
+          fi
+          echo "PRODUCTION_DEPLOYMENT_SOURCE_SHA_FORMAT=PASS"
       - name: Check out source
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -58,10 +72,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
+    env:
+      PRODUCTION_DEPLOYMENT_SOURCE_SHA: ${{ inputs.production_deployment_source_sha }}
     steps:
-      - name: Check out reviewed checker
+      - name: Check out reviewed checker source
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -81,7 +98,7 @@ jobs:
           RAILWAY_PROJECT_ID: 0f05f0c4-d65b-4241-ae61-9df34932f86c
           RAILWAY_ENVIRONMENT_ID: b5878aaf-6cf0-4c5f-8d50-4c89e485cbed
         run: node .railway/production-recovery-preflight-sandbox.mjs
-      - name: Record safety boundary
+      - name: Record safety boundary and source provenance
         if: always()
         run: |
           {
@@ -91,5 +108,7 @@ jobs:
             echo "- Database writes/migrations: not invoked"
             echo "- Queue/message/provider actions: not invoked"
             echo "- Persistent Railway service or public domain: not created"
-            echo "- Source/checker commit: $GITHUB_SHA"
+            echo "- Checker source commit (workflow run SHA): $GITHUB_SHA"
+            echo "- Operator-supplied production deployment source SHA: $PRODUCTION_DEPLOYMENT_SOURCE_SHA"
+            echo "- Production source SHA is recorded as supplied; it is not independently verified by this workflow."
           } >> "$GITHUB_STEP_SUMMARY"
