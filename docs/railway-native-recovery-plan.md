@@ -17,7 +17,7 @@ Read-only Railway inspections on 2027-01-02 observed:
 - Backup schedules: none configured.
 - One existing manual backup was listed: `Pre-Security-Patch Backup`, created 2026-12-13 10:11:33 UTC, 130 MB total / 61 MB unique, with listed expiry 2027-01-12 10:11:33 UTC.
 
-These are observations at inspection time, not a live health assertion. The listed historical backup is not a current recovery point and does not satisfy the migration backup gate. Recheck the service, plan, backup inventory, expiry, and available restore actions immediately before any operational decision.
+These are observations at inspection time, not a live health assertion. The listed historical backup is an existing snapshot, but its recoverability has not been validated by a restore rehearsal from that exact backup; it does not satisfy the migration backup gate. Recheck the service, plan, backup inventory, expiry, and available restore actions immediately before any operational decision.
 
 Railway's published feature matrix currently lists volume backups and PITR for Pro and above. The observed Free plan therefore does not provide a basis to assume that new scheduled volume backups or PITR can be enabled. Confirm entitlement in the Railway workspace before budgeting or authorizing an upgrade.
 
@@ -61,7 +61,7 @@ PITR archive credentials have read/write access to the archive bucket; they are 
 
 Railway-native recovery should be the first layer for platform-integrated snapshots and PITR, once entitlement and cost are approved. An independent encrypted logical-backup pipeline should be the second layer, stored outside Railway under a separately controlled identity and retention policy.
 
-The independent pipeline is documented in [Independent encrypted PostgreSQL backups](independent-encrypted-backups.md). It is not yet an enabled service. A successful logical dump/restore rehearsal in an ephemeral Railway Sandbox proves the dump/restore method, but it is not a durable retained backup and does not replace a restore from the exact independent object or Railway recovery point.
+The independent pipeline is proposed separately in [PR #268](https://github.com/SIREMMYBUSINESS/agent-platform/pull/268). It is not yet an enabled service. A successful logical dump/restore rehearsal in an ephemeral Railway Sandbox proves the dump/restore method, but it is not a durable retained backup and does not replace a restore from the exact independent object or Railway recovery point.
 
 ## Operational gates
 
