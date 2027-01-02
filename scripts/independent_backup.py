@@ -62,6 +62,14 @@ def _run_checked(command: list[str], *, stderr_path: Path) -> None:
         raise BackupError(f"backup transport command failed ({Path(command[0]).name})")
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def create_backup() -> dict[str, object]:
     url = _database_url()
     recipient = _required_env("BACKUP_AGE_RECIPIENT")
@@ -108,7 +116,7 @@ def create_backup() -> dict[str, object]:
         if dump_status != 0 or age_status != 0:
             raise BackupError("database export or encryption failed; no object was published")
 
-        digest = hashlib.sha256(encrypted.read_bytes()).hexdigest()
+        digest = _sha256_file(encrypted)
         size = encrypted.stat().st_size
         if size <= 0:
             raise BackupError("encrypted backup is empty")
