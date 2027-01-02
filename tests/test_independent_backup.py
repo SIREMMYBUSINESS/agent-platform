@@ -64,6 +64,16 @@ class IndependentBackupTests(unittest.TestCase):
         self.assertIn(".dump.age", calls[0][3])
         self.assertIn(".manifest.json", calls[1][3])
 
+    def test_libpq_environment_uses_database_name_not_uri(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            env = backup._pg_environment(backup._database_url())
+        self.assertEqual(env["PGDATABASE"], "db")
+        self.assertEqual(env["PGHOST"], "example.invalid")
+        self.assertEqual(env["PGUSER"], "readonly")
+        self.assertEqual(env["PGPASSWORD"], "secret")
+        self.assertEqual(env["PGSSLMODE"], "verify-full")
+        self.assertNotIn("postgresql://", env["PGDATABASE"])
+
     def test_rejects_database_url_without_verified_tls(self):
         self.url_file.write_text(
             "postgresql://user:secret@example.invalid/db?sslmode=require",
