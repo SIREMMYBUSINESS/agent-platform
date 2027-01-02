@@ -1,0 +1,33 @@
+name: Independent backup utility tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/independent_backup.py"
+      - "tests/test_independent_backup.py"
+      - ".github/workflows/independent-backup-tool-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/independent_backup.py"
+      - "tests/test_independent_backup.py"
+      - ".github/workflows/independent-backup-tool-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile utility
+        run: python -m py_compile scripts/independent_backup.py
+      - name: Run isolated tests
+        run: python -m unittest discover -s tests -p 'test_independent_backup.py' -v
