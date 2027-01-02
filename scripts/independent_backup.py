@@ -18,7 +18,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import unquote, urlsplit, parse_qs
 
 
 class BackupError(RuntimeError):
@@ -42,10 +42,35 @@ def _database_url() -> str:
     parsed = urlsplit(url)
     if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname:
         raise BackupError("database URL must be a PostgreSQL URL")
-    sslmode = parse_qs(parsed.query).get("sslmode", [""])[0].lower()
+    if not parsed.username or not parsed.path.strip("/"):
+        raise BackupError("database URL must include a database name and user")
+    query = parse_qs(parsed.query, strict_parsing=True)
+    sslmode = query.get("sslmode", [""])[0].lower()
     if sslmode not in {"verify-full", "verify-ca"}:
         raise BackupError("database URL must require certificate-verified TLS")
     return url
+
+
+def _pg_environment(url: str) -> dict[str, str]:
+    """Translate a PostgreSQL URI into libpq environment variables.
+
+    PGDATABASE is a database name, not a connection URI. Keep credentials
+    out of argv and expose standard libpq variables only to pg_dump.
+    """
+    parsed = urlsplit(url)
+    query = parse_qs(parsed.query, strict_parsing=True)
+    env = os.environ.copy()
+    env.update({
+        "PGHOST": parsed.hostname or "",
+        "PGPORT": str(parsed.port or 5432),
+        "PGUSER": unquote(parsed.username or ""),
+        "PGPASSWORD": unquote(parsed.password or ""),
+        "PGDATABASE": unquote(parsed.path.lstrip("/")),
+        "PGSSLMODE": query["sslmode"][0],
+    })
+    if "sslrootcert" in query:
+        env["PGSSLROOTCERT"] = unquote(query["sslrootcert"][0])
+    return env
 
 
 def _run_checked(command: list[str], *, stderr_path: Path) -> None:
@@ -94,8 +119,7 @@ def create_backup() -> dict[str, object]:
         encrypted.touch(mode=0o600)
 
         # Keep the DSN out of argv and stream plaintext directly into age.
-        env = os.environ.copy()
-        env["PGDATABASE"] = url
+        env = _pg_environment(url)
         with dump_err.open("wb") as dump_stderr, age_err.open("wb") as age_stderr, encrypted.open("wb") as output:
             dump = subprocess.Popen(
                 [pg_dump, "--format=custom", "--no-owner", "--no-acl"],
@@ -111,8 +135,19 @@ def create_backup() -> dict[str, object]:
                 stderr=age_stderr,
             )
             dump.stdout.close()
-            age_status = encrypt.wait(timeout=1800)
-            dump_status = dump.wait(timeout=1800)
+            try:
+                age_status = encrypt.wait(timeout=1800)
+                dump_status = dump.wait(timeout=1800)
+            except subprocess.TimeoutExpired as exc:
+                for process in (encrypt, dump):
+                    if process.poll() is None:
+                        process.kill()
+                for process in (encrypt, dump):
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.SubprocessError:
+                        pass
+                raise BackupError("database export or encryption timed out") from exc
         if dump_status != 0 or age_status != 0:
             raise BackupError("database export or encryption failed; no object was published")
 
