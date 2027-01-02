@@ -30,4 +30,4 @@ jobs:
       - name: Compile utility
         run: python -m py_compile scripts/independent_backup.py
       - name: Run isolated tests
-        run: python -m unittest -v tests.test_independent_backup
+        run: python -m unittest discover -s tests -p 'test_independent_backup.py' -v
